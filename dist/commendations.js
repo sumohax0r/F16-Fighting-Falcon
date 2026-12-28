@@ -16,9 +16,39 @@ const awards=[
   ['Ice racer','Clear every gate in 3 min 35 s or less.'],
   ['First pass','Score a direct hit on your first approach.'],
   ['Steady hand','Keep laser guidance for at least 95% of the drop.'],
-  ['Dead center','Film the hatch for 6 s after release and hit with at least 50% precision.']
+  ['Dead center','Film the hatch for 6 of the final 10 s before impact. Hit with 50% precision or better.'],
+  ['Keeper’s light','Bring all twelve home without a wave-off.','Two clean lifts','Pickup interrupted'],
+  ['Two aboard','Catch a wire on the first approach after Kite lands.','Caught a wire on the first pass','Missed the first approach'],
+  ['True voice','Record the wing rock on your first try.','Recorder intact','Route recovered from memory'],
+  ['Chain of custody','Recover both halves of the log without damage to the truck.','Truck intact','Truck damaged'],
+  ['Harbor guard','Get all 86 ashore without switching to shuttle boats.','Ferry docked','Shuttle rescue'],
+  ['Night watch','Bring both bombers home undamaged.','Both bombers intact','Formation took damage'],
+  ['Open Channel','Catch all ten packets without using Boost.','Ten packets, no Boost','Boost restored the link'],
+  ['Second look','Identify the intruder and bring it down with a single missile.','First shot hit','Second shot needed'],
+  ['Blackout escort','Finish with zero bomber hits. Only bomber damage counts.','Both bombers crossed unharmed','Lantern 2 crossed on three engines','After firing at Moth 2, center its missile while your shot flies. Press Fire again when ready.'],
+  ['Twin strikes','Use one bomb per ship and exit undamaged.','Two deck hits, two bombs, no damage','Extra bomb used or jet damaged','Keep the ship ahead until impact. Break left after the first hit. Bank hard and pull to dodge the missile.'],
+  ['Silent approach','Hit every shot, including intercepts, and take no damage.','Cargo’s approach is clear. Every shot hit. No damage.','Cargo is clear, but a shot missed or the jet took damage.','Save one round per truck. Center Inbound early and fire on green. On BREAK, bank hard and pull.'],
+  ['Clean sweep','Down all four trainers and keep Finch flying.','Both jets returned','Finch ejected','Fire on Blue at first lock. If Finch takes Gold, stay within 2 NM of her until she fires.'],
+  ['Cross mark','Hit within 6 m of the white cross on the first pass. Film it for 6 of the final 8 s.','First pass within 6 m · Video saved','Extra pass or more than 6 m off center','Both lids turn green. Find the white cross and keep it centered through impact, even after the video saves.'],
+  ['Photo finish','Beat 3:55 with photos of gates 3, 10 and 15.','Three photos, no time penalties','Each missed photo cost 12 seconds','Level out between turns at gate 10. Aim at the board and press Photo as soon as it turns green.'],
+  ['High road','Keep both transports free of hits and at least 350 m above terrain.','Mercy can help in Chapter 6 · 4 seconds per lift','Hit or low pass · Mercy needs inspection','Fire as soon as you lock each raider. Stay ahead within 3 NM and above 12,000 ft through handoff.'],
+  ['Full signal','Finish all three scans without a dropout or damage.','Clean tape · Early warning at Port Alder','Broken signal or damage taken','Circle back before pressing Scan if the approach is off. Once recording, hold under 25° of bank to 0.9 NM.'],
+  ['Pilot light','Bring the pilot boat through with 3/3 hull.','Pilot and log safe · Hull 3/3','Log saved · Boat needs repairs','Silence the shore gun before its third launch. Fire on green at each buoy, then cross low ahead of the pennant to restore sight.'],
+  ['Safe passage','Keep the book truck at 3/3 HP.','Dry charts · Search 180 m farther each side in Chapter 11','Book saved · Charts soaked','Destroy the launcher before its third rocket leaves. Climb to 5,000 ft and fire on green at both raiders.'],
+  ['Matching pair','Scan the patrol and read the runner’s serial. Neither you nor the patrol can take a hit.','V-41 and PA-417 confirmed. Clean defense earns an early warning in Chapter 7.','PA-417 confirmed. A missed Scan or a hit cost the early warning.','Scan before the turn. Bank and pull to dodge. After Photo, stay behind within 0.8 NM for 6 s and press Read.'],
+  ['Ice lift','Keep Rescue Six free of hits through the lift.','Ice crew delays enemy reloads by 24 s in Chapter 10','Rescue Six hit · No jamming in Chapter 10','Turn toward Raider 2 as soon as Raider 1 falls. Fire on lock before it can launch at Rescue Six.'],
+  ['Salute','Answer Lev first and keep him unhurt. For the last 8 seconds before he crosses, fly west within 1.5 NM and 1,000 ft of his altitude.','First reply correct · Lev unharmed · 8 s in formation','Wrong reply, Lev hit or formation too short','Answer the double dip. After the fight, match Lev’s descent to 7,700 ft and hold formation through the crossing.'],
+  ['Guiding light','Keep Kite clear of hits. Guide her for 16 km, including 8.5 km from the turn. Cross less than 1.5 NM ahead.','Kite can fly cover in Chapter 13.','Kite made it home but can’t fly cover in Chapter 13.','Destroy the SAM before Kite reaches 2 NM. Lead by 1 NM at 220 kt. Line up on 36 and level your wings.'],
+  ['Steady current','Skip Direct. Link the grid before firing on West.','Ward stayed powered · Chapter 12 uploads take 17 s less each','Direct put the ward on batteries until you restored power.','Climb above 9,000 ft at Grid link. Keep the feeder and North station in sight for 8 seconds before turning to West.'],
+  ['Storm cover','Allow one hit across both boats. Keep Mercy and your jet undamaged.','One hull hit · Mercy and jet unharmed','Extra hull hit or aircraft damage','Sink the first gunboat before it fires. Cross at 355 kt to beat the reload. Shells already in flight still hit.'],
+  ['Surveyor','Record at least 135 of 150 frames (90%) on each bank.','Both banks reached 90% · Signal the second gate early in Chapter 14','One or both banks fell short of 90% · No early signal','Fly level at 600 ft under 440 kt. Below 90%, turn back over gaps before pressing Accept.'],
+  ['Clear carrier','Keep your jet undamaged through both uploads and the last incoming shot.','West and East received · Jet intact','West and East received · Jet hit','Turn through the angle shown during a scan. On launch, bank and pull even at 100%. Both stations save your progress.'],
+  ['Deck guard','Protect Vey’s helicopter and the deck through touchdown. Neither can take a hit.','Both unharmed · Fighter cover earned for Chapter 15','Deck or helicopter hit · No cover earned here','Turn east after the first skimmer. Stop the raiders before they fire on Vey. Save one missile for the last skimmer to the west.'],
+  ['Full manifest','Bring all 86 ashore with the hull at 3/3. A rescue intercept keeps it intact.','Kite flies cover in Chapter 15. The first enemy shot comes 7.5 seconds later.','Hull damaged. No extra time before enemy fire in Chapter 15.','Hit guns and patrols before launch. Hold each lamp ahead for four seconds with wings level.'],
+  ['Home field','Keep Mercy clear of hits. Stop on runway 36 with no jet damage or gear failure.','Mercy unharmed · Jet and gear intact','Mercy took a hit or your jet needs repairs.','Fire on lock to protect Mercy. Bank and pull on missile warning. Too high over 36? Climb and rejoin from the south.']
 ];
 const ids=awards.map((_,id)=>id).slice(1);
+const legacy=ids.filter(id=>id<=19);
 const retryTips=[
   '',
   'Build speed on the runway, then fly a shallow climb so the jet keeps accelerating.',
@@ -31,7 +61,15 @@ const retryTips=[
   'Build speed on the straights and brake early enough to cross each gate near its center.',
   'Center the spinning dish, then wait for the green release cue. The bomb cannot turn.',
   'Move the sight with the ship after release. Keep the bridge under the crosshair.',
-  'Build airspeed before the climb. Once the sensor opens, look for the striped roof hatch.'
+  'Build airspeed before the climb. Once the sensor opens, look for the striped roof hatch.',
+  'Keep the rooftop lamp in sight. Turn back toward Mercy before the next pickup.',
+  'Stay close to Kite until she lands. Lower your gear early and line up with the deck.',
+  'Watch for the wing rock. The pilot who answers is the one you need to protect.',
+  'Stay near the truck through each crossing. Rejoin it after a break in the link.',
+  'Turn back toward the pier after each intercept. The passengers need cover until the last group lands.',
+  'Stay between the bombers and the nearest threat. A long chase leaves the trailing crew exposed.',
+  'Stay low until you clear the cables, then climb over the bridge. After a miss, use Boost below 800 ft over the river within 12 seconds.',
+  'Watch both tracks before firing. Keep the survey aircraft clear of your shot.'
 ];
 const eligible=m=>!m.online&&Number.isInteger(m.id)&&!!awards[m.id];
 const unit=n=>Math.min(1,Math.max(0,n));
@@ -73,6 +111,13 @@ export function sampleSortie(f,m,dt){
 // Each mission pays for a different skill. Keep the measured result
 // alongside the goal so a missed ribbon always suggests a concrete retry.
 function skill(f,m,s){
+  // The sortie owns the outcome. A recovery saves the objective and
+  // 210 skill points. A clean run unlocks the remaining 140 and ribbon.
+  if(m.id>=12){
+    const [,,success,recovery]=awards[m.id];
+    const clean=m.storyFlight?.clean===true;
+    return clean?[1,true,success]:[.6,false,recovery];
+  }
   const peak=Math.max(s.peak,number(m.peakExposure),number(m.exposure));
   switch(m.id){
     case 1:{
@@ -143,7 +188,9 @@ export function careerSummary(settings){
 }
 
 function ribbon(id,earned){
-  return '<i aria-hidden="true" class="pilotRibbon ribbon'+id+(earned?' awarded':'')+'"></i>';
+  // Reuse the existing palette across boards, with distinct colors within each.
+  const color=id<=19?id:id<=25?id-18:id-25;
+  return '<i aria-hidden="true" class="pilotRibbon ribbon'+color+(earned?' awarded':'')+'"></i>';
 }
 // The insignia grows a pair of feathers, then a diamond, at each
 // promotion. Use paths instead of an external font or a sprite sheet.
@@ -165,11 +212,17 @@ function progress(c){
 }
 export function careerHeader(settings,campaign=[]){
   const c=careerSummary(settings);
-  const complete=campaign.length>0&&campaign.every(id=>best(settings,id).xp);
+  // Saved legacy clears keep their XP. Only the courses on this board
+  // count toward its completion and ribbon totals.
+  const board=campaign.length?campaign:legacy;
+  const ribbons=board.filter(id=>best(settings,id).ribbon).length;
+  const complete=campaign.length>0&&board.every(id=>best(settings,id).xp);
+  const completion=board.some(id=>id>=26)?'Campaign complete':
+    board.some(id=>id>=20)?'All missions clear':'Northstar complete';
   return '<div class="pilotCareer" title="Rank counts your best score on each course plus 100 XP per ribbon.">'+
     '<div><b>'+wings(c.level)+c.rank+'</b><span>'+points(c.xp)+' XP</span></div>'+
-    progress(c)+'<div><span>'+(complete?'Northstar complete':c.next?points(c.remaining)+' to '+c.next:'Top rank')+
-    '</span><span>'+c.ribbons+' / '+ids.length+' ribbons</span></div></div>';
+    progress(c)+'<div><span>'+(complete?completion:c.next?points(c.remaining)+' to '+c.next:'Top rank')+
+    '</span><span>'+ribbons+' / '+board.length+' ribbons</span></div></div>';
 }
 export function sortieBadge(id,settings){
   if(!awards[id])return '';
@@ -202,7 +255,7 @@ export function settleSortie(f,m,settings){
   if(!m.done||f.failure||f.crashed){
     return '<div class="pilotRetry"><b>Next attempt</b><span>'+
       (prior.score?'Best '+grade(prior.score)+' · '+points(prior.score)+' pts':'')+
-      '</span><small>'+retryTips[id]+'</small></div>';
+      '</span><small>'+(awards[id][4]??retryTips[id])+'</small></div>';
   }
   const before=careerSummary(settings);
   const [fraction,earned,measure]=skill(f,m,s);

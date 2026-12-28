@@ -79,3 +79,27 @@ test('scoreboard joins mid-battle, updates both gauges in place, survives a cras
   assert.ok(!flight.classList.contains('baseBattle'));
   assert.equal(badge.textContent,'VS');
 });
+
+test('air contests replace base health with the objective, score limit and final result',t=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'document');
+  t.after(()=>previous?Object.defineProperty(globalThis,'document',previous):delete globalThis.document);
+  globalThis.document={createElement:element};
+  const flight=element(),task=element(),duel=element(),badge=element();
+  flight.append(task);task.append(duel);duel.append(badge);
+  flight.querySelector=()=>duel;duel.querySelector=()=>badge;
+  const m={online:true,team:'blue',scores:{blue:24,red:31},hillCue:'In 1.4 km',
+    contest:{mode:'hill',control:'contested',limit:60}};
+  updateBattleHud(flight,m);
+  assert.equal(badge.textContent,'TO\n60');
+  assert.match(task.children[1].textContent,/Zone · contested · In 1.4 km/);
+  m.contest.winner='red';m.scores.red=60;m.holdSeconds=19;m.kills=0;
+  updateBattleHud(flight,m);
+  assert.deepEqual(flight.children[1].children.map(kid=>kid.textContent),
+    ['Defeat','Red held the zone for 60 seconds','Red 60  /  Blue 24\nYou held 19 s · 0 kills']);
+  m.contest={mode:'dogfight',limit:5};m.scores={blue:0,red:0};
+  updateBattleHud(flight,m);
+  assert.equal(task.children.length,2);assert.equal(flight.children.length,2);
+  assert.equal(badge.textContent,'TO\n5');
+  assert.equal(task.children[1].textContent,'Team Dogfight · First to 5');
+  assert.equal(flight.children[1].hidden,true);
+});

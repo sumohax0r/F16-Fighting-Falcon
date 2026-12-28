@@ -1,4 +1,4 @@
-import {consume} from './payload.js';
+import {consume,loseRack} from './payload.js';
 import * as T from './three.module.js';
 
 const { sin, cos, atan2, hypot, sqrt, max, min, abs, exp, PI } = Math;
@@ -6,37 +6,25 @@ export const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
 export const damp=(x,b,k,dt)=>x+(b-x)*(1-exp(-k*dt));
 function ease(x){x=clamp(x);return x*x*(3-2*x)}
 export const RAD=PI/180, DEG=180/PI, KTS=1.943844, FT=3.28084, NM=1852;
+// Range on an instrument is measured from the jet, never the chase camera.
+// Extra precision matters near a lock limit or a formation boundary.
+export const rangeLabel=metres=>(metres/NM).toFixed(metres<2*NM?2:1)+' NM';
 export const headingText=r=>String((Math.round(DEG*r)%360+360)%360).padStart(3,'0');
 import {airport,carrier,catapults,gearY,onCarrier,onDeck} from './airfields.js';
 export const towHoldSeconds=1.5;
 export const baseY=airport.y;
 export {gearY};
-import {fieldSurface,airportContact,infield as atAirfield,runwayNumber} from './field.js';
-import {hitOutpost} from './outpost.js';
-import {settlementHit} from './settlements.js';
+import {fieldSurface,infield as atAirfield,runwayNumber} from './field.js';
+import './outpost.js';
+import './settlements.js';
+import './carrier-solids.js';
+import {beginSweep,sweepJet} from './solids.js';
 export {onField} from './field.js';
 export const position=(x,y,z)=>new T.Vector3(x,y,z);
 const X=position(1,0,0),Y=position(0,1,0),Z=position(0,0,1),q=new T.Quaternion();
 const va=position(),vb=position();
 const stickInputs={roll:0,pitch:0,yaw:0,throttle:0,burner:0,brake:0,level:0};
 const probes=[['right',-4.83],['right',4.83],['forward',7.45],['forward',-6.6],['forward',0]];
-function deckObstacle(f){
-  const x=f.pos.x-carrier.x,z=f.pos.z-carrier.z,y=f.pos.y-carrier.y;
-  if(abs(z)>130||abs(x)>51||abs(x)<17||y>54)return false;
-  for(const [axis,r] of probes){
-    const p=f[axis],u=x+p.x*r,v=z+p.z*r,h=y+p.y*r-.65;
-    if(u>=27.5&&u<=42.5&&v>=-26&&v<=22){
-      // Step down from the mast and radar to the wider bridge galleries.
-      const top=abs(u-35)<2&&abs(v+12)<2?46:abs(v+12)<2?40:
-        abs(v+12)<8?29:abs(v+1)<13?25:abs(v+11)<13?21:9;
-      if(h<top)return 'carrier island';
-    }
-    if(u>=-32&&u<=-25.8&&abs(v-120)<1.5&&h<3.35)return 'landing lights';
-    if(h<2.1&&(abs(u+29.5)<2.4&&min(abs(v+2),abs(v-7))<3||
-      abs(u-31)<1.9&&abs(v+82)<3||abs(u-33)<1.9&&abs(v-82)<3))return 'deck tug';
-  }
-  return false;
-}
 // Temperature and density use the NASA Glenn metric standard-atmosphere fits.
 // The engine envelope and airframe loads below are tuned for the game.
 export function atmosphereAt(h){
@@ -174,6 +162,7 @@ export class Flight{
       const breaks=[.09,.2,.38,.59,.8,.89,.958];
       if(this.damage>=breaks[this.losses]){
         const site=this.losses++;
+        if(site<4&&this.loadout)loseRack(this.loadout,site);
         const empty=this.loadout&&(!this.loadout.extra||this.loadout.droppedAt>=0);
         if(site<2&&this.loadout&&!empty)consume(this,0);
         if(site<2&&this.loadout?.inner==='recon')this.queue.push(site?'Right survey pod lost':'Left survey pod lost');
@@ -326,7 +315,13 @@ export class Flight{
     this.envelope(dt);
     if(this.failure)return;
     this.touch=max(0,this.touch-dt*1.7);
-    if((this.tow||this.towHold||this.surface==='carrier')&&this.alignOnDeck(dt,input))return;
+    beginSweep(this);
+    if((this.tow||this.towHold||this.surface==='carrier')&&this.alignOnDeck(dt,input)){
+      if(sweepJet(this)){
+        this.tow=null;this.crashed=true;this.play('scrape');
+      }
+      return;
+    }
     const v=this.speed,t=this.time,level=input.level && !this.grounded;
     let roll=input.roll||0,pitch=input.pitch||0,yaw=input.yaw||0;
     const bank=this.bank, e=this.elevation;
@@ -509,22 +504,12 @@ export class Flight{
       if(this.sonicBuild<.0001)this.sonicBuild=0;
     }else this.sonicBuild=0;
     this.maxAlt=max(this.maxAlt,this.alt);this.maxMach=max(this.maxMach,this.mach);this.maxG=max(this.maxG,this.g);
-    const building=settlementHit(this);
-    if(this.agl>75&&!building)return;
+    const obstacle=sweepJet(this);
+    if(this.agl>75&&!obstacle)return;
     const infield=aboard||atAirfield(x,z);
     const floor=aboard?'carrier':h<=0?'water':infield?fieldSurface(x,z):'rock';
-    const obstacle=deckObstacle(this);
     if(obstacle){
-      this.surface='carrier';this.failure='Collision with the '+obstacle+'.';
-    }else if(hitOutpost(this)){
-      this.surface='rock';
-      this.failure='Collision with the listening post.';
-    }else if(airportContact(this)){
-      this.surface=floor;
-      this.failure='Collision with an airfield structure.';
-    }else if(building){
-      this.surface='rock';
-      this.failure='Collision with a '+(typeof building==='string'?building:'building')+'.';
+      if(this.surface==='field')this.surface=floor;
     }else if(this.rebound){
       // The next tire contact is handled by suspension(), not the
       // fuselage collision path, while still checking airport obstacles.

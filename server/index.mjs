@@ -5,6 +5,7 @@ import {isIP} from 'node:net';
 import {createReadStream,readdirSync,statSync,realpathSync,existsSync} from 'node:fs';
 import {join,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {modes} from '../dist/air-contest.js';
 import {difficultyNames} from '../dist/difficulty.js';
 import {relief,Match,scenarios,separations,aiRespawns,maxAI} from './simulation.mjs';
 import {createCapacity} from './capacity.mjs';
@@ -27,7 +28,7 @@ function label(text,max,what){
 }
 function configuration(update,previous={}){
   const {mode=previous.mode??'coop',scenario=previous.scenario??'low',separation=previous.separation??8000}=update;
-  check(mode==='coop'||mode==='teams','Choose co-op or team play');
+  check(typeof mode==='string'&&Object.hasOwn(modes,mode),'Choose a game mode');
   check(typeof scenario==='string'&&Object.hasOwn(scenarios,scenario),'Unknown scenario');
   check(separations.includes(separation),'Invalid starting separation');
   const {aiCount=previous.aiCount??0,aiRespawn=previous.aiRespawn??5,difficulty=previous.difficulty??1}=update;
@@ -194,7 +195,7 @@ export function createMultiplayerServer({
     // Map iteration preserves actual join order, including same-tick joins.
     if(r.admin===p.id)r.admin=r.players.keys().next().value;
     r.game?.remove(p.id);
-    if(r.game&&r.mode==='teams'&&new Set([...r.players.values()].map(q=>q.team)).size<2){
+    if(r.game&&r.mode!=='coop'&&new Set([...r.players.values()].map(q=>q.team)).size<2){
       r.phase='lobby';r.game=null;
     }
     publish(r);
@@ -205,7 +206,7 @@ export function createMultiplayerServer({
     const members=Array.from(room.players.values());
     if(members.some(p=>p.name.toLowerCase()===name.toLowerCase()))failure(409,'That pilot name is already in use');
     const blue=members.filter(p=>p.team==='blue').length;
-    const team=room.mode==='teams'&&blue>members.length-blue?'red':'blue';
+    const team=room.mode!=='coop'&&blue>members.length-blue?'red':'blue';
     const p={id:token(8),key:token(),room,name,team,identity,stream:null,expires:Date.now()+graceMs};
     registry?.join(room,p,identity);
     room.emptyUntil=0;
@@ -271,17 +272,17 @@ export function createMultiplayerServer({
       if(r.game)failure(409,'Return to the lobby before changing teams or settings');
       if(action==='move'){
         const member=r.players.get(b.id);
-        check(member&&r.mode==='teams'&&['red','blue'].includes(b.team),'Invalid team assignment');
+        check(member&&r.mode!=='coop'&&['red','blue'].includes(b.team),'Invalid team assignment');
         member.team=b.team;
       }else if(action==='configure'){
         const next=configuration(b,r);
-        if(next.mode!==r.mode){
+        if((next.mode==='coop')!==(r.mode==='coop')){
           let i=0;
-          for(const member of r.players.values())member.team=next.mode==='teams'&&i++%2?'red':'blue';
+          for(const member of r.players.values())member.team=next.mode!=='coop'&&i++%2?'red':'blue';
         }
         Object.assign(r,next);
       }else{
-        if(r.mode==='teams'&&new Set([...r.players.values()].map(q=>q.team)).size<2)
+        if(r.mode!=='coop'&&new Set([...r.players.values()].map(q=>q.team)).size<2)
           failure(409,'Assign at least one pilot to each team');
         r.match++;r.game=new Match(r,ground);r.phase='playing';r.broadcast=0;r.returnAt=0;r.tickAt=performance.now();
       }

@@ -21,15 +21,16 @@ export function pressure(f,m,play){
   }
   if(m.groundBlast&&m.blast&&m.sourceHit!==m.blast){
     m.sourceHit=m.blast;
-    const store=m.loadout?.outer;
+    const store=m.blastStore??m.loadout?.outer;
     launch(m.blast,f.time-m.blastAge,damageScale(store));
     if(!m.id||m.id===7)blastSite(m.blast,43,f.time,store,m);
   }
   if(m.bombMiss&&m.burst&&m.sourceMiss!==m.burst){
     m.sourceMiss=m.burst;
-    const store=m.loadout?.outer;
-    // A splash carries its own pressure front in the impact list.
-    if(!m.burstWater)launch(m.burst,m.burstTime,.46*damageScale(store));
+    const store=m.burstStore??m.loadout?.outer;
+    // Water and scenery contacts already carry a pressure front below.
+    if(!m.burstWater&&!m.impacts?.some(hit=>hit.pos===m.burst))
+      launch(m.burst,m.burstTime,.46*damageScale(store));
     if(!m.id||m.id===7)blastSite(m.burst,35,f.time,store,m,m.burstWater);
   }
   if(m.impacts?.length)for(const hit of m.impacts){

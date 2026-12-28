@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Flight,NM,position} from '../dist/flight.js';
 import {PerspectiveCamera,Group} from '../dist/three.module.js';
-import {drawMap} from '../dist/chart.js';
+import {drawMap,miniMap} from '../dist/chart.js';
 import {drawHud} from '../dist/hud.js';
 import {projector} from '../dist/combiner.js';
 import {battleWeapon,baseTarget} from '../dist/battle-hud.js';
@@ -215,4 +215,253 @@ test('online lock, mission target, aim and weapon cues survive marking and clear
   assert.ok(tex.version>version,'refresh cockpit mark even at the same simulation time');
   assert.ok(!labels().some(s=>s.startsWith('WP')));
   assert.equal(m.target,target);assert.equal(m.aim,1);assert.equal(m.ready,true);
+});
+
+test('sortie cues identify contacts in both views and keep the objective separate from the route',t=>{
+  const f=jet();
+  f.pos.set(2000,1200,5000);
+  const target=position(2000,1200,3000);
+  const storyFlight={label:'RELAY',status:'COVER  1:29',actors:[
+    {label:'MERCY',pos:position(2450,1200,3000)},
+    {label:'INTERCEPTOR',pos:position(1550,1200,3000),hostile:true},
+    {label:'HIDDEN',pos:position(1200,1200,3000),hidden:true},
+    {label:'REAR',pos:position(2200,1200,6000)},
+    {label:'RELAY',pos:target}
+  ]};
+  const m={id:12,storyFlight,target,path:[position(2000,1500,0)],index:0,
+    button:'Link',ready:true,aim:.6,warning:'BREAK RIGHT'};
+  const {ctx,paint}=chart(t,f,m);paint();
+  assert.ok(ctx.labels.includes(storyFlight.label));
+  const map=pen(),marks=[];
+  map.arc=(x,y,r)=>{if(r===3&&x===0)marks.push(y)};
+  miniMap(map,f,m,0,0,90);
+  assert.ok(marks.some(y=>Math.abs(y+2000*90/(6*NM))<.01));
+  const camera=new PerspectiveCamera(60,16/9,.1,90000);
+  camera.position.copy(f.pos);camera.updateMatrixWorld();
+  for(const view of [0,1]){
+    const c=pen(),colors=new Map();
+    c.fillText=function(s){colors.set(s,this.fillStyle)};
+    drawHud(c,1280,720,f,m,camera,{},view,0,{},false,0,true);
+    assert.equal(colors.get('MERCY'),'#74eaff');
+    assert.equal(colors.get('INTERCEPTOR'),'#ff7652');
+    for(const label of ['HIDDEN','REAR','RELAY'])assert.ok(!colors.has(label));
+    if(view===0){
+      for(const label of ['RELAY  1.08 NM',storyFlight.status,m.warning])assert.ok(colors.has(label),label);
+      assert.ok(c.arcs.includes(23));
+    }
+  }
+  // Orbiting the camera must not change the range from the aircraft.
+  camera.position.z+=40;camera.updateMatrixWorld();
+  const alternate=pen();
+  drawHud(alternate,1280,720,f,m,camera,{},0,0,{},false,0,true);
+  assert.ok(alternate.labels.includes('RELAY  1.08 NM'));
+  camera.position.copy(f.pos);camera.updateMatrixWorld();
+  const display=projector(new Group());
+  ctx.arcs.length=0;
+  display(f,m,{},camera);
+  for(const r of [21,28,34])assert.ok(ctx.arcs.includes(r),'glass cue radius '+r);
+});
+
+test('Palisade callsigns fit the opening formation without a missile prompt',async()=>{
+  const {default:chapter}=await import('../dist/ch07.js');
+  const {attach}=await import('../dist/payload.js');
+  const noop=()=>{},ground=()=>0,f=new Flight(chapter.spec.start,ground,noop);
+  const s={actors:[],flags:{}},m={id:32,storyFlight:s,path:chapter.spec.route.map(v=>position(...v))};
+  attach(f,m);chapter.prepare(m,s);chapter.tick(f,m,1/60,noop,noop,ground,s);
+  for(const [W,H] of [[1280,720],[812,375]]){
+    const camera=new PerspectiveCamera(60,W/H,.1,90000);
+    camera.position.copy(f.pos);camera.updateMatrixWorld();
+    const c=pen(),names=[];
+    c.fillText=(t,x,y)=>{
+      c.labels.push(t);
+      if(s.tracks.some(a=>a.label===t))names.push({t,x,y});
+    };
+    drawHud(c,W,H,f,m,camera,{},0,0,{},false,0,true);
+    assert.deepEqual(names.map(p=>p.t),['One','Two','Three']);
+    for(const [i,a] of names.entries())for(const b of names.slice(i+1))
+      assert.ok(Math.abs(a.y-b.y)>=16||Math.abs(a.x-b.x)>=(a.t.length+b.t.length)*4.5);
+    assert.ok(c.labels.includes(s.status));
+    assert.ok(c.calls.includes('strokeText'));
+  }
+});
+
+test('a raised launcher cue names the relay once and keeps desktop stores off the altitude line',async()=>{
+  const {default:chapter}=await import('../dist/ch15.js');
+  const {attach,weaponLabel}=await import('../dist/payload.js');
+  const noop=()=>{},ground=()=>0,f=new Flight(chapter.spec.start,ground,noop);
+  const s={actors:[],flags:{}},m={id:40,difficulty:1,storyFlight:s,rockets:[],path:chapter.spec.route.map(v=>position(...v))};
+  attach(f,m);chapter.prepare(m,s);chapter.tick(f,m,1/60,noop,noop,ground,s);
+  const camera=new PerspectiveCamera(60,16/9,.1,90000);
+  camera.position.copy(f.pos);camera.lookAt(m.target);camera.updateMatrixWorld();
+  const c=pen();
+  drawHud(c,1280,720,f,m,camera,{},0,0,{},false,0,false);
+  assert.equal(c.labels.filter(t=>t.startsWith('False relay')).length,1);
+  assert.ok(c.labels.includes(s.status));
+  assert.ok(c.labels.includes(weaponLabel(m.loadout,true)));
+});
+
+test('campaign, free flight, multiplayer and pursuit share the missile sight on the HUD and glass',t=>{
+  const f=jet(),target=f.pos.clone().add(position(0,0,-1500));
+  const camera=new PerspectiveCamera(60,16/9,.1,90000);
+  camera.position.copy(f.pos);camera.updateMatrixWorld();
+  const {ctx}=chart(t,f),display=projector(new Group());
+  const storyFlight={label:'Raider 1',actors:[{hostile:true,pos:target,label:'Raider 1'}]};
+  for(const mode of [{id:26,storyFlight},{id:0,sandbox:true,air:true},
+    {id:0,sandbox:true,online:true,air:true,baseMode:'air'},{id:5}]){
+    for(const [code,aim,label] of [['SEEK',.5,'TRACK 50%'],['LOCK',1,'LOCK'],['AWAY',0,'AWAY']]){
+      const m={...mode,code,aim,target,path:[],index:0,shots:0,ready:code==='LOCK',button:code==='AWAY'?'':'Fire'};
+      const hud=pen();
+      drawHud(hud,1280,720,f,m,camera,{},0,0,{},false,0,false);
+      assert.ok(hud.labels.includes(label+'  0.81 NM'),hud.labels.join(', '));
+      if(mode.storyFlight)assert.equal(hud.labels.filter(s=>s==='Raider 1').length,1);
+      ctx.arcs.length=0;
+      f.time+=.05;display(f,m,{},camera);
+      assert.equal(camera.userData.seekerOnGlass,true);
+      assert.equal(ctx.arcs.includes(27*1.36),aim>0);
+    }
+  }
+  target.x+=420;
+  const m={id:26,target,storyFlight,code:'LOCK',aim:1,ready:true,button:'Fire'};
+  f.time+=.05;display(f,m,{},camera);
+  assert.equal(camera.userData.seekerOnGlass,false);
+  const visor=pen();
+  drawHud(visor,1280,720,f,m,camera,{},1,0,{},false,0,false);
+  assert.ok(visor.arcs.length>0,'a turn beyond the combiner keeps the selected jet visible');
+});
+
+test('Free Flight starts put their named landmarks on the initial chart',async t=>{
+  const {regionStarts}=await import('../dist/region-starts.js');
+  for(const {start,name} of regionStarts){
+    const f=new Flight(start,()=>0,()=>{});
+    const {ctx,paint,dispose}=chart(t,f,{id:0,path:[],index:0});
+    paint();
+    assert.ok(ctx.labels.includes(name.toUpperCase()),name);
+    dispose();
+  }
+});
+
+test('Whitewater preserves the gate edges and projects the camera through the close pass',async()=>{
+  const {gateStations,along}=await import('../dist/pass.js');
+  const f=jet(),gate=gateStations[2],target=along(gate);
+  const camera=new PerspectiveCamera(60,16/9,.1,90000);
+  const m={id:25,target,station:gate-250,index:2,storyFlight:{actors:[],board:true,label:'Gate 3'},
+    button:'Photo',aim:.5};
+  f.pos.copy(along(m.station));
+  camera.position.copy(f.pos);camera.lookAt(target);camera.updateMatrixWorld();
+  for(const view of [0,1])for(const ready of [false,true]){
+    m.ready=ready;m.aim=ready?1:.5;
+    const c=pen(),colors=[];
+    c.stroke=function(){colors.push(this.strokeStyle)};
+    drawHud(c,1280,720,f,m,camera,{},view,0,{},false,0,true);
+    assert.ok(colors.includes('#ffc16e94'));
+    assert.ok(c.arcs.includes(21),'camera progress');
+    if(view===0)assert.ok(c.labels.includes('RALT'));
+    else assert.ok(colors.includes(ready?'#9fffb4':'#ffca57'));
+  }
+  m.storyFlight.board=false;
+  const c=pen();
+  drawHud(c,1280,720,f,m,camera,{},1,0,{},false,0,true);
+  assert.ok(!c.arcs.includes(21));
+});
+
+test('interception uses the selected incoming missile and keeps projectiles out of actor tags',async()=>{
+  const {configure,weaponLabel}=await import('../dist/payload.js');
+  const f=jet(),target=f.pos.clone().add(position(0,0,-1000));
+  const camera=new PerspectiveCamera(60,16/9,.1,90000);
+  camera.position.copy(f.pos);camera.updateMatrixWorld();
+  const m={id:20,loadout:configure(),button:'Fire',aim:1,ready:true,target,incoming:{pos:target},
+    storyFlight:{status:'Cargo',label:'Inbound',actors:['missile','tracer'].map((kind,i)=>({
+      kind,hostile:true,label:kind,pos:target.clone().add(position(i?300:-300,0,0))}))}};
+  const render=view=>{
+    const c=pen();
+    drawHud(c,1280,720,f,m,camera,{},view,0,{},false,0,true);
+    return c;
+  };
+  assert.ok(!render(1).calls.includes('lineTo'));
+  const labels=render(0).labels;
+  assert.ok(labels.includes('MISSILE • FIRE NOW'));
+  assert.ok(labels.includes('Cargo · '+weaponLabel(m.loadout,true)));
+  assert.ok(!labels.includes('missile')&&!labels.includes('tracer'));
+  m.ready=false;
+  assert.ok(render(0).labels.includes('MISSILE • AIM OR BREAK'));
+  m.warning='PULL UP';
+  assert.ok(render(0).labels.includes(m.warning));
+  m.id=21;m.warning='';m.button='Arm';
+  assert.ok(render(0).labels.includes('Cargo · '+weaponLabel(m.loadout,false)));
+  assert.ok(render(0).labels.includes('MISSILE • BANK + PULL'));
+});
+
+test('selecting a tanker or its callsign routes to the air join, leaving weapons and manual fixes independent',async t=>{
+  const {attach}=await import('../dist/payload.js');
+  const f=jet(),enemy=position(f.pos.x,1500,f.pos.z-800);
+  const tanker={id:0,name:'Atlas 1',pos:position(f.pos.x+6100,7800,f.pos.z),heading:0,speed:220,ias:280,
+    forward:f.forward.clone(),rot:f.rot.clone()};
+  const m={id:0,path:[],index:0,tankers:[tanker],target:enemy,air:true,sandbox:true};
+  attach(f,m);f.fuel=1000;
+  const ui=chart(t,f,m);
+  let tag;
+  ui.ctx.fillText=(text,x,y)=>{
+    ui.ctx.labels.push(text);
+    if(text.startsWith('ATLAS 1'))tag={text,x,y};
+  };
+  ui.paint();
+  assert.match(tag.text,/ATLAS 1.*25,591 FT/);
+  ui.tap(tag.x+3,tag.y,1);
+  assert.equal(m.refueling.target,tanker);
+  assert.equal(m.refueling.mark,waypoint(f));
+  assert.match(ui.status.textContent,/ATLAS 1.*25,591 FT/);
+  ui.ctx.labels.length=0;
+  ui.paint();
+  assert.ok(!ui.ctx.labels.includes('WP'));
+  assert.equal(m.target,enemy);
+  ui.tap(200,100);ui.paint();
+  assert.match(ui.status.textContent,/WP/);
+  assert.ok(ui.ctx.labels.includes('WP'));
+  ui.click('clear');ui.paint();
+  assert.equal(waypoint(f),undefined);
+  // The icon is 100 CSS pixels east of center at this scale, regardless
+  // of display pixel density. Track it after a pan and zoom as well.
+  ui.tap(600,300+400/30.5);
+  assert.ok(waypoint(f));
+  assert.equal(m.refueling.mark,waypoint(f));
+  ui.click('clear');
+  ui.send('wheel',600,300+400/30.5,0,{deltaY:-80});
+  ui.send('pointerdown',420,210);ui.send('pointermove',357,210);ui.send('pointerup',357,210);
+  ui.tap(537,300+400/30.5,1);
+  assert.match(ui.status.textContent,/ATLAS 1/);
+});
+
+test('Fit includes distant tankers without losing the nearby donor behind the player symbol',t=>{
+  const f=jet();
+  const tankers=[0,1].map(id=>({id,name:'Atlas '+(id+1),pos:position(f.pos.x+id*84000,8200,f.pos.z),
+    heading:Math.PI,speed:210,ias:259,forward:f.forward.clone(),rot:f.rot.clone()}));
+  const m={id:0,path:[],index:0,tankers};
+  const ui=chart(t,f,m);
+  ui.paint();
+  assert.ok(ui.ctx.labels.some(s=>s.startsWith('ATLAS 1')));
+  assert.ok(!ui.ctx.labels.some(s=>s.startsWith('ATLAS 2')));
+  ui.ctx.labels.length=0;
+  ui.click('fit');ui.paint();
+  for(const i of [1,2])assert.ok(ui.ctx.labels.some(s=>s.startsWith('ATLAS '+i)));
+});
+
+test('all six Atlas callsigns and altitudes fit desktop and phone charts across patrol layouts',async t=>{
+  const {startTankers}=await import('../dist/tankers.js');
+  const f=jet(),m={id:0,path:[],index:0};
+  f.pos.set(2000,1200,1000);
+  startTankers(m,{seed:0});
+  const ui=chart(t,f,m);
+  for(const [w,h] of [[852,266],[740,240],[375,668],[1440,675]]){
+    ui.canvas.clientWidth=w;ui.canvas.clientHeight=h;ui.resize();
+    for(let seed=0;seed<70;seed++){
+      startTankers(m,{seed});
+      ui.click('fit');ui.ctx.labels.length=0;ui.paint();
+      for(const tanker of m.tankers){
+        const tag=tanker.name.toUpperCase();
+        const height=Math.round(tanker.pos.y*3.28084).toLocaleString('en-US')+' FT';
+        assert.equal(ui.ctx.labels.filter(s=>s.startsWith(tag)).length,1,w+'×'+h+' seed '+seed+' '+tag);
+        assert.ok(ui.ctx.labels.some(s=>s.endsWith(height)),w+'×'+h+' seed '+seed+' '+height);
+      }
+    }
+  }
 });

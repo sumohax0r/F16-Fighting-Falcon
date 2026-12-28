@@ -163,6 +163,36 @@ function cascade(station,side,span,ground){
       (.54+1.22*rand())*span,(sideways+down*(fine?.57:.22))*span,0,span*(fine?.8+rand()*.63:.2+rand()*.42),
       fine?.24+rand()*.2:.63+rand()*.41,fine?.31:.59,footLight);
   }
+  // Keep the mist sequence intact. Each emitter also sheds a small clump
+  // of white water and an outrunning spray of drops. Encode the kind in
+  // the integer part of opacity so they share the mist draw and lighting.
+  const sources=plume.length;
+  for(let i=0;i<sources;i+=16){
+    const j=i/4*3,sky=daylight.slice(i,i+4);
+    const dx=verts[j]-base.x,dz=verts[j+2]-base.z;
+    let d=side*(dx*v.z-dz*v.x);
+    const k=dx*v.x+dz*v.z;
+    const basin=arc[i+1]===0,y=basin?pool+.3:verts[j+1];
+    // A wide mist puff can straddle the bank. Launch its narrower spray
+    // from the first open patch of water directly in front of it.
+    if(basin)while(d>0&&ground(...point(d,k))>y)d-=1;
+    const outward=clamp(plume[i+3]),fan=2*rand()-1;
+    for(let kind=1;kind<=2;kind++){
+      const duration=(basin?.92:.57)+.27*rand()+.19*kind;
+      const drift=(2+outward*5+kind)*duration;
+      let across=(fan*4+(rand()-.5)*3+(basin?down*1.7:0))*duration;
+      let landing=max(pool,ground(...point(d-drift,k+across)));
+      if(landing>y){
+        // Redirect a bank-bound splash along the local fall line.
+        across=0;
+        landing=max(pool,ground(...point(d-drift,k)));
+      }
+      const drop=min(y-landing,4.9*duration*duration);
+      if(drop<-.5)continue;
+      puff(d,k,y,(kind===1?.65:.34)*(.7+outward)*(.8+.4*rand()),
+        drift,across,drop,9.81/8*duration*duration,1/duration,kind+.74,sky);
+    }
+  }
   const spray=geometry(faces,{position:[verts,3],arc:[arc,4],plume:[plume,4],uv:[uv,2]});
   spray.setAttribute('skyline',new T.Uint8BufferAttribute(daylight,4,true));
   spray.computeBoundingSphere();spray.boundingSphere.radius+=span*4;
@@ -230,7 +260,13 @@ export function cascades(scene,ground,noiseTex){
         float wash=(1.-wet)*white*smoothstep(.07,.56,bank.z);
         float skirt=(1.-smoothstep(.77,.995,abs(v.x*2.-1.)))*(1.-smoothstep(1.17,1.51,p.x));
         vec3 tint=mix(vec3(.039,.27,.31)*foamLight(1.33),foamLight(.96+.34*ripples.g),white);
-        return vec4(tint,edge*skirt*(wet*(.21+.74*white)+.64*wash));
+        // Short wave groups spread past the aerated centre, bending with
+        // the same current as the foam. Fade before individual crests alias.
+        float wave=jump*5.2-time*.86;
+        float crest=1.-smoothstep(.018,.14,abs(fract(wave)-.5));
+        crest*=smoothstep(.42,.7,r)*(1.-smoothstep(.09,.45,fwidth(wave)))*wet;
+        tint=mix(tint,foamLight(1.24),crest*(.28+.44*ripples.r));
+        return vec4(tint,edge*skirt*(wet*(.21+.74*white)+.64*wash+.18*crest));
       }
       vec4 falling(){
         float s=bank.x,impact=bank.z,layer=bank.w;
@@ -285,6 +321,7 @@ export function cascades(scene,ground,noiseTex){
     vertexShader:`
       attribute vec4 plume,arc,skyline;
       varying vec4 vapor;
+      varying float kind;
       varying float irradiance;
       varying vec2 rim;
       uniform vec4 skyWeights;
@@ -292,25 +329,39 @@ export function cascades(scene,ground,noiseTex){
       uniform float time,wind;
       void main(){
         float age=fract(plume.x+time*plume.z);
+        kind=floor(plume.w);
         vec3 p=position+arc.xyz*age;
         p.y+=arc.w*4.*age*(1.-age);
         // The longer-lived, finer spray has time to pick up the valley
         // wind. Use the same crosswind as the windshield wetness field.
-        p.xz-=vec2(1.,.29)*wind*age*age*min(.94,.31/plume.z);
+        float drag=kind<.5?min(.94,.31/plume.z):.036*kind;
+        p.xz-=vec2(1.,.29)*wind*age*age*drag;
         vec4 pos=modelViewMatrix*vec4(p,1.);
         vec2 drift=(viewMatrix*vec4(arc.xyz,0.)).xy;
         float size=plume.y*(.48+age*1.31);
         vec2 axis=drift/max(1.,length(drift));
-        pos.xy+=(uv+axis*dot(uv,axis)*(.14+.39*age))*size;
+        if(kind<.5){
+          pos.xy+=(uv+axis*dot(uv,axis)*(.14+.39*age))*size;
+        }else{
+          // Align the breakup with instantaneous velocity, including the
+          // reversal at the apex. Avoid a zero-length axis seen end-on.
+          vec2 vel=drift+viewMatrix[1].xy*arc.w*4.*(1.-2.*age);
+          vec2 tangent=length(vel)>.01?normalize(vel):vec2(0.,1.);
+          vec2 normal=vec2(-tangent.y,tangent.x);
+          size=plume.y*(1.-.48*age);
+          pos.xy+=size*(normal*uv.x+tangent*uv.y*(1.+min(2.,length(vel)*.11)));
+        }
         float fade=smoothstep(0.,.19,age)*(1.-smoothstep(.48,1.,age));
         fade*=smoothstep(.24,1.5,-pos.z/size)*(1.-smoothstep(1220.,3040.,-pos.z));
         irradiance=dot(skyline,skyWeights);
         rim=(viewMatrix*vec4(sunDir,0.)).xy;
-        vapor=vec4(uv,plume.x+age*.34,plume.w*fade);
+        if(kind>.5)fade*=1.-smoothstep(230.,780.,-pos.z);
+        vapor=vec4(uv,plume.x+age*.34,fract(plume.w)*fade);
         gl_Position=projectionMatrix*pos;
       }`,
     fragmentShader:lighting+`
       varying vec4 vapor;
+      varying float kind;
       varying vec2 rim;
       void main(){
         if(vapor.w<.004)discard;
@@ -322,6 +373,15 @@ export function cascades(scene,ground,noiseTex){
         float alpha=smoothstep(.26,.92,density-.71*veil)
           *(1.-smoothstep(.59,1.,dot(vapor.xy,vapor.xy)));
         float glow=max(0.,dot(ragged,rim))*irradiance;
+        if(kind>.5){
+          // Broad torn clumps and smaller beads with a broken tail.
+          vec2 bead=vec2(vapor.x,vapor.y-.28);
+          float head=1.-smoothstep(.06,.27,dot(bead,bead));
+          float tail=smoothstep(.54,.79,spray.g)*(1.-smoothstep(.1,.38,abs(bead.x)));
+          tail*=smoothstep(-1.,-.36,vapor.y)*(1.-smoothstep(-.23,.14,vapor.y));
+          alpha=kind<1.5?smoothstep(.17,.66,alpha):max(head,tail);
+          glow+=.48*irradiance;
+        }
         gl_FragColor=vec4(foamLight(.56+.42*roll.g+.25*spray.r+.48*glow),vapor.w*alpha);
         #include <colorspace_fragment>
       }`

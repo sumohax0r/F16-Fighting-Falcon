@@ -1,7 +1,8 @@
 import test,{before} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {Scene,PerspectiveCamera} from '../dist/three.module.js';
+import {solidHit} from '../dist/solids.js';
+import {Vector3,Scene,PerspectiveCamera} from '../dist/three.module.js';
 import {createTerrain,ground} from '../dist/terrain.js';
 import {along,direction} from '../dist/pass.js';
 import {crosswindEdge} from '../dist/field.js';
@@ -184,6 +185,11 @@ test('river boulders keep their surveyed size and position through a long Glacie
       const d=Math.hypot(camera.position.x-data[i],camera.position.y-data[i+1],camera.position.z-data[i+2]);
       stones.set(data.subarray(i,i+10).join(','),d);
     }
+    const [x,y,z,w]=stones.keys().next().value.split(',').map(Number);
+    const center=new Vector3(x,y,z);
+    assert.equal(solidHit(center,center),0);
+    const hit=solidHit(center.clone().setY(y+5*w),center);
+    assert.ok(hit>0&&hit<1);
     return stones;
   }
   for(const [quality,range] of [2000,3200,4200].entries()){

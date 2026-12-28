@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {recommendQuality,startupProfile,motionBlurPreference} from '../dist/profile.js';
+import {deviceProfile,displayKey,profileMemory,motionBlurPreference} from '../dist/profile.js';
 
 test('motion blur defaults to Cinematic and automatic profiles follow reduced motion',()=>{
   for(const motionBlur of [undefined,null,-1,3,NaN,'1']){
@@ -21,59 +21,35 @@ test('manual and existing Off, Subtle and Cinematic choices survive system chang
   }
 });
 
-test('High requires a capable renderer, not just many CPU threads',()=>{
-  for(const [renderer,want] of [
-    ['ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)',1],
-    ['Apple GPU',1],['WebKit WebGL',1],['Intel Iris Xe Graphics',1],
-    ['ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)',0],
-    ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))',0],
-    ['Mesa llvmpipe (LLVM 17.0.0, 256 bits)',0],
-    ['NVIDIA GeForce GTX 1650',1],['NVIDIA GeForce RTX 3050 Laptop GPU',1],
-    ['ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti Direct3D11)',2],
-    ['AMD Radeon RX 7800 XT',2],['Apple M3 Max',2]
-  ])assert.equal(recommendQuality({renderer,cores:12,memory:8}),want,renderer);
-  assert.equal(recommendQuality(),1);
-  assert.equal(recommendQuality({renderer:'RTX 4080',memory:4}),1);
-  assert.equal(recommendQuality({memory:2}),0);
+test('only the form factor affects resolution rules, with no need for a renderer fingerprint',()=>{
+  assert.ok(deviceProfile({platform:'MacIntel',maxTouchPoints:5}).mobile);
+  assert.ok(deviceProfile({userAgent:'iPhone'}).mobile);
+  assert.ok(deviceProfile({userAgentData:{mobile:true}}).mobile);
+  assert.equal(deviceProfile({userAgent:'Windows',maxTouchPoints:5}).mobile,false);
+  assert.equal(deviceProfile({userAgent:'Macintosh',maxTouchPoints:0}).mobile,false);
 });
 
-test('masked and faster phones start at Balanced before the live frame test',()=>{
-  for(const renderer of ['', 'Apple GPU','WebKit WebGL'])assert.equal(recommendQuality({renderer,mobile:true,cores:6}),1);
-  for(const renderer of ['Adreno (TM) 610','Mali-G57'])
-    assert.equal(recommendQuality({renderer,mobile:true,cores:8}),0);
-  assert.equal(recommendQuality({renderer:'Adreno (TM) 740',mobile:true,cores:8,memory:8}),1);
-  assert.equal(recommendQuality({renderer:'Adreno 740',mobile:true,memory:4}),0);
-  assert.equal(recommendQuality({renderer:'Apple M2',mobile:true}),1);
+test('recommendations are scoped to equivalent workloads, including rotated mobile screens',()=>{
+  const key=(w,h,r,nativeResolution=true)=>displayKey(w,h,r,true,{nativeResolution});
+  assert.equal(key(390,844,3),key(844,390,3));
+  assert.notEqual(key(390,844,3),key(390,844,2));
+  assert.notEqual(key(390,844,3),key(390,844,3,false));
+  assert.notEqual(key(390,844,3),key(1024,768,3));
 });
 
-test('startup handles missing and privacy-restricted WebGL hints',()=>{
-  const masked={getContext:()=>({getExtension:()=>null,RENDERER:3,getParameter:()=> 'WebKit WebGL'})};
-  const hidden={getContext(){throw Error('blocked')}};
-  for(const [canvas,device,want] of [
-    [masked,{userAgent:'Android'},1],[hidden,{userAgentData:{mobile:true}},1],
-    [hidden,{platform:'MacIntel',maxTouchPoints:5},1],
-    [masked,{userAgent:'Windows',maxTouchPoints:5},1],[hidden,{},1]
-  ]){
-    const settings={quality:2,autoQuality:true};
-    const profile=startupProfile(canvas,settings,device);
-    assert.equal(settings.quality,want);
-    assert.equal(profile(),want);
-  }
-});
-
-test('manual startup never overrides the setting or probes until Auto is requested',()=>{
-  let reads=0;
-  const gl={
-    getExtension:name=>name==='WEBGL_debug_renderer_info'?{UNMASKED_RENDERER_WEBGL:17}:null,
-    getParameter:key=>{reads++;return key===17?'GeForce RTX 4080':'Unknown'}
-  };
-  const canvas={getContext:type=>type==='webgl2'?gl:null};
-  const settings={quality:0,autoQuality:false};
-  const profile=startupProfile(canvas,settings,{userAgent:'Windows'});
-  assert.equal(settings.quality,0);
-  assert.equal(reads,0);
-  assert.equal(profile(),2);
-  assert.equal(profile(),2);
-  assert.equal(reads,1);
-  assert.equal(settings.quality,0);
+test('old, corrupt and unavailable local storage cannot force a profile or prevent startup',()=>{
+  let time=1,value='not JSON';
+  const storage={getItem:()=>value,setItem:(k,v)=>value=v};
+  const memory=profileMemory(storage,()=>time);
+  assert.equal(memory.load('a'),undefined);
+  memory.save('a',0,30);
+  assert.equal(memory.load('a').tier,0);
+  value=JSON.stringify([{key:'a',time:1,tier:8,floor:50}]);
+  assert.equal(memory.load('a'),undefined);
+  for(let i=0;i<10;i++)memory.save(String(i),2,50);
+  assert.equal(memory.load('0'),undefined);assert.equal(memory.load('9').tier,2);
+  time+=8*86400000;
+  assert.equal(memory.load('9'),undefined);
+  const blocked=profileMemory({getItem(){throw Error('blocked')},setItem(){throw Error('blocked')}});
+  blocked.save('x',4,50);assert.equal(blocked.load('x'),undefined);
 });

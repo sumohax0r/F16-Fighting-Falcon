@@ -4,7 +4,13 @@ import * as T from './three.module.js';
 import {windshield} from './windscreen.js';
 import {clamp} from './flight.js';
 import {cinematicGain} from './chase.js';
+import {machFront,machOffset} from './shock.js';
+import {cities} from './skyline-plan.js';
 import {separateParticles,restoreParticles} from './airborne.js';
+import {airProfiles,airGLSL,horizonGLSL,scatterGLSL,impactLighting,impactGLSL,focusGLSL} from './air-light.js';
+import {selectiveBloom,bloomGLSL} from './selective-bloom.js';
+import {sceneAA} from './scene-aa.js';
+import {worldShadowsGLSL,shadowUniforms} from './world-shadows.js';
 const v=(...a)=>new T.Vector3(...a).normalize();
 const c=(...a)=>new T.Color(...a);
 export const fronts=[
@@ -12,10 +18,11 @@ export const fronts=[
   {name:'Golden hour',brief:'Low sun and long shadows',icon:'sunset',sun:v(-.39,.135,-.91),sunlight:c(1.86,1.026,.495),ambient:c(.357,.339,.406),haze:c(0xf7d9bc),zenith:c(0x233862),fog:.000033,storm:0,cloud:.495,base:2440,gold:1},
   {name:'Thunderstorm',brief:'Heavy rain, lightning and turbulence',icon:'storm',sun:v(-.6,.32,-.7),sunlight:c(.24,.22,.22),ambient:c(.32,.39,.49),haze:c(0x738596),zenith:c(0x202b3c),fog:.000155,storm:1,cloud:.95,base:990,gold:0},
   {name:'Variable',brief:'Moving fronts, sun breaks and local rain',icon:'variable',sun:v(-.83,.52,-.4),sunlight:c(1.52,1.406,1.265),ambient:c(.427,.471,.539),haze:c(0xc1e2ff),zenith:c(0x002464),fog:.000025,storm:0,cloud:.42,base:2260,gold:0},
-  {name:'Alpenglow',brief:'Peach skies and sunlit peaks',icon:'sunset',sun:v(.71,.345,.604),sunlight:c(2.00,1.33,.718),ambient:c(.427,.441,.52),haze:c(0xcdc1bf),zenith:c(0x244879),fog:.000025,storm:0,cloud:.414,base:2350,gold:.684}
+  {name:'Alpenglow',brief:'Peach skies and sunlit peaks',icon:'sunset',sun:v(.71,.345,.604),sunlight:c(2.00,1.33,.718),ambient:c(.427,.441,.52),haze:c(0xcdc1bf),zenith:c(0x244879),fog:.000025,storm:0,cloud:.414,base:2350,gold:.684},
+  {name:'Moonlit night',brief:'Bright moon, stars and runway lights',icon:'moon',sun:v(.284,.222,-.934),sunlight:c(.19,.27,.42),ambient:c(.048,.075,.14),haze:c(0x506687),zenith:c(0x03091e),fog:.000032,storm:0,cloud:.284,base:2860,gold:0,night:1}
 ];
 export function weather(id){
-  const w={...fronts[id],variable:id===3?1:0};
+  const w={night:0,...fronts[id],variable:id===3?1:0};
   for(const k of ['sun','sunlight','ambient','haze','zenith'])w[k]=w[k].clone();
   return w;
 }
@@ -33,7 +40,7 @@ export function observerWeather(w,altitude){
   highSky.sun.y+=.235*factor*(1-(w.variable||0));highSky.sun.normalize();
   highSky.storm=w.storm*(1-exposure);highSky.deckStorm=w.storm;
   highSky.fog=w.fog+(fronts[0].fog-w.fog)*factor;
-  for(const k of ['mist','wet','rain','cloud','base','gold','condition','variable'])highSky[k]=w[k];
+  for(const k of ['mist','wet','rain','cloud','base','gold','night','condition','variable'])highSky[k]=w[k];
   return highSky;
 }
 const keys=['sun','sunlight','ambient','haze','zenith'];
@@ -110,6 +117,9 @@ function densityAt(sample,x,y,z,t,w,local){
   const j=r+shear*.27*(sample(u*.36-.32,v*.12-.32,r*.36-.32,3)-.5);
   const s=v+.137-.393*q-.208*j+shear*.13*(sample(u*.36-.32,v*.12-.32,r*.36-.32,2)-.5);
   const billow=sample(q,s,j,2);
+  // Vary the condensation level within each cell, including the low,
+  // broad sides visible when flying almost level with the cloud floor.
+  const skirt=.045*(1-smooth(.21,.68,billow));
   const field=sample(q,s,j,0)*.71+sample(q,s,j,1)*.29+cover*.32-.968+.49*cloud+.16*(billow-.51);
   const tower=smooth(.31,.735,type+.115*storm);
   let foot=(.007+.041*(1-tower)+.033*(1-cover))*(1-.68*storm);
@@ -120,7 +130,7 @@ function densityAt(sample,x,y,z,t,w,local){
     foot+=((.007+.041*(1-floorTower)+.033*(1-cover))*.62-foot)*w.variable;
   }
   const depth=.24+.51*tower+.115*storm+.13*cover;
-  const p=smooth(foot,foot+.071,h)*(1-smooth(.24*depth,depth,h));
+  const p=smooth(foot+skirt,foot+skirt+.071,h)*(1-smooth(.24*depth,depth,h));
   return smooth(-.022,.082,field*p-.146*(1-p));
 }
 export function blendWeather(w,id,dt,f,tex){
@@ -129,6 +139,9 @@ export function blendWeather(w,id,dt,f,tex){
   const variable=id===3?1:0,a=1-Math.exp(-dt*(variable?.42:.93));
   // Fade a manually changed preset. Traversing a storm does not change
   // this weight, or move the entire sky to the pilot's local weather.
+  const night=target.night||0;
+  w.night=(w.night||0)+(night-(w.night||0))*a;
+  if(Math.abs(w.night-night)<.0001)w.night=night;
   w.variable=(w.variable||0)+(variable-(w.variable||0))*a;
   if(Math.abs(w.variable-variable)<.0001)w.variable=variable;
   if(w.variable)front=frontStrength(sample,(x+14*t)*.000063,(z+4*t)*.000063,t);
@@ -172,7 +185,7 @@ export function blendWeather(w,id,dt,f,tex){
   // reapplying the rain film or putting a sunlit jet back in the storm.
   const liquid=Math.max(w.mist*liquidFraction(w,y),w.rain);
   w.wet=(w.wet||0)+(liquid-(w.wet||0))*(1-Math.exp(-dt*(liquid>(w.wet||0)?1.45:.38)));
-  w.condition=w.mist>.38?'In cloud':y>cloudLayers[2].height+cloudLayers[2].radius?'Above clouds':y>=upperBase?'High clouds':w.rain>.68?'Thunderstorm':w.rain>.17?'Rain':w.cloud>.57?'Overcast':w.gold>.52?'Golden hour':w.cloud>.445?'Scattered clouds':'Clear';
+  w.condition=w.mist>.38?'In cloud':y>cloudLayers[2].height+cloudLayers[2].radius?'Above clouds':y>=upperBase?'High clouds':w.rain>.68?'Thunderstorm':w.rain>.17?'Rain':w.night>.5?'Moonlit night':w.cloud>.57?'Overcast':w.gold>.52?'Golden hour':w.cloud>.445?'Scattered clouds':'Clear';
 }
 export function volume(vox=voxels()){
   const N=64;
@@ -212,7 +225,7 @@ varying vec2 vUv;
 uniform mat4 rayMatrix;
 uniform vec3 eye,sun,haze,zenith,sunlight,ambient;
 uniform float clock,storm,cloud,base,gold,flash,nearZ,farZ;
-uniform float variable;
+uniform float variable,night,detailTier;
 uniform sampler2D depthMap;
 uniform vec2 sceneArea,sceneEdge;
 // Coordinates outside the active viewport must never fetch a stale
@@ -268,6 +281,10 @@ float shape(vec3 uv,float humidity,vec3 bounds,float h){
   // probe when the vertical envelope attenuates it this far.
   if(profile*(.2564+.32*humidity+.49*bounds.z)<.034)return -.146;
   vec4 n=textureLod(noiseTex,cloudParcel(uv),0.);
+  if(h<bounds.x+.116){
+    float skirt=.045*(1.-smoothstep(.21,.68,n.b));
+    profile=smoothstep(bounds.x+skirt,bounds.x+skirt+.071,h)*(1.-smoothstep(.24*bounds.y,bounds.y,h));
+  }
   float field=n.x*.71+n.y*.29+humidity*.32-.968+.49*bounds.z+.16*(n.b-.51);
   return field*profile-.146*(1.-profile);
 }
@@ -351,11 +368,12 @@ void distantDeck(vec3 d,float limit,float reach,float jitter,inout vec3 light,in
   vec2 span=shell(base+1710.,1670.,d.y,rangeLimit);
   float start=max(span.x,.69*reach),end=span.y;
   if(start>=min(limit,end))return;
-  float width=(end-start)*.25;
+  int count=detailTier>=4.?6:detailTier>=3.?5:detailTier<1.?3:4;
+  float width=(end-start)/float(count);
   float offset=.5+.075*min(1.,1600./width)*(jitter-.5);
   vec3 drift=eye+vec3(14.,0.,4.)*clock;
-  for(int k=0;k<4;k++){
-    if(T<.015)break;
+  for(int k=0;k<6;k++){
+    if(k>=count||T<.015)break;
     float t=start+width*(float(k)+offset);
     // Anchor samples to the cloud itself. A nearer ridge should only
     // hide the part behind it, without shifting every visible sample.
@@ -373,7 +391,8 @@ void distantDeck(vec3 d,float limit,float reach,float jitter,inout vec3 light,in
     vec3 shear=(fronts.rba-.5)*vec3(.19,.13,.27)*smoothstep(.12,.38,h);
     uv=cloudParcel(uv+shear);
     vec3 n=textureLod(noiseTex,uv,0.).rgb;
-    float profile=smoothstep(bounds.x,bounds.x+.071,h)*(1.-smoothstep(.24*bounds.y,bounds.y,h));
+    float skirt=.045*(1.-smoothstep(.21,.68,n.b));
+    float profile=smoothstep(bounds.x+skirt,bounds.x+skirt+.071,h)*(1.-smoothstep(.24*bounds.y,bounds.y,h));
     float field=dot(n,vec3(.71,.29,.16))+.32*fronts.g+.49*local.x-1.0496;
     field=field*profile-.146*(1.-profile);
     vec2 axis=mat2(.823,.568,-.568,.823)*uv.xz;
@@ -385,12 +404,12 @@ void distantDeck(vec3 d,float limit,float reach,float jitter,inout vec3 light,in
     field+=(1.-farBlend)*dot(f-.5,vec3(.10,.07,.067));
     float density=smoothstep(-.026-.044*farBlend,.085+.062*farBlend,field);
     if(density<.002)continue;
-    float opacity=coverage*(1.-exp(-density*min(2.4,width*.0045)))*(1.-smoothstep(46000.,rangeLimit,t));
+    float opacity=coverage*(1.-exp(-density*min(9.6/float(count),width*.0045)))*(1.-smoothstep(46000.,rangeLimit,t));
     vec3 lit=farBlend==1.?vec3(.5):textureLod(noiseTex,fine+.045*sun,0.).rgb;
     float relief=dot(f-lit,vec3(.69,.49,.56));
     float top=clamp(.08+.46*h/bounds.y+1.04*field+.24*(n.b-.5)+(1.-farBlend)*(.18*(f.g-.5)+.85*relief)+local.y*.055,0.,1.);
-    vec3 shade=ambient*.57+vec3(.045,.063,.084);
-    vec3 sunlit=sunlight*.81+vec3(.16,.19,.22);
+    vec3 shade=ambient*.57+vec3(.045,.063,.084)*(1.-.94*night);
+    vec3 sunlit=sunlight*.81+vec3(.16,.19,.22)*(1.-.94*night);
     vec3 col=mix(shade,sunlit,top);
     col=mix(col,haze,1.-exp(-t*.000013));
     absorb(opacity,t,col,light,T,moment);
@@ -418,12 +437,12 @@ void upperDeck(int level,vec3 d,float limit,float jitter,inout vec3 light,inout 
   float front=smoothstep(bank?.527:.49,.724,dot(band.rg,vec2(.38,.62))+.11*(cover-.46));
   if(!ice&&front<(bank?.11:.012))return;
   float crest=.88*(band.r-.5)+.6*(band.b-.49);
-  int count=ice?1:4;
+  int count=ice?1:(detailTier>=4.?6:detailTier>=3.?5:detailTier<1.?3:4);
   float width=path/float(count);
   float offset=.5+(ice?0.:.11*min(1.,1800./width)*(jitter-.5));
   vec3 shade=ambient*.62+sunlight*.12;
-  vec3 bright=vec3(.17,.2,.25)+sunlight*.73;
-  for(int k=0;k<4;k++){
+  vec3 bright=vec3(.17,.2,.25)*(1.-.94*night)+sunlight*.73;
+  for(int k=0;k<6;k++){
     if(k>=count)break;
     float f=(float(k)+offset)/float(count);
     float t=span.x+path*mix(f,f*f,bend);
@@ -440,13 +459,23 @@ void upperDeck(int level,vec3 d,float limit,float jitter,inout vec3 light,inout 
       bank?5.5*smoothstep(.11,.84,front)*profile*smoothstep(.543,.67,field):1.72*front*profile*smoothstep(.503,.68,field);
     if(density<.002)continue;
     float ds=width*mix(1.,2.*f,bend);
-    float opacity=1.-exp(-density*min(ice?1.63:.91,ds/(layer.y*2.)));
+    float opacity=1.-exp(-density*min(ice?1.63:3.64/float(count),ds/(layer.y*2.)));
     opacity*=1.-smoothstep(.41*layer.z,layer.z,t);
     // A distant grazing ray covers many cells per pixel. Suppress the
     // narrow projected bands without thinning a cloud around the camera.
     opacity*=1.-.76*(1.-smoothstep(.004,.066,abs(d.y)))*smoothstep(16000.,44000.,t);
     float loft=ice?.81:smoothstep(-.52,.67,h-crest-.17*d.y+.59*(cell.b-.5)+.63*(lace-.5));
     vec3 lit=mix(shade,bright,loft)*(.84+.26*cell.b+.29*(lace-.5));
+    if(detailTier>=3.&&!ice&&t<53000.){
+      // Approximate optical thickness along the solar ray. One nearby
+      // density step gives the upper banks a shaded lee and a lit edge.
+      vec3 offset=upperUV(sun.xz*740.)-vec3(0.,.17,0.);
+      vec3 lee=textureLod(noiseTex,flow+offset*(bank?vec3(2.63,3.63,3.64):vec3(3.43,2.83,4.81))
+        +vec3(0.,.077*sun.y,0.),0.).rgb;
+      float grad=dot(cell-lee,vec3(.72,.28,.42));
+      float shapeLight=clamp(grad*1.55,-.29,.43);
+      lit*=1.+shapeLight*(1.-smoothstep(23000.,53000.,t));
+    }
     lit=mix(lit,haze,1.-exp(-t*.000018));
     absorb(opacity,t,lit,light,T,moment);
   }
@@ -539,7 +568,7 @@ void main(){
       float plume=smoothstep(.29,.72,cell.r+.14*fronts.g);
       float rise=(cell.b-.49)*(.069+.076*plume)+.083*(cell.g-.5)+.045*(cell.r-.5);
       float frill=.068*(curl.b-.52)+.032*(curl.a-.51)+.054*(curl.g-.47);
-      vec4 lace=rangeFade==0.?vec4(0.):textureLod(noiseTex,whorl*4.28+.22*curl.gbr,0.);
+      vec4 lace=detailTier<1.?vec4(.5):rangeFade==0.?vec4(0.):textureLod(noiseTex,whorl*4.28+.22*curl.gbr,0.);
       float fringe=.037*(lace.a-.5)+.039*(lace.r-.5)+.021*(lace.b-.51);
       float edge=rise+rangeFade*(frill+fringe);
       float dense=smoothstep(-.004,.097,f+edge);
@@ -551,7 +580,7 @@ void main(){
       float lip=.125*(nearLobe-.49)+(.063*(inner.b-.52)+.035*(inner.a-.5))*rangeFade;
       float nearShadow=max(0.,shadowProbe(uv,fronts.g,bounds,level,83.)+lip);
       float midShadow=max(0.,shadowProbe(uv,fronts.g,bounds,level,310.)+.45*rise);
-      float farShadow=max(0.,shadowProbe(uv,fronts.g,bounds,level,940.));
+      float farShadow=detailTier<1.?midShadow:max(0.,shadowProbe(uv,fronts.g,bounds,level,940.));
       float depthSun=nearShadow*11.3+midShadow*13.4+farShadow*19.7;
       float scatter=exp(-depthSun),bounce=exp(-.31*depthSun);
       float relief=(cell.b-nearLobe)*1.65+rangeFade*((curl.b-inner.b)*.99+(curl.a-inner.a)*.59+fringe*4.35);
@@ -562,7 +591,7 @@ void main(){
       float rim=(1.-exp(-depthSun*5.))*exp(-depthSun*.77);
       vec3 direct=sunlight*(.009+.106*bounce+(.069+powder*.68+forward*.45)*scatter+(.16+forward*.43)*rim);
       direct*=clamp(1.+relief+edge*.91,.41,1.63);
-      vec3 col=indirect+direct;
+      vec3 col=indirect*(1.-.92*night)+direct*(1.-.44*night);
       col*=1.-max(0.,local.y-storm)*.62*(1.-smoothstep(.32,.88,h));
       col+=vec3(.71,.77,1.)*flash*(.12+scatter*.6);
       col=mix(col,haze*.88,1.-exp(-max(travel-600.,0.)*.000031));
@@ -667,54 +696,14 @@ void main(){
   trust*=1.078-.22*exact;
   gl_FragColor=mix(now,last,trust);
 }`;
-// Low-resolution single scattering in the first few kilometres. March the
-// sight line only as far as its first solid hit. Sample shadows toward the
-// sun from the actual elevation texture and the moving cloud field.
-const shafts=common+`
-uniform sampler2D relief;
-float visibility(vec3 p){
-  float cover=0.;
-  float t=82.;
-  for(int k=0;k<7;k++){
-    vec2 xz=p.xz+sun.xz*t;
-    vec2 uv=xz/102400.+vec2(1608.5,2448.5)/4096.;
-    float y=dot(textureLod(relief,uv,max(0.,float(k)-1.65)).rg,vec2(4080.,15.9375))-224.;
-    cover=max(cover,smoothstep(-.12,.045,(y-p.y-4.)/t-sun.y));
-    if(cover>=1.)return 0.;
-    t*=1.98;
-    if(sun.y>.12&&(sun.y-.12)*t>=3873.-p.y-4.)break;
-  }
-  float dt=(base+460.-p.y)/max(.125,sun.y);
-  vec3 uv=(p+sun*max(0.,dt)+vec3(clock*14.,0.,clock*4.))*vec3(.000063,.000066,.000063);
-  vec4 n=texture(noiseTex,cloudParcel(uv));
-  float layer=texture(noiseTex,uv*vec3(.36,.12,.36)-.32).g;
-  float coverage=cloudFront(noiseTex,uv.xz,clock,variable,vec2(cloud,storm)).x;
-  float density=n.r*.71+n.g*.29+layer*.32-.968+.49*coverage+.16*(n.b-.51);
-  return (1.-cover)*(1.-.83*smoothstep(-.038,.099,density)*smoothstep(0.,420.,dt));
-}
-void main(){
-  vec3 ray=rayDir();
-  float reach=min(4900.,depth()*length(ray));
-  vec3 d=normalize(ray);
-  float rnd=hash(gl_FragCoord.xy);
-  vec2 amount=vec2(0.);
-  if(eye.y<5800.&&storm<.97){
-    for(int i=0;i<10;i++){
-      float t=(float(i)+.22+.56*rnd)*.1;
-      vec3 p=eye+d*(t*t*reach);
-      float optical=(1.-smoothstep(120.,3650.,p.y))*t*exp(-.00028*t*t*reach);
-      if(optical>.001)amount+=optical*vec2(visibility(p),1.);
-    }
-  }
-  gl_FragColor=vec4(amount*.19,sqrt(reach/4900.),1.);
-}`;
+const shafts=common+airGLSL;
 
 // The front, weaker tail and final wake each have time to cross a wide
 // display before this branch and its aircraft-space transform switch off.
 const shockDuration=1.32;
 const composite=common+`
 uniform sampler2D lightVolume;
-uniform float airEnabled;
+uniform float airEnabled,sceneExposure;
 uniform vec3 sunClip;
 uniform sampler2D landscape,skyMap;
 uniform sampler2D skyRange,particles,particleDepth;
@@ -726,15 +715,52 @@ uniform float rush,speedGain;
 uniform bool cinematic;
 uniform float wet,rain,mist,aspect,glass,spray;
 uniform mat3 localRay;
-uniform vec4 pressureFront;
+uniform vec4 pressureFront,strikeVector;
 uniform sampler2D waterFilm;
 uniform vec2 shockCenter;
+uniform vec4 shockPlane;
+uniform vec3 shockAxis;
+uniform float compressionTime;
 uniform vec3 nozzle,exhaustDir;
 uniform float engineHeat;
 uniform float shockAge;
 uniform vec3 compression;
 uniform vec3 noseView;
 uniform vec4 liftVapor;
+// Project through the south pole. The star atlas has no seam above the
+// horizon and remains fixed to the world when the aircraft rolls.
+vec3 starlight(vec3 d,float altitude){
+  vec2 tile=78.*d.xz/(1.+d.y);
+  vec3 seed=fract(floor(tile).xyx*vec3(.1031,.1030,.0973));
+  seed+=dot(seed,seed.yzx+33.33);
+  vec3 star=fract((seed.xxy+seed.yzz)*seed.zyx);
+  vec2 q=fract(tile)-.17-.66*star.xy;
+  // Hold a subpixel core at wide fields of view. Integrate its brightness
+  // over the angular footprint of one display pixel.
+  float radius=clamp(69.*sceneEdge.y*length(rayMatrix[1].xyz)/(1.+d.y),.031,.113);
+  float power=exp2(-dot(q,q)/(radius*radius))*(.045+.44*pow(star.z,9.));
+  return power*mix(vec3(.61,.79,1.),vec3(1.,.83,.64),star.x)
+    *smoothstep(.012,.29-.14*altitude,d.y);
+}
+vec3 moonlight(vec3 d,float height,float alt){
+  float r=length(d-sun);
+  vec3 sky=mix(zenith*(1.-.64*alt),vec3(.084,.135,.239),exp(-height*(8.+alt*5.)));
+  sky+=vec3(.33,.58,1.)*(.065/(1.+107.*r*r)+.24/(1.+2400.*r*r));
+  if(d.y>.012)sky+=starlight(d,alt)*smoothstep(.036,.28,r);
+  if(r<.026){
+    // Subtle maria and limb falloff. Fix the texture in the lunar plane.
+    vec3 east=normalize(vec3(-sun.z,0.,sun.x));
+    vec2 p=vec2(dot(d,east),dot(d,cross(east,sun)))/.019;
+    float z=sqrt(max(0.,1.-dot(p,p)));
+    vec3 samplePos=vec3(p,z);
+    float rock=textureLod(noiseTex,samplePos*.065,0.).r;
+    rock+=.43*textureLod(noiseTex,samplePos*.221,0.).g;
+    float albedo=(.62+.39*z)*(.67+.33*smoothstep(.61,.82,rock));
+    float edge=clamp(sceneEdge.y*length(rayMatrix[1].xyz),.00018,.004);
+    sky=mix(sky,vec3(.98,1.,1.04)*albedo,1.-smoothstep(.019-edge,.019+edge,r));
+  }
+  return sky;
+}
 vec3 clearSky(vec3 d){
   float alt=smoothstep(500.,16200.,eye.y);
   // Atmospheric path length shrinks quickly above the tropopause.
@@ -778,28 +804,18 @@ vec3 clearSky(vec3 d){
     col+=(centre*disc*5.4+mix(centre,sunlight,.41)*glare)
       *((1.-storm)*(1.-smoothstep(.176,.27,r)));
   }
+  if(night>0.){
+    vec3 stars=moonlight(d,height,alt);
+    col=mix(col,mix(stars,vec3(.025,.051,.094),groundPath),night);
+  }
   return col;
 }
-// Integrate local horizon angles in opposing directions in screen space.
-// The two tangents cancel on flat surfaces, including the inclined river.
-// Reject samples across a large depth jump to avoid outlining a far ridge.
-float localHorizon(vec2 uv,vec2 delta,float z,float radius){
-  vec2 a=vec2(readDepth(uv-delta),readDepth(uv+delta));
-  vec2 dz=z-nearZ*farZ/(farZ-a*(farZ-nearZ));
-  vec2 angles=dz*inversesqrt(dz*dz+radius*radius);
-  float continuity=1.-smoothstep(4.,11.,max(abs(dz.x),abs(dz.y))/radius);
-  return max(0.,angles.x+angles.y-.14)*continuity;
-}
-float contactLight(vec2 uv,float z){
-  vec2 pix=2.*sceneEdge/sceneArea;
-  float zoom=length(rayMatrix[1].xyz);
-  float unit=2.*zoom*z*pix.y;
-  float cavity=localHorizon(uv,pix*vec2(2.,1.),z,2.24*unit);
-  cavity+=localHorizon(uv,pix*vec2(-1.,3.),z,3.16*unit);
-  cavity+=localHorizon(uv,pix*vec2(5.,-3.),z,5.83*unit);
-  cavity+=localHorizon(uv,pix*vec2(2.,8.),z,8.25*unit);
-  return 1.-min(.43,cavity*.148)*(1.-smoothstep(540.,4800.,z));
-}
+${horizonGLSL}
+${scatterGLSL}
+${impactGLSL}
+${focusGLSL}
+${worldShadowsGLSL}
+${bloomGLSL}
 // Fill the gap between the terrain shadow field and small occluders in
 // the camera depth buffer. Project a short ray towards the solar disc.
 // Fade at frame borders and reject large foreground depth discontinuities.
@@ -882,25 +898,6 @@ void main(){
     uv+=bead.xy*(.011+.009*spray)+vec2(noise-.5)*vapor*.007;
     if(glass<.5){bead=vec3(0.);splash=0.;}
   }
-  float strikeFlash=0.;
-  if(pressureFront.w>0.){
-    vec2 span=vec2(aspect,1.);
-    vec2 offset=(uv-pressureFront.xy)*span;
-    float age=pressureFront.z,r=length(offset);
-    vec2 dir=offset/max(r,.002);
-    // A sharp leading compression and two successively wider rebounds.
-    float amp=pressureFront.w*exp(-2.95*age);
-    float pulse=0.;
-    for(int i=0;i<3;i++){
-      float t=age-float(i)*.083;
-      float front=(r-.024-4.8*t)/(.064+.037*float(i)+.12*age);
-      float rim=exp(-front*front);
-      float fade=smoothstep(-.012,.025,t)/(1.+float(i));
-      pulse+=fade*front*rim;
-      strikeFlash+=amp*fade*rim;
-    }
-    uv=clamp(uv+dir/span*(.071*pulse*amp),vec2(.001),vec2(.999));
-  }
   // Closest approach of each camera ray to the hot jet behind the nozzle.
   // Refract only scenery seen through the exhaust. The airframe is drawn
   // later, keeping the rear fuselage, petals and shock diamonds sharp.
@@ -926,7 +923,7 @@ void main(){
     }
   }
   float pressure=0.,rarefaction=0.,collar=0.,silverRim=0.;
-  if(shockAge<${shockDuration}||compression.y>.001){
+  if((shockAge<${shockDuration}&&(glass>.5||shockPlane.w>0.))||compression.y>.001){
     // Inside, use a cone measured in aircraft coordinates. The front
     // crosses the side windows later than the windscreen. Looking left
     // or right must carry the wave off-axis with the nose.
@@ -935,17 +932,18 @@ void main(){
     float age=shockAge;
     float eddy=0.;
     if(glass>.5){
-      vec3 local=normalize(localRay*rayDir());
-      r=acos(clamp(-local.z,-1.,1.));
+      vec3 ray=normalize(rayDir());
+      vec3 local=localRay*ray;
+      r=acos(clamp(dot(ray,shockAxis),-1.,1.));
       radial=(vUv-.5)*vec2(aspect,1.)*(-noseView.z)-noseView.xy;
       // Approach haze follows the azimuth of each ray. Pull the wet
       // front out past the canopy on release, shedding wisps behind it.
       float release=compression.z;
-      float wind=clock*.33+release*.92;
-      vec3 p=vec3(local.xy*(.82-.26*release),local.z*.6-wind*.63);
-      vec4 curl=textureLod(noiseTex,p,0.);
-      vec4 wisps=textureLod(noiseTex,2.8*p+.21*curl.rgr-vec3(0.,0.,wind*.37),0.);
-      float fine=textureLod(noiseTex,p*7.1+wisps.grr*.22,0.).r;
+      vec3 wind=vec3(.89,2.41,4.42)*compressionTime+release*vec3(.75,1.2,1.63);
+      vec3 p=vec3(local.xy*(.82-.26*release),local.z*.6);
+      vec4 curl=textureLod(noiseTex,p-vec3(0.,0.,wind.x),0.);
+      vec4 wisps=textureLod(noiseTex,2.8*p+.21*curl.rgr-vec3(0.,0.,wind.y),0.);
+      float fine=textureLod(noiseTex,p*7.1+wisps.grr*.22-vec3(0.,0.,wind.z),0.).r;
       eddy=dot(curl.rg-.5,vec2(.77,.43))+.44*(wisps.g-.5)+.23*(fine-.5);
       float edge=r-compression.x+.14*eddy;
       float veil=smoothstep(-.06,.245,edge)*(1.-smoothstep(.54,1.43,edge));
@@ -954,7 +952,13 @@ void main(){
       collar=clamp(veil*opacity*(.19+.92*torn+.18*fine),0.,.86);
       silverRim=(1.-smoothstep(.018,.138,abs(edge-.074)))*opacity*torn;
     }else{
-      eddy=textureLod(noiseTex,vec3(radial*.89,age*.35),0.).r-.5;
+      // Compress the ring along the projected flight axis in profile.
+      // Refract along the ellipse normal, perpendicular to its crest.
+      vec2 axial=shockPlane.xy*dot(radial,shockPlane.xy);
+      vec2 plane=(radial+axial*(shockPlane.z-1.))*shockPlane.w;
+      r=length(plane);
+      radial+=axial*(shockPlane.z*shockPlane.z-1.);
+      eddy=textureLod(noiseTex,vec3(plane*.89,age*1.73),0.).r-.5;
     }
     if(age<${shockDuration}){
       // A broad front accelerates over the canopy, followed by two
@@ -965,6 +969,7 @@ void main(){
         if(t<0.)continue;
         float strength=(i==0?1.:i==1?.56:.28)*smoothstep(0.,.022,t)
           *(1.-smoothstep(.68,.96,t));
+        if(glass<.5)strength/=max(1.,shockPlane.w);
         float front=r-(glass>.5?.236+t*(1.22+1.8*t):.057+t*(1.18+1.31*t));
         front+=eddy*(.041+.032*t);
         float u=front/(.048+.083*t+.008*float(i));
@@ -988,6 +993,32 @@ void main(){
     // Keep filter weights normalized. Scale only the shutter travel.
     uv-=.056*speedGain*edgeSpeed*flow;
     smear=.023*speedGain*edgeSpeed*flow;
+  }
+  float strikeFlash=0.;
+  if(pressureFront.w>0.){
+    vec2 span=vec2(aspect,1.);
+    vec2 offset=(uv-pressureFront.xy)*span;
+    vec2 dir=offset/max(length(offset),.002);
+    // Tangency to the same expanding sphere as the visible 3D ring.
+    // A side view, zoom or camera pullback must move both together.
+    vec3 ray=normalize((rayMatrix*vec4(uv*2.-1.,1.,1.)).xyz);
+    float age=pressureFront.z,r=length(cross(ray,strikeVector.xyz));
+    float raw=readDepth(pressureFront.xy);
+    float surface=nearZ*farZ/(farZ-raw*(farZ-nearZ));
+    float occlusion=smoothstep(3.,12.+.015*strikeVector.w,strikeVector.w-surface);
+    float amp=pressureFront.w*exp(-1.46*age)*(1.-occlusion)
+      *smoothstep(0.,6.,dot(ray,strikeVector.xyz));
+    float pulse=0.;
+    for(int i=0;i<3;i++){
+      float t=age-float(i)*.083;
+      float radius=340.*max(t,0.);
+      float front=(r-radius)/(2.8+.048*radius+.004*strikeVector.w+1.7*float(i));
+      float rim=exp(-front*front);
+      float fade=smoothstep(-.012,.025,t)/(1.+float(i));
+      pulse+=fade*front*rim;
+      strikeFlash+=amp*fade*rim;
+    }
+    uv=clamp(uv+dir/span*(.071*pulse*amp),vec2(.001),vec2(.999));
   }
   // Sample distance on the same ray as depth, including the speed lens,
   // heat distortion and pressure waves.
@@ -1039,31 +1070,34 @@ void main(){
   }
   float horizonFade=isSky?1.:smoothstep(41200.,62000.,range);
   vec3 skyColor=vec3(0.);
-  if(horizonFade>0.)skyColor=clearSky(d);
-  vec3 col=isSky?terrain.rgb+(1.-terrain.a)*skyColor:mix(terrain.rgb,skyColor,horizonFade);
-  if(!isSky&&airEnabled>.5&&z<4800.){
-    col*=contactLight(uv,z);
-    if(airEnabled>1.5&&z<1700.&&storm<.93)col*=sunContact(uv,z);
-    // Ease out the valley fill before the contact-light pass ends.
-    // Slant range keeps the same patch of sea lit as the camera pans.
-    float fill=1.-smoothstep(1600.,4800.,range);
-    float luminance=dot(col,vec3(.2126,.7152,.0722));
-    col*=1.+.24*fill*(1.-smoothstep(.08,.59,luminance))*(1.-storm);
+  // A temporally resolved edge can contain both foreground and sky.
+  // Shade only the world contribution, then put the sky back behind it.
+  if(horizonFade>0.||terrain.a<.999)skyColor=clearSky(d);
+  vec3 point=eye+viewRay*z;
+  vec3 face=vec3(0.,1.,0.);
+  if(pulseCount>0){
+    vec3 n=cross(dFdx(point),dFdy(point));
+    face=n*inversesqrt(max(1.e-12,dot(n,n)));
   }
-  if(airEnabled>.5&&eye.y<5700.&&storm<.97){
-    vec3 volumeLight=texture2D(lightVolume,uv).rgb;
-    float travel=min(range,4900.)/4900.;
-    float matchDepth=1.-smoothstep(.02,.18,abs(sqrt(travel)-volumeLight.z));
-    float light=volumeLight.x*travel*matchDepth;
-    float scatter=.032+.067*gold+.36*pow(max(0.,dot(sun,d)),10.);
-    float dim=1.-smoothstep(3700.,5700.,eye.y);
-    float strength=.54*dim*(1.-storm)*(1.-smoothstep(.09,.49,d.y));
-    vec3 mist=vec3(.019,.026,.037)*volumeLight.y+sunlight*light*scatter;
-    col=mix(col,col*(1.-volumeLight.y*travel*.092)+mist*vec3(.92,.93,1.)*sqrt(travel),strength);
+  if(!isSky){
+    if(focusDistance>0.)terrain.rgb=cinemaFocus(uv,terrainDepth,z,terrain.rgb);
+    if(detailTier>=2.)terrain.rgb*=worldShadow(point,range);
+    if(airEnabled>.5&&z<3350.){
+      terrain.rgb*=contactLight(uv,z);
+      if(detailTier>2.5&&z<1700.&&storm<.93)terrain.rgb*=sunContact(uv,z);
+      float fill=1.-smoothstep(1400.,3350.,range);
+      float luminance=dot(terrain.rgb,vec3(.2126,.7152,.0722));
+      terrain.rgb*=1.+.21*fill*(1.-smoothstep(.08,.59,luminance))*(1.-storm);
+    }
+    if(pulseCount>0)terrain.rgb+=terrain.a*impactLight(point,face,terrain.rgb);
   }
+  vec3 litTerrain=terrain.rgb+(1.-terrain.a)*skyColor;
+  vec3 col=isSky?litTerrain:mix(litTerrain,skyColor,horizonFade);
+  if(airEnabled>.5&&eye.y<5700.&&storm<.97)col=scatterAir(col,uv,range,d);
+  col+=localBloom(uv);
   // Hold the shadows blue, but let direct daylight turn the illuminated
   // tops white. Preserve gold-hour colour and the dark storm underbelly.
-  float daylight=(1.-gold)*(1.-storm);
+  float daylight=(1.-night)*(1.-gold)*(1.-storm);
   vec3 cloudLight=2.*cl.rgb;
   cloudLight-=.24*max(vec3(0.),cloudLight-.45*cl.a)*daylight;
   float cloudWhite=smoothstep(.28,.90,cloudLight.g/max(.005,cl.a));
@@ -1123,11 +1157,11 @@ void main(){
       float torn=smoothstep(-.27,.28,flow+.138*(fine.b-.5));
       float edge=smoothstep(.19,.47,angle)*(1.-smoothstep(1.08,1.98,angle));
       float opacity=.5*edge*pull*(.62*veil*(.22+.78*torn)+.138*strand);
-      vec3 lit=ambient*1.08+sunlight*(.28+.17*toward)+vec3(.064,.069,.076);
+      vec3 lit=ambient*1.08+sunlight*(.28+.17*toward)+vec3(.064,.069,.076)*(1.-.94*night);
       col=mix(col,lit*(.93+.29*flow),opacity);
     }
   }
-  col*=1.-radius*(.22+.13*afterburner+stress);
+  col*=sceneExposure*(1.-radius*(.22+.13*afterburner+stress));
   col=mix(col,vec3(dot(col,vec3(.21,.72,.07))),stress*.64);
   float chroma=mix(.085*(1.-.6*storm),.01,horizonFade);
   col=mix(col,vec3(dot(col,vec3(.21,.72,.07))),-chroma*(1.-stress));
@@ -1150,8 +1184,20 @@ void main(){
 // A direction (w=0) keeps world position out of the velocity.
 export function sceneShutter(out,cam,f,mode=cam.userData.motionBlur??2){
   if(!mode||!cam.userData.moving||f.speed<=(mode===2?70:85))return out.set(0,0,0,0);
-  const s=(mode===2?.0136*cinematicGain(f,mode):.0038)*f.speed,p=cam.projectionMatrix.elements;
-  const weight=mode===2?.986*smooth(70,149,f.speed):.56*smooth(85,300,f.speed);
+  // At avenue distance the entire side of a tower can cross the frame
+  // in a second. Use a shorter exposure here so window damage stays visible.
+  // Ease back to the open-air shutter as the towers recede below / behind.
+  let exposure=1;
+  for(const city of cities){
+    const edge=Math.max(Math.abs(city.x-cam.position.x),Math.abs(city.z-cam.position.z),
+      cam.position.y-city.y+240);
+    if(edge<1500){
+      exposure=.38+.62*smooth(730,1500,edge);
+      break;
+    }
+  }
+  const s=exposure*(mode===2?.0136*cinematicGain(f,mode):.0038)*f.speed,p=cam.projectionMatrix.elements;
+  const weight=(.38+.62*exposure)*(mode===2?.986*smooth(70,149,f.speed):.56*smooth(85,300,f.speed));
   out.set(f.forward.x,f.forward.y,f.forward.z,0).applyMatrix4(cam.matrixWorldInverse);
   return out.set(.5*p[0]*s*out.x,.5*p[5]*s*out.y,-s*out.z,weight);
 }
@@ -1211,13 +1257,14 @@ export function createAtmosphere(renderer){
   const ready=buildWeatherTexture(noise);
   const film=windshield(renderer),projected=new T.Vector3(),inv=new T.Quaternion(),matrix=new T.Matrix4(),pitch=new T.Vector3(1,0,0);
   const land=new T.WebGLRenderTarget(2,2,{depthTexture:new T.DepthTexture(2,2,T.UnsignedIntType)});
+  const aa=sceneAA(renderer,land),bloom=selectiveBloom(renderer),events=impactLighting();
   let cloudsRT=new T.WebGLRenderTarget(2,2,{depthBuffer:false,count:2});
   cloudsRT.textures[1].format=T.RGFormat;
   let history=cloudsRT.clone();
   const trace=new T.WebGLRenderTarget(2,2,{depthBuffer:false,count:2});
   trace.textures[1].format=T.RedFormat;
   let phase=0;
-  const air=new T.WebGLRenderTarget(2,2,{depthBuffer:false});
+  let air=new T.WebGLRenderTarget(2,2,{depthBuffer:false}),previousAir=air.clone(),airValid=false;
   const origin=new T.Vector3(),previousView=new T.Quaternion();
   let owner,last=-1,light=0,offset=0,lastFov=0,lastBase=0,lastCloud=0,lastVariable=0;
   const lastSun=new T.Color(),lastAmbient=new T.Color();
@@ -1225,10 +1272,19 @@ export function createAtmosphere(renderer){
     return Math.max(Math.abs(a.r-b.r),Math.abs(a.g-b.g),Math.abs(a.b-b.b))>=threshold;
   }
   const uniforms={};
+  Object.assign(uniforms,events.uniforms,bloom.uniforms,shadowUniforms());
+  uniforms.detailTier={value:1};uniforms.shaftSteps={value:0};
+  uniforms.sceneExposure={value:1};uniforms.focusDistance={value:0};
+  uniforms.previousLight={value:null};uniforms.airWeight={value:0};
+  uniforms.worldToClip={value:new T.Matrix4()};
   for(const [k,value] of Object.entries({...fronts[0],noiseTex:noise,landscape:land.texture,depthMap:land.depthTexture,skyMap:cloudsRT.texture,historyMap:history.texture,historyClip:new T.Matrix4(),frameOffset:0,historyWeight:0,historyTime:0,steps:29,deckStorm:0,skyTexel:new T.Vector2(),shutter:new T.Vector4(),waterFilm:film.texture,spray:0,engineHeat:0,nozzle:new T.Vector3(),exhaustDir:new T.Vector3(),shockAge:10,shockCenter:new T.Vector2(),localRay:new T.Matrix3(),mist:0,wet:0,rain:0,glass:0,aspect:1,clock:0,nearZ:0,farZ:0,eye:v(0,0,0),rayMatrix:new T.Matrix4(),flash:0,afterburner:0,stress:0,darkness:0}))uniforms[k]={value};
   uniforms.sceneArea={value:new T.Vector2(1,1)};uniforms.sceneEdge={value:new T.Vector2(.25,.25)};
   uniforms.sunClip={value:new T.Vector3()};
   uniforms.pressureFront={value:new T.Vector4(0,0,0,0)};
+  uniforms.strikeVector={value:new T.Vector4()};
+  uniforms.shockPlane={value:new T.Vector4(1,0,1,0)};
+  uniforms.shockAxis={value:new T.Vector3()};
+  uniforms.compressionTime={value:0};
   uniforms.cinematic={value:false};
   uniforms.rush={value:0};
   uniforms.speedGain={value:1};
@@ -1245,7 +1301,7 @@ export function createAtmosphere(renderer){
     const mesh=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({vertexShader,fragmentShader:frag,uniforms,depthTest:false,depthWrite:false}));
     mesh.frustumCulled=false;return mesh;
   }
-  uniforms.variable={value:0};
+  uniforms.variable={value:0};uniforms.night={value:0};
   const pass=quad(clouds),compose=quad(composite),fogPass=quad(shafts);
   const flecks=airStreaks(uniforms);
   compose.add(flecks);
@@ -1264,36 +1320,117 @@ export function createAtmosphere(renderer){
     }`);
   lens.material.transparent=true;
   const sparse=quad('#define SPARSE_RAYS\n'+clouds,staggeredVertex),resolve=quad(reconstruct);
+  let mission,sceneTime,weaponCamera,best;
+  function projectBlast(cam,p,age,power=1){
+    if(!p||!(age>=0&&age<2.5&&power>0))return;
+    projected.copy(p).applyMatrix4(cam.matrixWorldInverse);
+    const depth=-projected.z;
+    if(!(depth>cam.near&&depth<cam.far))return;
+    const distance=projected.length();
+    // Both rebounds have passed the lens. The physical kick and audio
+    // at the jet are handled independently, even for an unseen strike.
+    if(age>distance/340+.24)return;
+    projected.applyMatrix4(cam.projectionMatrix);
+    const edge=Math.max(Math.abs(projected.x),Math.abs(projected.y));
+    if(edge>=1)return;
+    const strength=Math.min(1.6,power)*(1-smooth(.95,1,edge))/(1+(distance/920)**1.55);
+    const rank=strength*Math.exp(-1.46*age);
+    if(rank<=best)return;
+    best=rank;
+    uniforms.pressureFront.value.set(.5+.5*projected.x,.5+.5*projected.y,age,strength);
+    uniforms.strikeVector.value.set(p.x-cam.position.x,p.y-cam.position.y,p.z-cam.position.z,depth);
+  }
+  function pressure(cam,f){
+    uniforms.pressureFront.value.w=0;
+    best=.002;
+    if(weaponCamera){
+      if(weaponCamera.phase==='impact')
+        projectBlast(cam,weaponCamera.impactPoint,weaponCamera.impactAge,weaponCamera.impactScale);
+      return;
+    }
+    // Use the time and place of detonation. waveTime is the later
+    // arrival at the aircraft, and the weather clock has its own epoch.
+    const m=mission;
+    if(!m){
+      projectBlast(cam,f.waveOrigin,f.time-f.waveTime,f.wavePower);
+      return;
+    }
+    if(m.blast)projectBlast(cam,m.blast,m.blastAge,m.groundBlast?1.35:1);
+    if(m.burst)projectBlast(cam,m.burst,sceneTime-m.burstTime,m.bombMiss?.68:.4);
+    if(m.impacts)for(const hit of m.impacts)projectBlast(cam,hit.pos,sceneTime-hit.time,hit.scale);
+    if(m.fronts)for(const wave of m.fronts)projectBlast(cam,wave.p,sceneTime-wave.time,wave.scale);
+  }
+  function machLens(cam,f,glass){
+    const front=machFront(f),axis=uniforms.shockAxis.value.copy(front?.direction||f.forward);
+    const view=uniforms.noseView.value.copy(axis).transformDirection(cam.matrixWorldInverse);
+    const projection=cam.projectionMatrix.elements;
+    if(glass){
+      view.x*=.5*projection[0]*cam.aspect;
+      view.y*=.5*projection[5];
+      return;
+    }
+    // The vapour volume and its refraction share a moving world-space
+    // apex and the flight direction captured at Mach 1. A later turn
+    // must not drag the wake around the aircraft.
+    if(front)projected.copy(front.origin);
+    else projected.copy(f.pos).addScaledVector(axis,machOffset(f.boomAge));
+    projected.applyMatrix4(cam.matrixWorldInverse);
+    const depth=-projected.z;
+    if(depth<=cam.near||depth>=cam.far)return;
+    const axial=Math.abs(projected.dot(view))/projected.length();
+    const x=view.x+projected.x/depth*view.z,y=view.y+projected.y/depth*view.z;
+    const length=Math.hypot(x,y);
+    // Use screen-height units for both axes. A finite thickness keeps
+    // the crest visible at grazing angles, including a side-on flyby.
+    uniforms.shockPlane.value.set(length?x/length:1,length?y/length:0,
+      1/Math.sqrt(.065+.935*axial*axial),2*depth/(projection[5]*22));
+    projected.applyMatrix4(cam.projectionMatrix);
+    uniforms.shockCenter.value.set(.5+.5*projected.x,.5+.5*projected.y);
+  }
   return {
     noiseTex:uniforms.noiseTex.value,ready,
     get sceneryWidth(){return land.viewport.z},
     lens(){renderer.render(lens,ortho)},
-    useElevation(map){uniforms.relief.value=map},
-    resize(w,h,quality){
-      uniforms.airEnabled.value=uniforms.relief.value?quality:0;
-      const factor=Math.min(quality===2?.28:.21,440/w);
-      air.setSize(Math.ceil(w*factor),Math.ceil(h*factor));
-      land.setSize(w,h);film.resize(w,h);
+    useElevation(map){uniforms.relief.value=map;uniforms.airEnabled.value=map&&uniforms.shaftSteps.value?1:0},
+    useShadows(values){Object.assign(uniforms,values)},
+    exposure(value){uniforms.sceneExposure.value=value},
+    effects(m,time,follow=null){
+      mission=m;sceneTime=time;weaponCamera=follow;
+      events.update(m,time,uniforms.detailTier.value);
+    },
+    resize(w,h,quality,tier=[1,2,4][quality]){
+      const preset=airProfiles[tier];
+      uniforms.detailTier.value=tier;
+      uniforms.pulseCount.value=0;
+      uniforms.shaftSteps.value=preset.shaftSteps;
+      uniforms.airEnabled.value=uniforms.relief.value&&preset.shaftSteps?1:0;
+      const length=Math.max(w,h);
+      const factor=Math.min(preset.shaftScale,preset.shaftWidth/length);
+      air.setSize(Math.max(1,Math.ceil(w*factor)),Math.max(1,Math.ceil(h*factor)));
+      previousAir.setSize(air.width,air.height);airValid=false;
+      land.setSize(w,h);aa.resize(w,h,tier);bloom.resize(w,h,tier);film.resize(w,h);
       uniforms.sceneEdge.value.set(.5/w,.5/h);
-      const scale=Math.min(1,(quality===2?1860:quality===0?590:1130)/w,quality===2?.94:quality===0?.62:.77);
+      const scale=Math.min(preset.cloudWidth/length,preset.cloudScale);
       cloudsRT.setSize(Math.max(2,Math.floor(w*scale)),Math.max(2,Math.floor(h*scale)));
       history.setSize(cloudsRT.width,cloudsRT.height);owner=null;
       trace.setSize(Math.ceil(cloudsRT.width*.5),Math.ceil(cloudsRT.height*.5));
-      uniforms.steps.value=[24,42,73][quality];
+      uniforms.steps.value=preset.steps;
       uniforms.skyTexel.value.set(1/cloudsRT.width,1/cloudsRT.height);
     },
     render(scene,cam,time,w,flash,f,glass,still=false,airframe=null,cloudScale=1,adaptive=true,sceneScale=1){
       const u=uniforms;
+      cam.updateMatrixWorld();
       for(const k in w)if(k in u)u[k].value=w[k];
       u.deckStorm.value=w.deckStorm??w.storm;
-      u.variable.value=w.variable||0;
+      u.variable.value=w.variable||0;u.night.value=w.night||0;
       u.eye.value.copy(cam.position);
       u.nearZ.value=cam.near;
       u.farZ.value=cam.far;
       u.clock.value=time;
       u.glass.value=glass?1:0;u.aspect.value=cam.aspect;
-      const crossing=!f.crashed&&f.boomAge>=0&&f.boomAge<shockDuration;
-      const buildup=glass&&!f.crashed&&!f.grounded?(crossing?1:clamp(f.sonicBuild||0)):0;
+      const flying=!f.crashed&&!f.grounded&&!weaponCamera&&!mission?.rescue;
+      const crossing=flying&&f.boomAge>=0&&f.boomAge<shockDuration;
+      const buildup=glass&&flying?(crossing?1:clamp(f.sonicBuild||0)):0;
       const cone=u.compression.value;
       if(buildup){
         // The same approach envelope drives the exterior cone. Grow from
@@ -1307,18 +1444,7 @@ export function createAtmosphere(renderer){
       const lift=glass&&!f.crashed&&!f.grounded&&f.losses<7?
         smooth(.056,.86,f.vapor)*(.57+.43*smooth(90,281,f.speed)):0;
       u.liftVapor.value.set(lift,(f.distance||0)*.00195+time*.097,f.roll||0,f.losses||0);
-      const shock=time-f.waveTime,front=u.pressureFront.value;
-      front.w=0;
-      if(f.waveOrigin&&shock>=0&&shock<.83){
-        projected.copy(f.waveOrigin).applyMatrix4(cam.matrixWorldInverse);
-        // Even with the detonation behind the aircraft the front sweeps
-        // in from the corresponding side, never an inverted projection.
-        const inv=.5/Math.max(1,Math.abs(projected.z));
-        const x=projected.x*inv*cam.projectionMatrix.elements[0];
-        const y=projected.y*inv*cam.projectionMatrix.elements[5];
-        const k=Math.max(1,Math.abs(x)*1.82,Math.abs(y)*1.82);
-        front.set(.5+x/k,.5+y/k,shock,f.wavePower);
-      }
+      pressure(cam,f);
       const spray=cam.userData.spray;
       u.spray.value=spray?.film||0;
       const wet=Math.max(glass?w.wet||0:0,u.spray.value);
@@ -1333,22 +1459,16 @@ export function createAtmosphere(renderer){
         u.exhaustDir.value.set(0,0,1).applyQuaternion(airframe.quaternion);
       }
       u.shockAge.value=crossing?f.boomAge:10;
-      if(crossing){
-        if(glass){
-          const nose=u.noseView.value.set(0,0,-1).applyQuaternion(inv).transformDirection(cam.matrixWorldInverse);
-          nose.x*=.5*cam.projectionMatrix.elements[0]*cam.aspect;
-          nose.y*=.5*cam.projectionMatrix.elements[5];
-        }else{
-          projected.copy(f.pos).project(cam);
-          u.shockCenter.value.set(.5+.5*projected.x,.5+.5*projected.y);
-        }
-      }
+      u.shockPlane.value.w=0;
+      u.compressionTime.value=f.time||0;
+      if(crossing||buildup)machLens(cam,f,glass);
       u.rain.value=w.rain||0;u.wet.value=wet;
       u.flash.value=flash;
       u.afterburner.value=f.burner;
       u.stress.value=f.greyout||0;
       u.darkness.value=f.impact;
-      cam.updateMatrixWorld();
+      u.focusDistance.value=u.detailTier.value>=3?cam.userData.focusDistance||0:0;
+      u.worldToClip.value.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);
       const blur=still?0:cam.userData.motionBlur??2;
       u.cinematic.value=blur===2;
       u.speedGain.value=cinematicGain(f,blur);
@@ -1372,8 +1492,8 @@ export function createAtmosphere(renderer){
       renderer.setRenderTarget(land);
       renderer.setClearAlpha(0);renderer.clear();renderer.setClearAlpha(1);
       const batch=separateParticles(scene);
-      try{renderer.render(scene,cam)}finally{restoreParticles(batch)}
-      if(u.airEnabled.value&&cam.position.y<5700&&w.storm<.97){renderer.setRenderTarget(air);renderer.render(fogPass,ortho)}
+      aa.begin(cam,still);
+      try{renderer.render(scene,cam)}finally{aa.end(cam);restoreParticles(batch)}
       const elapsed=time-last;
       // Cutting to another camera or changing illumination must not
       // reproject the preceding weather into the new view.
@@ -1381,10 +1501,19 @@ export function createAtmosphere(renderer){
         Math.abs(previousView.dot(cam.quaternion))>.985&&Math.abs(lastFov-cam.fov)<6&&
         Math.abs(lastBase-w.base)<120&&Math.abs(lastCloud-w.cloud)<.075&&Math.abs(lastVariable-u.variable.value)<.075&&
         !changed(w.sunlight,lastSun,.18)&&!changed(w.ambient,lastAmbient,.074);
+      u.landscape.value=aa.resolve(cam,stable,still);
+      bloom.render(u.landscape.value,u.sceneArea.value,w.night);
       offset=stable?(offset+.61803399)%1:0;
       u.historyWeight.value=stable?.813:0;
       u.frameOffset.value=offset;
       u.historyTime.value=elapsed;
+      if(u.airEnabled.value&&cam.position.y<5700&&w.storm<.97){
+        u.previousLight.value=previousAir.texture;
+        u.airWeight.value=stable&&airValid?.72:0;
+        renderer.setRenderTarget(air);renderer.render(fogPass,ortho);
+        u.lightVolume.value=air.texture;
+        const swap=air;air=previousAir;previousAir=swap;airValid=true;
+      }else airValid=false;
       u.historyMap.value=history.texture;
       u.skyMap.value=cloudsRT.texture;
       const active=still?1:cloudScale;
@@ -1439,6 +1568,7 @@ export function environment(w){
     const phi=(x/W-.5)*2*Math.PI,theta=(y/H-.5)*Math.PI;
     const dir=v(Math.cos(phi)*Math.cos(theta),Math.sin(theta),Math.sin(phi)*Math.cos(theta));
     const rgb=theta<0?c(.05,.08,.1).lerp(w.haze,.48*Math.exp(theta*8)):w.haze.clone().lerp(w.zenith,1-Math.exp(-theta*3));
+    if(theta<0&&w.night)rgb.multiplyScalar(1-.73*w.night);
     rgb.add(w.sunlight.clone().multiplyScalar(Math.pow(Math.max(0,dir.dot(w.sun)),72)));
     d.set([clamp(rgb.r)*255,clamp(rgb.g)*255,clamp(rgb.b)*255,255],(y*W+x)*4);
   }

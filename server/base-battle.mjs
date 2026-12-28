@@ -24,7 +24,7 @@ export class BaseBattle{
     if(!cue.inRange)return false;
     const path=baseTrajectory(pos,forward,a.speed,kind);
     const round={id:++game.serial,from:a.id,to,kind,path,age:0,pos:[...a.pos],
-      rot:[...a.rot],crossing:planeTime(path,baseFor(to).y)};
+      rot:[...a.rot],crossing:cue.city?Infinity:planeTime(path,baseFor(to).y)};
     this.rounds.push(round);
     a[key]--;a.cooldown=kind==='bomb'?1.15:3;a.lock=0;
     this.event(game,round,kind==='bomb'?'baseBomb':'baseMissile');
@@ -70,6 +70,16 @@ export class BaseBattle{
       }
       basePoint(path,t,point);
       const {x,y,z}=point;
+      const pos=array(point);
+      const before=game.cityStrikes.history.length;
+      const wall=game.cityStrikes.strike(r.pos,pos,game.time,r.kind==='bomb'?43:16);
+      if(wall){
+        if(game.descending.size)game.sweep(r.pos,wall,r.kind==='bomb'?3:5);
+        r.pos=wall;
+        this.event(game,r,'baseCity');
+        game.events.at(-1).properties=game.cityStrikes.history.length-before;
+        return false;
+      }
       // The server terrain is a conservative maximum over a 100 m cell.
       // On the flat apron the surveyed pavement height is more precise.
       if(y<4200){
@@ -78,7 +88,6 @@ export class BaseBattle{
           r.pos=[x,floor,z];this.impact(game,r,false);return false;
         }
       }
-      const pos=array(point);
       if(game.descending.size)game.sweep(r.pos,pos,r.kind==='bomb'?3:5);
       r.pos=pos;r.age=t;
     }

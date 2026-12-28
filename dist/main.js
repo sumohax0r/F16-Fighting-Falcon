@@ -5,18 +5,24 @@ import {track} from './analytics.js';
 import {createLobby} from './lobby.js';
 import {matchOptions,canManage} from './match-menu.js';
 import {installEscape} from './escape.js';
+import {installPadMenu,standardPad} from './pad-menu.js';
+import {flightBindings,shortcuts,shortcutKeys} from './inputs.js';
 import {fullscreenControl} from './fullscreen.js';
 import {configure,presets,presetName,capacity,loadBand} from './payload.js';
 import {targetType,targetTypes,strikeSelector,weatherStrip,departure} from './free-setup.js';
-import {stationDeck} from './bay-controls.js';
+import {bayOptions,stationDeck,fittingNote} from './bay-controls.js';
 import {frameCadence,menuFps,flightRates} from './instrumentation.js';
 import {motionBlurPreference} from './profile.js';
+import {profiles,graphicsTier,setTier} from './fidelity.js';
 import {watchDownloads,preparing,report} from './assets.js';
 import {icon} from './icons.js';
 import {careerHeader,sortieBadge,briefingReward,settleSortie} from './commendations.js';
 import {difficultyNames,difficultyTier} from './difficulty.js';
-import {missionSteps,firstMove,prepareTakeoff} from './briefing.js';
-import {missions,campaign,locations} from './missions.js';
+import {bindSorties,missionSteps,firstMove,prepareTakeoff} from './briefing.js';
+import {mountLiveries} from './liveries.js';
+import {createStory,storySelection,storyChapter,completeStory,storyNext,storyCheckpoint} from './story.js';
+import {missions,locations} from './missions.js';
+import {practiceRecap} from './sandbox.js';
 import {fronts} from './atmosphere.js';
 import {createSound} from './sound.js';
 import {FT,NM} from './flight.js';
@@ -25,7 +31,22 @@ const $=id=>document.getElementById(id),sound=createSound();
 const coarse=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 const motion=matchMedia('(prefers-reduced-motion: reduce)');
 const settings={theme:0,menuSound:0,...motionBlurPreference({},motion.matches),loadout:configure(),enemies:false,difficulty:1,targets:false,autoQuality:true,stats:false,nativeResolution:true,flightLimit:0,adaptiveScenery:true,adaptiveClouds:true,touch:coarse,location:0,weather:0,volume:.30,musicVolume:.10,lobbyMusic:true,flightMusic:true,mute:false,assist:false,invert:true,radio:true,shake:true,quality:coarse?0:1,view:0,hints:true,records:{}};
-const storage='f16-fighting-falcon-v1';
+settings.radioVolume=1;
+settings.readability=0;
+const storage='f16-fighting-falcon-v1',storyId='ninth-channel';
+function migrateStory(profile){
+  if(profile.storyId===storyId)return false;
+  // Both campaigns have fifteen chapters. A valid old count would otherwise
+  // unlock unrelated flights. Keep career, records and aircraft settings intact.
+  const {storyProgress,storyFlags}=profile;
+  if(storyProgress!==undefined||storyFlags!==undefined){
+    profile.retiredStory={storyProgress,storyFlags};
+  }
+  profile.storyId=storyId;
+  profile.storyProgress=0;
+  profile.storyFlags={};
+  return true;
+}
 try{
   // One-time migration keeps earned mission records and user choices.
   const saved=localStorage.getItem(storage);
@@ -35,19 +56,28 @@ try{
   // frame on a fresh visit, including upgrades from a saved storm.
   Object.assign(settings,previous,motionBlurPreference(previous,motion.matches),{weather:0});
   settings.loadout=configure(settings.loadout);
-  if(!saved){localStorage.setItem(storage,JSON.stringify(settings));localStorage.removeItem('viper-v1')}
-}catch{}
+  const upgraded=migrateStory(settings);
+  if(upgraded||!saved){
+    localStorage.setItem(storage,JSON.stringify(settings));
+    if(!saved)localStorage.removeItem('viper-v1');
+  }
+}catch{migrateStory(settings)}
 // A flight cap is opt-in per browser. The former boolean default
 // was also stored by unrelated settings changes in the previous build.
 delete settings.limit60;
+// Preserve the old Performance, Balanced and High selections as Low,
+// Medium and High. Auto is re-evaluated after warm-up on every launch.
+setTier(settings,graphicsTier(settings));
 settings.difficulty=difficultyTier(settings.difficulty);
 settings.targetType=targetType(settings.targetType);
+settings.bindings=flightBindings(settings.bindings);
 if(!Number.isInteger(settings.flightLimit)||settings.flightLimit<0||settings.flightLimit>=flightRates.length)settings.flightLimit=0;
 const looks=['Graphite','Field','Ice','Amber'];
 function applyLook(){
   document.documentElement.dataset.theme=(looks[settings.theme]||looks[0]).toLowerCase();
 }
 applyLook();
+document.body.dataset.readability=settings.readability;
 function save(){try{localStorage.setItem(storage,JSON.stringify({...settings,weather:0}))}catch{}}
 let engine=null,active=false,dialog='',gamePromise=null,currentId=0,loading=false,generation=0,finished=false,exitDialog=null;
 let lastFocus=null;
@@ -59,13 +89,19 @@ function score(){
 function audio(){
   score();
   sound.volume(settings.mute?0:settings.volume);
-  sound.radio(settings.radio);
+  sound.radio(settings.radio,settings.radioVolume);
   $('volumeMenu').innerHTML=$('mute').innerHTML=icon(settings.mute||!settings.volume?'mute':'volume');
   const vol=Math.round(settings.volume*100);
   $('quickVolume').value=vol;
   $('volumeReadout').textContent=settings.mute?'Off':vol+'%';
   if($('soundLevel'))$('soundLevel').textContent=vol+'%';
   if($('musicLevel'))$('musicLevel').textContent=Math.round(settings.musicVolume*100)+'%';
+  if($('radioLevel'))$('radioLevel').textContent=Math.round(settings.radioVolume*100)+'%';
+  if($('s-radioVolume'))$('s-radioVolume').disabled=!settings.radio;
+  if($('warningGuide')){
+    $('warningGuide').disabled=settings.mute||!vol;
+    if($('warningGuide').disabled)sound.audition();
+  }
   if($('hearClick'))$('hearClick').disabled=settings.mute||!vol||settings.menuSound===3;
   $('mute').title=settings.mute?'Enable sound':'Mute sound';
   $('mute').setAttribute('aria-label',$('mute').title);
@@ -109,6 +145,54 @@ function unlockSound(){
 }
 document.addEventListener('pointerdown',unlockSound,true);
 document.addEventListener('keydown',unlockSound,true);
+const releaseMenu=$('releaseMenu'),historyPanel=$('releaseHistory');
+const releases=[...historyPanel.querySelectorAll('[role=tab]')];
+function positionHistory(){
+  if(historyPanel.hidden)return;
+  const anchor=releaseMenu.getBoundingClientRect();
+  const parent=historyPanel.offsetParent.getBoundingClientRect();
+  const left=Math.min(anchor.left,innerWidth-historyPanel.offsetWidth-12);
+  historyPanel.style.left=Math.round(Math.max(12,left)-parent.left)+'px';
+  historyPanel.style.top=Math.round(anchor.bottom-parent.top+6)+'px';
+  historyPanel.style.setProperty('--room-below',Math.floor(innerHeight-anchor.bottom-18)+'px');
+}
+function chooseRelease(tab){
+  for(const item of releases){
+    const active=item===tab,panel=$(item.getAttribute('aria-controls'));
+    item.tabIndex=active?0:-1;item.setAttribute('aria-selected',String(active));
+    panel.hidden=!active;
+    if(active)panel.scrollTop=0;
+  }
+  tab.focus({preventScroll:true});
+  tab.scrollIntoView({block:'nearest',inline:'nearest'});
+}
+function releaseNotes(open,restore=false){
+  historyPanel.hidden=!open;
+  releaseMenu.setAttribute('aria-expanded',String(open));
+  if(open){
+    menuOpen('release_notes');mixer(false);weatherMenu(false);locationMenu(false);
+    positionHistory();chooseRelease(releases[0]);
+  }else if(restore)releaseMenu.focus({preventScroll:true});
+}
+releaseMenu.onclick=()=>{select();releaseNotes(historyPanel.hidden,true)};
+$('closeHistory').onclick=()=>{select();releaseNotes(false,true)};
+historyPanel.onclick=e=>{
+  const tab=e.target.closest('[role=tab]');
+  if(tab){select();chooseRelease(tab)}
+};
+historyPanel.onkeydown=e=>{
+  const i=releases.indexOf(e.target);
+  if(i<0)return;
+  const count=releases.length;
+  const index={ArrowRight:(i+1)%count,ArrowLeft:(i+count-1)%count,Home:0,End:count-1}[e.key];
+  if(index!==undefined){e.preventDefault();chooseRelease(releases[index])}
+};
+function dismissHistory(e){
+  if(!historyPanel.hidden&&!e.target.closest('#releaseMenu,#releaseHistory'))releaseNotes(false);
+}
+document.addEventListener('pointerdown',dismissHistory);
+document.addEventListener('focusin',dismissHistory);
+window.addEventListener('resize',positionHistory);
 function mixer(open){
   if(open)menuOpen('mixer');
   $('mixer').hidden=!open;
@@ -147,6 +231,7 @@ const fullscreen=fullscreenControl($('expand'),sheet=>{
   else modal('Full screen','<p>This browser restricts full screen. Use your browser’s full screen command to expand the game.</p>');
 });
 function goBack(){
+  if(!historyPanel.hidden){releaseNotes(false,true);return}
   if(lobby.dismissChat())return;
   if($('resetKit')?.open){$('keepKit').click();return}
   if($('confirmStrike')?.open){$('confirmStrike').close();return}
@@ -157,6 +242,14 @@ function goBack(){
   if(loading)cancelLoad();else if(dialog)back();else if(active)pause();else {weatherMenu(false);locationMenu(false)}
 }
 installEscape(goBack);
+installPadMenu(()=>{
+  if(loading)return $('loading');
+  if(!historyPanel.hidden)return historyPanel;
+  if(dialog)return $('panel').querySelector('dialog[open]')||$('panel');
+  if(viewer)return $('showcase');
+  if(!$('replay').hidden)return $('replay');
+  if(!active&&!$('menu').hidden&&$('menu').classList.contains('live'))return $('menu');
+},goBack);
 $('expand').onclick=()=>{select();fullscreen()};
 document.addEventListener('fullscreenchange',()=>{
   track('setting_change',{setting:'fullscreen',option:Number(!!document.fullscreenElement)});
@@ -164,8 +257,9 @@ document.addEventListener('fullscreenchange',()=>{
   $('expand').setAttribute('aria-label',$('expand').title=document.fullscreenElement?'Exit full screen':'Full screen');
 });
 function modal(title,html,back=null){
+  if($('warningGuide'))sound.audition();
   if(!dialog)lastFocus=document.activeElement;
-  mixer(false);
+  mixer(false);releaseNotes(false);
   $('shade').className='';
   $('panelHeading').textContent=dialog=title;$('content').innerHTML=html;$('shade').hidden=false;
   $('panel').scrollTop=0;
@@ -176,6 +270,7 @@ function modal(title,html,back=null){
 }
 let closeChart;
 function hide(){
+  if($('warningGuide'))sound.audition();
   closeChart?.();closeChart=null;
   $('shade').hidden=true;dialog='';exitDialog=null;activity();
   $('menu').inert=$('flight').inert=false;
@@ -194,28 +289,36 @@ const button=(name,txt,ico,primary=false)=>'<button data-go="'+name+'" class="'+
 const options=(field,names,auto='')=>'<select id="s-'+field+'" data-set="'+field+'">'+(auto?'<option value="-1">Auto · '+auto+'</option>':'')+names.map((n,i)=>'<option value="'+i+'" '+(i===settings[field]?'selected':'')+'>'+n+'</option>').join('')+'</select>';
 const row=(field,title,control,help='')=>'<div class="row"><label for="s-'+field+'">'+title+(help?'<small>'+help+'</small>':'')+'</label>'+control+'</div>';
 const toggle=(key,title,help)=>row(key,title,'<input type="checkbox" data-set="'+key+'" id="s-'+key+'" '+(settings[key]?'checked':'')+'>',help);
-const difficultyRow=()=>row('difficulty','NPC difficulty',options('difficulty',difficultyNames));
-const profiles=['Performance','Balanced','High detail'];
+const difficultyRow=(label='NPC difficulty')=>row('difficulty',label,options('difficulty',difficultyNames));
+const profileDetails=[
+  'Lightest scenery, simpler clouds and basic shading.',
+  'Adds terrain detail, tree canopies and sharper textures.',
+  'Adds local shadows, sunlight shafts and edge smoothing.',
+  'Adds temporal smoothing, water reflections and fine rock detail.',
+  'Full shadows, cloud lighting, reflections and close-up surface detail.'
+];
 const sections=['Graphics','Flight','Controls','Audio'];
 const desc={
   motionBlur:'Speed widens the view and blurs scenery toward the edges. Afterburner adds a brief chase camera pullback. The jet and instruments stay sharp.',
   theme:'Choose the menu palette. Flight symbology and warning colors stay consistent in every style.',
-  quality:'Auto checks your device. On phones it tests real flight frames, raises detail when smooth and backs off under load. Manual profiles stay fixed.',
-  nativeResolution:'Use your display’s resolution up to 4K. Auto can still adjust detail on phones. Turn this off to let the graphics profile control resolution too.',
+  quality:'Auto starts at Ultra and remembers the highest preset that sustains 50 FPS.',
+  nativeResolution:'Use your display’s resolution up to 4K. Turn this off to let the graphics profile control output resolution too.',
   flightLimit:'Uncapped follows your display refresh rate. The menu is limited to '+menuFps+' FPS.',
   adaptiveScenery:'Reduce scenery resolution in complex scenes to protect frame rate. The aircraft and instruments stay sharp.',
   adaptiveClouds:'Reconstruct clouds over successive frames and ease the workload during slow frames.',
   stats:'See frame rate, resolution, draw calls and GPU time when available. Press ~ to toggle the overlay.',
   difficulty:'Easy gives you a wider lock and more time to evade in Free Flight. Harder pilots react sooner and turn faster. The host chooses co-op difficulty.',
-  weather:'Choose sunlight, a thunderstorm or moving weather fronts. Changes also apply when you resume a flight.',
+  weather:'Choose daylight, moonlight, thunderstorms or moving weather fronts. Changes also apply when you resume a flight.',
   view:'Chase follows slightly to the side. Cycle cameras in flight with C.',
   assist:'Limit bank angle and roll the wings level when you release the controls.',
   shake:'Feel runway texture, wind and high loads through subtle camera motion.',
   touch:'Show the flight stick, throttle buttons and tilt controls. Hold your phone sideways to fly.',
-  invert:'Pull back to climb on keyboard, mouse and touch.',
+  invert:'Turn on to pull down to climb with arrows, mouse or touch. The gamepad always climbs when you pull back.',
   hints:'Show a short control guide at the start of each flight.',
   volume:'Adjust all sounds including music. The home speaker controls the same mix.',
   musicVolume:'Set the music level relative to the master volume. Radio calls briefly lower the music.',
+  radioVolume:'Adjust crew voices and tower calls. Missile warnings have a separate sound and remain active.',
+  readability:'Make flight instructions and subtitles easier to read against snow and bright clouds.',
   lobbyMusic:'Play First Light in the main menu, hangar and mission briefing.',
   flightMusic:'Play Slipstream during flights. Turn both music switches off to hear only the game sounds.',
   mute:'Silence the game without changing the volume level.',
@@ -226,16 +329,18 @@ const desc={
 // grouped in tens of percent and recorded on change, never while dragging.
 function settingChanged(key){
   if(!Object.hasOwn(desc,key)&&!['enemies','targets','targetType','location'].includes(key))return;
-  const option=key==='targetType'?Object.keys(targetTypes).indexOf(settings.targetType):key==='quality'&&settings.autoQuality?-1:
-    key==='volume'||key==='musicVolume'?Math.round(settings[key]*10):Number(settings[key]);
+  const option=key==='targetType'?Object.keys(targetTypes).indexOf(settings.targetType):key==='quality'?(settings.autoQuality?-1:settings.fidelity):
+    key==='volume'||key==='musicVolume'||key==='radioVolume'?Math.round(settings[key]*10):Number(settings[key]);
   if(Number.isInteger(option)&&option>=-1&&option<=Math.max(10,locations.length-1)){
     track('setting_change',{setting:slug(key),option});
   }
 }
 function outputReadout(){
   if(!$('s-quality'))return;
-  const pixels=$('world').width+' × '+$('world').height;
-  $('detailReadout').textContent=profiles[settings.quality]+'   /   '+pixels;
+  const compact=innerWidth<1050,separator=compact?' / ':'   /   ';
+  const pixels=$('world').width+(compact?'×':' × ')+$('world').height;
+  $('detailReadout').textContent=profiles[settings.fidelity]+separator+pixels+
+    (settings.autoQuality?separator+engine.graphicsTarget+' FPS threshold':'');
   $('s-quality').options[0].textContent='Auto · '+profiles[engine.autoProfile()];
 }
 // A paused flight can rotate while Graphics is open. Read after the
@@ -245,15 +350,17 @@ function describe(key){
   if(!$('settingTitle')||!desc[key])return;
   const line=$('s-'+key).closest('.row');
   $('settingTitle').textContent=line.querySelector('label').textContent;
-  $('settingInfo').textContent=desc[key];
+  $('settingInfo').textContent=key==='quality'?
+    (settings.autoQuality?desc.quality+' ':'')+profileDetails[settings.fidelity]:desc[key];
   $('options').nextElementSibling.querySelector('.scope').classList.toggle('themePreview',key==='theme');
   outputReadout();
   for(const item of $('options').querySelectorAll('.row'))item.classList.toggle('chosen',item===line);
 }
-function preferences(tab='Graphics',device=settings.touch?'Mouse & touch':'Keyboard'){
+function preferences(tab='Graphics',device=standardPad()?'Gamepad':settings.touch?'Mouse & touch':'Keyboard'){
   if(dialog!=='Settings')menuOpen(tab==='Controls'?'controls':'settings');
   else if(sections.includes(tab)&&$('tab-'+tab).getAttribute('aria-selected')!=='true')menuOpen(tab.toLowerCase());
-  const profile=options('quality',profiles,profiles[engine.autoProfile()]);
+  const profile='<select id="s-quality" data-set="quality"><option value="-1">Auto · '+
+    profiles[engine.autoProfile()]+'</option>'+profiles.map((n,i)=>'<option value="'+i+'">'+n+'</option>').reverse().join('')+'</select>';
   const vol=Math.round(settings.volume*100);
   const settingsHTML={
     Graphics:()=>row('quality','Graphics profile',profile)+toggle('nativeResolution','Native resolution')+
@@ -263,13 +370,21 @@ function preferences(tab='Graphics',device=settings.touch?'Mouse & touch':'Keybo
       row('theme','Interface style',options('theme',looks)),
     Flight:()=>difficultyRow()+row('weather','Weather',options('weather',fronts.map(w=>w.name)))+
       row('view','Starting view',options('view',['Chase','Cockpit','Wide chase']))+
-      toggle('assist','Bank assist')+toggle('shake','Camera vibration')+toggle('hints','Control hints'),
+      toggle('assist','Bank assist')+toggle('shake','Camera vibration')+toggle('hints','Control hints')+
+      row('readability','HUD and captions',options('readability',['Standard','High contrast','Large + contrast']))+
+      '<div id="captionSample" aria-label="Caption preview"><b>Mercy</b> Falcon, join on my wing.</div>',
     Controls:()=>toggle('invert','Invert pitch')+toggle('touch','On-screen controls')+controlGuide(device),
     Audio:()=>row('volume','Master volume','<input id="s-volume" type="range" min="0" max="100" value="'+vol+'" data-set="volume"><output id="soundLevel" for="s-volume">'+vol+'%</output>')+toggle('mute','Mute sound')+
       row('musicVolume','Music volume','<input id="s-musicVolume" type="range" min="0" max="100" value="'+Math.round(settings.musicVolume*100)+'" data-set="musicVolume"><output id="musicLevel" for="s-musicVolume">'+Math.round(settings.musicVolume*100)+'%</output>')+
       toggle('lobbyMusic','Lobby music')+toggle('flightMusic','In-flight music')+
       row('menuSound','Selection sound','<div class="soundPicker">'+options('menuSound',['Soft tap','Avionics','Toggle switch','Off'])+
-        '<button id="hearClick" '+(settings.mute||!vol||settings.menuSound===3?'disabled':'')+'>'+icon('volume')+'Preview</button></div>')+toggle('radio','Radio calls')
+        '<button id="hearClick" '+(settings.mute||!vol||settings.menuSound===3?'disabled':'')+'>'+icon('volume')+'Preview</button></div>')+toggle('radio','Radio calls')+
+      row('radioVolume','Radio volume','<input id="s-radioVolume" type="range" min="0" max="100" value="'+Math.round(settings.radioVolume*100)+'" data-set="radioVolume" '+(settings.radio?'':'disabled')+'><output id="radioLevel" for="s-radioVolume">'+Math.round(settings.radioVolume*100)+'%</output>')+
+      '<fieldset id="warningGuide" '+(settings.mute||!vol?'disabled':'')+'><legend>Preview cockpit warnings</legend>'+
+      ['Tracking|Turn to break contact','Lock acquired|Start your break','Missile inbound|Bank and pull hard','Ally under fire|Cover your flight'].map((pair,i)=>{
+        const [label,hint]=pair.split('|');
+        return '<button data-alert="'+(i+1)+'">'+icon('volume')+'<span>'+label+'<small>'+hint+'</small></span></button>';
+      }).join('')+'</fieldset>'
   };
   modal('Settings','<nav class="sectionTabs" role="tablist" aria-label="Settings">'+sections.map(t=>
     '<button id="tab-'+t+'" role="tab" data-section="'+t+'" aria-controls="options" aria-selected="'+(t===tab)+'" tabindex="'+(t===tab?0:-1)+'">'+t+'</button>').join('')+'</nav>'+
@@ -277,10 +392,30 @@ function preferences(tab='Graphics',device=settings.touch?'Mouse & touch':'Keybo
     '<aside class="briefing"><div class="scope" aria-hidden="true"><div class="miniMenu"><img src="falcon-logo.webp" alt=""><b>Free flight</b><span>Loadout</span><span>Missions</span><span>Multiplayer</span><span>Settings</span></div></div><h3 id="settingTitle"></h3><p id="settingInfo"></p><div id="detailReadout"></div></aside></div>'+
     '<div class="configFoot"><button data-go="back"><kbd>Esc</kbd> Back</button><img src="falcon-logo.webp" alt=""></div>',active?pauseMenu:null);
   $('shade').className='settingsMode';
-  if($('s-quality')&&settings.autoQuality)$('s-quality').value='-1';
-  const show=e=>describe(e.target.closest('.row')?.querySelector('[data-set]')?.dataset.set);
+  if($('s-quality'))$('s-quality').value=settings.autoQuality?'-1':String(settings.fidelity);
+  const show=e=>{
+    const cue=e.target.closest('[data-alert]'),line=e.target.closest('.row');
+    const shortcut=line?.querySelector('[data-shortcut]');
+    if(!cue&&!shortcut&&e.target.id!=='resetKeys'){
+      describe(line?.querySelector('[data-set]')?.dataset.set);
+      return;
+    }
+    $('options').querySelector('.chosen')?.classList.remove('chosen');
+    if(cue){
+      $('settingTitle').textContent=cue.querySelector('span').firstChild.textContent;
+      $('settingInfo').textContent=[
+        'Short pulses mean a fighter is tracking you. Change direction before it can lock.',
+        'A steady tone means the enemy has a lock. Start a hard turn and watch for a launch.',
+        'A rapid warble means the missile is coming for you. Bank and pull to evade.',
+        'Two falling chirps mean a friendly aircraft or ship is under fire. Look for the named contact and cover it.'
+      ][Number(cue.dataset.alert)-1];
+    }else{
+      $('settingTitle').textContent=shortcut?line.firstElementChild.textContent:'Reset keys';
+      $('settingInfo').textContent=shortcut?'Choose a key for this flight action. Assigned keys are dimmed. The original key is '+shortcut.dataset.shortcut+'.':'Restore the seven flight shortcuts to their original keys. Other control preferences stay as they are.';
+    }
+  };
   $('options').onpointerover=show;
-  $('options').onfocusin=show;
+  $('options').addEventListener('focusin',show);
   describe($('options').querySelector('[data-set]').dataset.set);
   $('tab-'+tab).focus({preventScroll:true});
 }
@@ -295,18 +430,19 @@ $('content').addEventListener('input',e=>{
   const el=e.target,k=el.dataset.set;
   if(!k)return;
   if(k==='volume'){settings.volume=+el.value/100;settings.mute=false;if($('s-mute'))$('s-mute').checked=false}
-  else if(k==='musicVolume')settings.musicVolume=+el.value/100;
+  else if(k==='musicVolume'||k==='radioVolume')settings[k]=+el.value/100;
   else if(k==='targetType')settings.targetType=targetType(el.value);
   else if(k==='quality'){
     // Read the recommendation before leaving manual mode. In Auto the
     // readout reports the active, potentially adapted quality instead.
     const useAuto=el.value==='-1';
-    settings.quality=useAuto?engine.autoProfile():+el.value;
+    setTier(settings,useAuto?engine.autoProfile():+el.value);
     settings.autoQuality=useAuto;
   }else settings[k]=el.type==='checkbox'?el.checked:+el.value;
   if(k==='stats')showStats();
   if(k==='motionBlur')settings.autoMotionBlur=false;
   if(k==='theme')applyLook();
+  if(k==='readability')document.body.dataset.readability=settings.readability;
   if(['quality','nativeResolution','adaptiveClouds','adaptiveScenery'].includes(k))engine?.resize();
   if(k==='touch')engine?.touchControls();
   if(k==='view'&&active)engine?.view(settings.view);
@@ -320,22 +456,45 @@ $('content').addEventListener('input',e=>{
   audio();weather();save();
 });
 $('content').addEventListener('change',e=>{
+  const action=e.target.dataset.shortcut;
+  if(shortcuts.includes(action)){
+    const key=e.target.value;
+    if(shortcutKeys.includes(key)&&!Object.values(settings.bindings).includes(key)){
+      settings.bindings[action]=key;
+      select();save();
+    }
+    refreshBindings(action);
+    return;
+  }
   const key=e.target.dataset.set;
   if(!key)return;
   if(key!=='mute')select();
   settingChanged(key);
 });
 const controls={
-  Keyboard:[['Pitch up / down','↑','↓'],['Bank left / right','←','→'],['Throttle up / down','W','S'],['Rudder left / right','A','D'],['Eject while airborne','Hold E · 1.25 s'],['Afterburner','Hold Shift'],['Airbrake / wheel brakes','Hold B'],['Line up when stopped on carrier','Hold B · 1.5 s'],['Level and recover','Hold Ctrl'],['Freefall · Dive / slow','↑','↓'],['Spread out / chute brake','Hold Shift'],['Skip recovery','Hold X · 1.25 s'],['Landing gear','G'],['Change view','C'],['Free look','Hold L + mouse'],['Fire or record · Hold to follow a weapon','Space'],['Select weapon','Q'],['Toggle strike camera','X'],['Map / HUD','M','H'],['Track or switch targets offline','T'],['Multiplayer chat','T'],['Switch multiplayer target','Y'],['Reload 5 s after firing','R'],['Drop fuel tanks','J'],['Toggle refueling route','N'],['Stats for nerds','~'],['Flight menu / full screen','Esc','F']],
-  'Mouse & touch':[['Pitch and bank','Hold left + drag'],['Free look','Hold right + drag'],['Mission action','Arm / Fire / Record'],['Reload 5 s after firing','Reload'],['Phone motion control','Phone tilt'],['Recalibrate','Center'],['Toggle refueling route','Tap fuel'],['Adjust throttle','Scroll'],['Touch steering','Joystick'],['Touch throttle','+','−'],['Touch afterburner','A/B'],['Touch brakes','BRAKE'],['Line up when stopped on carrier','Hold BRAKE · 1.5 s'],['Touch recovery','LEVEL'],['Parachute airbrake','Hold Airbrake'],['Skip recovery','Hold Cut chute · 1.25 s']],
-  Gamepad:[['Pitch and bank','Left stick'],['Look around','Right stick'],['Throttle up / down','D-pad ↑','D-pad ↓'],['Rudder','LB','RB'],['Afterburner','RT'],['Brakes','LT'],['Line up when stopped on carrier','Hold LT · 1.5 s'],['Parachute airbrake','Hold LT'],['Skip recovery','Hold B · 1.25 s'],['Landing gear','B'],['Level and recover','Hold A'],['Change view','Y'],['Map','X'],['Switch target','R3'],['Reload weapons','D-pad →'],['Drop tanks','L3'],['Mission action','View'],['Flight menu','Start']]
+  Keyboard:[['Pitch up / down','↑','↓'],['Bank left / right','←','→'],['Throttle up / down','W','S'],['Rudder left / right','A','D'],['Eject while airborne','Hold E · 1.25 s'],['Afterburner','Hold Shift'],['Airbrake / wheel brakes','Hold B'],['Line up when stopped on carrier','Hold B · 1.5 s'],['Level and recover','Hold Ctrl'],['Freefall · Dive / slow','↑','↓'],['Spread out / chute brake','Hold Shift'],['Skip recovery','Hold X · 1.25 s'],['Landing gear','G'],['Change view','C'],['Free look','Hold L + mouse'],['Fire or record · Hold to follow a weapon','Space'],['Select weapon','Q'],['Toggle strike camera','X'],['Map / HUD','M','H'],['Track or switch targets offline','T'],['Multiplayer chat','T'],['Switch multiplayer target','Y'],['Free Flight · Reload after 5 s','R'],['Drop fuel tanks','J'],['Tanker / base / clear','N'],['Stats for nerds','~'],['Flight menu / full screen','Esc','F']],
+  'Mouse & touch':[['Pitch and bank','Hold left + drag'],['Free look','Hold right + drag'],['Mission action','Arm / Fire / Record'],['Weapon / strike camera','Tap weapon'],['Eject · Release to cancel','Hold Eject · 1.25 s'],['Free Flight · Reload after 5 s','Reload'],['Phone motion control','Phone tilt'],['Recalibrate','Center'],['Tanker / base / clear','Tap fuel'],['Adjust throttle','Scroll'],['Touch steering','Joystick'],['Touch throttle','+','−'],['Touch afterburner','A/B'],['Touch brakes','BRAKE'],['Line up when stopped on carrier','Hold BRAKE · 1.5 s'],['Touch recovery','LEVEL'],['Parachute airbrake','Hold Airbrake'],['Skip recovery','Hold to skip / cut · 1.25 s']],
+  Gamepad:[['Menu · Move / adjust','D-pad ↕','← →'],['Confirm / back','A','B'],['Pitch and bank','Left stick'],['Weapon / strike camera','D-pad ←'],['Eject · Release to cancel','LB + RB · 1.25 s'],['Look around','Right stick'],['Throttle up / down','D-pad ↑','D-pad ↓'],['Rudder','LB','RB'],['Afterburner','RT'],['Brakes','LT'],['Line up when stopped on carrier','Hold LT · 1.5 s'],['Parachute airbrake','Hold LT'],['Skip recovery','Hold B · 1.25 s'],['Landing gear','B'],['Level and recover','Hold A'],['Change view','Y'],['Map','X'],['Switch target','R3'],['Free Flight · Reload','D-pad →'],['Drop tanks','L3'],['Mission action','View'],['Flight menu','Start']]
 };
 function controlPanel(tab){preferences('Controls',tab)}
+function refreshBindings(key){
+  const list=$('options'),top=list.scrollTop;
+  $('guide').outerHTML=controlGuide('Keyboard');
+  list.scrollTop=top;
+  $(key?'key-'+key:'resetKeys').focus({preventScroll:true});
+}
 function controlGuide(tab){
   const keys=controls[tab].map(pair=>pair[0]==='Pitch up / down'&&settings.invert?[pair[0],'↓','↑']:pair);
+  const shortcut=(name,k)=>{
+    if(tab!=='Keyboard'||!shortcuts.includes(k))return '<kbd>'+k+'</kbd>';
+    const used=Object.values(settings.bindings);
+    return '<select id="key-'+k+'" data-shortcut="'+k+'" aria-label="'+name+' shortcut">'+
+      shortcutKeys.map(value=>'<option '+(settings.bindings[k]===value?'selected':used.includes(value)?'disabled':'')+'>'+value+'</option>').join('')+'</select>';
+  };
   return '<section id="guide"><div class="tabs">'+Object.keys(controls).map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div>'+
-    keys.map(([name,...keys])=>'<div class="row"><span>'+name+'</span><div class="keys">'+keys.map(k=>'<kbd>'+k+'</kbd>').join('')+'</div></div>').join('')+
-    '<p>'+(tab==='Gamepad'?'Use a standard gamepad. Pull back to climb.':tab==='Mouse & touch'?('Hold the left button. Drag '+(settings.invert?'down':'up')+' to climb or sideways to bank. Return to the starting point or release to center the stick. Hold Ctrl to level. Hold L or the right mouse button and drag to look around. Keep the pointer at either side to turn continuously. Release to recenter. Turn your phone sideways and tap Phone tilt while holding it comfortably. Tap Center to recalibrate or Joystick to switch back. Lower an edge to bank or tip the top toward you to climb. Hold the eye button and drag to look around.'):('In supported fullscreen browsers tap Esc to go back or hold it to exit. Use A and D for rudder. Hold L and drag to either edge to keep looking around. Release to recenter. '+(settings.invert?'Press ↓ to climb.':'Press ↑ to climb.')))+' Bank to turn. Add a little pitch up to tighten the turn.</p></section>';
+    (tab==='Keyboard'?'<div class="row"><span>Flight shortcuts</span><button id="resetKeys">Reset keys</button></div>':'')+
+    keys.map(([name,...keys])=>'<div class="row"><span>'+name+'</span><div class="keys">'+keys.map(k=>shortcut(name,k)).join('')+'</div></div>').join('')+
+    '<p>'+(tab==='Gamepad'?'Pull back to climb, even with Invert pitch off. Hold both bumpers to eject in flight.':tab==='Mouse & touch'?('Hold the left button. Drag '+(settings.invert?'down':'up')+' to climb or sideways to bank. Return to the starting point or release to center the stick. Hold Ctrl to level. Hold L or the right mouse button and drag to look around. Keep the pointer at either side to turn continuously. Release to recenter. Turn your phone sideways and tap Phone tilt while holding it comfortably. Tap Center to recalibrate or Joystick to switch back. Lower an edge to bank or tip the top toward you to climb. Hold the eye button and drag to look around.'):('In supported fullscreen browsers tap Esc to go back or hold it to exit. Use A and D for rudder. Hold L and drag to either edge to keep looking around. Release to recenter. '+(settings.invert?'Press ↓ to climb.':'Press ↑ to climb.')))+' Bank to turn. Add a little pitch up to tighten the turn.</p></section>';
 }
 function freeSummary(){
   for(const key of ['enemies','targets']){
@@ -364,23 +523,28 @@ function freeFlight(){
     '<button data-go="launch" data-launch="0" class="primary bevel">Start flight</button></div></div>'+
     '<dialog id="confirmStrike" aria-labelledby="strikePrompt" aria-describedby="strikeWarning">'+
     '<h3 id="strikePrompt">Fly without bombs?</h3>'+
-    '<p id="strikeWarning">Strike targets are on, but there are no bombs on your aircraft. Choose the Bombing run preset or add bombs to the outer wings.</p>'+
+    '<p id="strikeWarning">Strike targets are on, but there are no bombs on your aircraft. Choose the Bombing run preset or add bombs to the inner or outer wings.</p>'+
     '<div><button data-go="kit" class="primary" autofocus>Open loadout</button>'+
     '<button data-go="flyAnyway">Fly anyway</button></div>'+
     '<button data-go="cancelStrike">Back to setup</button></dialog>');
   $('shade').className='freeMode';freeSummary();
 }
 let turntable=0;
-function loadout(backTo=null){
+function loadout(backTo=null,id=0){
+  const {choices,names}=bayOptions(id);
+  const history=[];
+  const fixed=Object.values(choices).some(stores=>stores.length===1);
+  let kit;
   menuOpen('loadout');
   modal('Loadout',
     '<div id="bayLoad" role="status"><svg class="loadFalcon" aria-hidden="true" viewBox="0 0 112 68"><use href="#loaderShape"/><use href="#loaderProfile"/></svg><strong>Loading loadout</strong></div>'+
     '<div class="bayStage" id="turntable" aria-label="Drag to rotate aircraft"></div>'+
     '<div id="bayControls" inert aria-busy="true">'+
       '<div class="baySpec">'+
-        '<div class="bayModel"><b>F-16C</b><span id="customKit" hidden>Custom</span></div>'+
+        '<div class="bayModel"><b>F-16C</b><span id="customKit" hidden>'+(fixed?'Mission':'Custom')+'</span></div>'+
         '<dl id="kitSpec" aria-live="polite" aria-atomic="true"></dl>'+
-        '<div id="presets" role="group" aria-label="Loadout presets">'+Object.keys(presets).map(name=>'<button data-preset="'+name+'">'+name+'</button>').join('')+'</div>'+
+        '<div id="presets" role="group" aria-label="Loadout presets">'+names.map(name=>'<button data-preset="'+name+'">'+name+'</button>').join('')+'</div>'+
+        '<div class="kitNote"><span>'+fittingNote(id,choices)+'</span><button id="undoFit" hidden>Undo</button></div>'+
         '<small>'+icon('orbit')+'Drag to rotate</small>'+
       '</div>'+
       '<div class="storeDeck" id="storeDeck"></div>'+
@@ -389,7 +553,7 @@ function loadout(backTo=null){
       '<button id="keepKit" autofocus>Keep custom</button><button id="applyKit" class="primary">Apply preset</button></div></dialog>',backTo);
   $('shade').className='bayMode';
   const stage=$('turntable'),deck=$('storeDeck'),prompt=$('resetKit'),loader=$('bayLoad'),controls=$('bayControls');
-  let rail='',drag=null,raf=0,draw,chosen='';
+  let rail='',drag=null,raf=0,draw,chosen='',lift=0;
   const live=()=>stage.isConnected&&dialog==='Loadout';
   function ready(error){
     if(!live())return;
@@ -407,16 +571,17 @@ function loadout(backTo=null){
     raf=requestAnimationFrame(()=>{
       raf=0;if(!live())return;
       try{
-        draw(settings.loadout,turntable);
+        draw(kit,turntable,lift);
         if(!loader.hidden)requestAnimationFrame(()=>ready());
       }catch(err){ready(err)}
     });
   }
   function update(redraw=true){
-    const kit=settings.loadout,kg=capacity(kit);
+    kit=configure(settings.loadout,id);
+    const kg=capacity(kit);
     const name=settings.customKit?'Custom':presetName(kit);
     for(const item of $('presets').querySelectorAll('button'))item.setAttribute('aria-pressed',String(item.dataset.preset===name));
-    $('customKit').hidden=name!=='Custom';
+    $('customKit').hidden=!fixed&&name!=='Custom';
     if(redraw){
       const {level,mass,maximum}=loadBand(kit);
       $('kitSpec').innerHTML='<dt>Fuel</dt><dd>'+kg.toLocaleString('en-US')+' kg</dd>'+
@@ -425,10 +590,33 @@ function loadout(backTo=null){
         '" aria-valuenow="'+mass+'" aria-valuetext="'+level+', '+mass+' kilograms" style="--filled:'+
         (100*mass/maximum).toFixed(2)+'%"></span></dd>';
     }
-    deck.innerHTML=stationDeck(kit,rail);
+    deck.innerHTML=stationDeck(kit,rail,choices,id);
+    $('undoFit').hidden=!history.length;
     if(redraw)refresh();
   }
+  function remember(){
+    if(history.length>=32)history.shift();
+    history.push({loadout:settings.loadout,customKit:!!settings.customKit});
+  }
+  $('undoFit').onclick=e=>{
+    e.stopPropagation();
+    if(!history.length)return;
+    select();
+    Object.assign(settings,history.pop());
+    save();update();
+    if(!history.length)deck.querySelector('[aria-pressed=true],button:enabled').focus({preventScroll:true});
+  };
+  function previewStore(e){
+    const detail=deck.querySelector('.storeDetail');
+    if(!detail)return;
+    const b=e?.target.closest('[data-option]')||deck.querySelector('[aria-pressed=true]');
+    if(b)detail.textContent=b.getAttribute('aria-description');
+  }
+  deck.addEventListener('focusin',previewStore);
+  deck.onpointerover=previewStore;
+  deck.onpointerleave=()=>previewStore();
   function choosePreset(name){
+    remember();
     settings.loadout=configure(presets[name]);settings.customKit=false;rail='';
     track('loadout_preset',{preset:presetName(settings.loadout).toLowerCase().replaceAll(' ','_')});
     save();update();
@@ -440,7 +628,7 @@ function loadout(backTo=null){
       if(settings.customKit)choosePreset(chosen);
       return;
     }
-    if(settings.customKit||presetName(settings.loadout)==='Custom'){
+    if(settings.customKit||presetName(kit)==='Custom'||presetName(settings.loadout)==='Custom'){
       prompt.querySelector('p').textContent='The '+chosen+' preset will replace the equipment on all three pairs of stations.';
       prompt.showModal();
     }else choosePreset(chosen);
@@ -464,7 +652,8 @@ function loadout(backTo=null){
       rail=b.dataset.rail;update(false);
       const active=e.detail?deck.querySelector('[aria-expanded=true]'):deck.querySelector('[aria-pressed=true]');
       active.focus({preventScroll:true});
-    }else if(rail&&b.dataset.option!==settings.loadout[rail]){
+    }else if(rail&&b.dataset.option!==kit[rail]){
+      remember();
       settings.loadout=configure({...settings.loadout,[rail]:b.dataset.option});
       if(['tip','outer','inner'].includes(rail))track('loadout_change',{rail,store:slug(settings.loadout[rail])});
       settings.customKit=true;save();update();
@@ -477,8 +666,9 @@ function loadout(backTo=null){
     if(e.key==='ArrowLeft'||e.key==='ArrowRight'){
       e.preventDefault();
       const row=b.parentElement;
-      const next=e.key==='ArrowLeft'?b.previousElementSibling||row.lastElementChild:b.nextElementSibling||row.firstElementChild;
-      next.focus({preventScroll:true});
+      const items=[...row.querySelectorAll('button:enabled')];
+      const offset=e.key==='ArrowLeft'?-1:1;
+      items[(items.indexOf(b)+offset+items.length)%items.length].focus({preventScroll:true});
     }else if(e.key==='ArrowUp'&&b.dataset.rail){
       e.preventDefault();
       if(rail!==b.dataset.rail)b.click();
@@ -488,16 +678,18 @@ function loadout(backTo=null){
     }
   };
   stage.onpointerdown=e=>{
-    if(e.isPrimary){fold();stage.setPointerCapture(e.pointerId);drag=[e.clientX,turntable]}
+    if(e.isPrimary){fold();stage.setPointerCapture(e.pointerId);drag=[e.clientX,turntable,e.clientY,lift]}
   };
   stage.onpointermove=e=>{
     if(!drag||!stage.hasPointerCapture(e.pointerId))return;
+    lift=Math.max(0,Math.min(1,drag[3]+(e.clientY-drag[2])*3/innerHeight));
     turntable=drag[1]+(e.clientX-drag[0])*6.28/innerWidth;refresh();
   };
   stage.onlostpointercapture=()=>drag=null;
-  stage.ondblclick=()=>{turntable=0;refresh()};
+  stage.ondblclick=()=>{lift=turntable=0;refresh()};
   const sizeObserver=new ResizeObserver(()=>{if(!live()||!stage.clientWidth)sizeObserver.disconnect();else refresh()});
   sizeObserver.observe(stage);
+  mountLiveries(controls,refresh);
   update();
   // Paint a complete loading frame before module evaluation, cube capture
   // and first-use shader compilation. Returning to the bay reuses its assets.
@@ -510,108 +702,88 @@ function loadout(backTo=null){
     }catch(error){ready(error)}
   }));
 }
-const modes=['','Scramble','Navigation','Identification','Recovery','Intercept','Reconnaissance','Maritime strike','Time trial','Free-fall strike','Laser designation','Bunker strike'];
-const facts=[
-  [],[['Runway','36'],['Alt floor','10,000 FT'],['Hold','8 SEC']],
-  [['Signals','06'],['Ceiling','3,600 FT'],['Range','0.36 NM']],
-  [['Limit','02:00'],['Hold','3 + 5 SEC'],['Range','0.8 NM']],
-  [['Runway','36'],['Approach','145–175 KT'],['Offset','420 M']],
-  [['Fire','AT WILL'],['Ceiling','1,000 FT'],['Missiles','04']],
-  [['Ingress','450 FT'],['Capture','3 SEC'],['Exit','650 FT']],
-  [['Limit','03:35'],['Jammers','02'],['Bombs','02']],
-  [['Limit','03:55'],['Ceiling','650 FT'],['Distance','19.7 NM']],
-  [['Store','B-125'],['Release','4,000 FT'],['Aim','ANTENNA']],
-  [['Store','T-47'],['Release','12,000 FT'],['Aim','BRIDGE']],
-  [['Store','B-910'],['Release','28,000 FT'],['Aim','HATCH']]
-];
 const wingmark='<div class="badge"><img src="mark.svg" alt="">F-16</div>';
-let selection=0;
+const board=[21,20,22,23,24,18,25];
+const story=createStory({modal,settings,briefing:openChapter,sound});
+let selection=0,storyMode=false,returnWeather=null;
+const available=id=>storyMode?storySelection(settings,id).id===id:board.includes(id);
+function resetBoard(){
+  if(returnWeather!==null){settings.weather=returnWeather;returnWeather=null;weather()}
+  storyMode=false;
+}
+function setForecast(choice){
+  if(!fronts[choice])return;
+  returnWeather??=settings.weather;
+  settings.weather=choice;
+  weather();
+}
+function openChapter(id){
+  if(storySelection(settings,id).id!==id)return;
+  resetBoard();storyMode=true;
+  setForecast(storyChapter(id).weather);
+  track('mission_select',{mission_id:id,from_result:Number(finished)});
+  briefing(id);
+}
+function archive(id){resetBoard();story.open(id)}
 function selectSortie(id){
   const panel=$('preview');
-  if(!panel)return;
+  if(!panel||!board.includes(id))return;
   selection=id;
   const m=missions[id];
-  for(const b of $('content').querySelectorAll('.sortie'))b.setAttribute('aria-pressed',String(+b.dataset.id===id));
-  panel.innerHTML='<div class="eyebrow">'+modes[id]+' &nbsp; / &nbsp; '+m.duration+'</div><h3>'+m.name+'</h3><p>'+m.brief+'</p>'+briefingReward(id,settings);
-  $('openBrief').dataset.id=id;
+  panel.innerHTML='<div class="eyebrow">'+m.mode+' &nbsp; / &nbsp; '+m.duration+'</div><h3>'+m.name+'</h3><p>'+m.brief+'</p>'+briefingReward(id,settings);
+  return m.name;
 }
 function listMissions(){
-  const render=id=>'<button class="sortie" data-id="'+id+'">'+icon(missions[id].icon)+missions[id].name+
+  resetBoard();
+  const render=id=>'<button class="sortie" data-id="'+id+'">'+icon(missions[id].icon)+'<span>'+missions[id].name+
+    '<small class="sortieMeta">'+missions[id].mode+' · '+missions[id].duration+'</small></span>'+
     (sortieBadge(id,settings)||(settings.records[id]?'<span class="completed" aria-label="Completed">'+icon('check')+'</span>':''))+'</button>';
-  const complete=campaign.filter(i=>settings.records[i]).length;
-  modal('Missions',wingmark+'<div class="operationGrid"><div class="roster"><h3>Operation Northstar</h3><div class="eyebrow">'+complete+' / '+campaign.length+' complete</div>'+
-    careerHeader(settings,campaign)+'<div class="missionScroll">'+campaign.map(render).join('')+'<div class="eyebrow training">Training</div>'+render(8)+'</div></div>'+
-    '<div class="highlight"><div id="preview"></div><button class="primary bevel" id="openBrief">Briefing</button></div></div>');
+  const complete=board.filter(i=>settings.records[i]).length;
+  modal('Missions',wingmark+'<div class="operationGrid"><div class="roster"><h3>Single sorties</h3><div class="eyebrow">'+complete+' / '+board.length+' complete</div>'+
+    careerHeader(settings,board)+'<div class="missionScroll" role="group" aria-label="Single sorties" aria-description="Select with the arrow keys, Home or End.">'+board.map(render).join('')+'</div></div>'+
+    '<div class="highlight"><div id="preview" aria-live="polite" aria-atomic="true"></div><button class="primary bevel" id="openBrief">Briefing</button></div></div>');
   $('shade').className='dispatch';
-  const roster=$('content').querySelector('.roster');
-  for(const b of roster.querySelectorAll('button')){
-    const choose=()=>selectSortie(+b.dataset.id);
-    b.addEventListener('focus',choose);
-    b.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')choose()});
-    b.onkeydown=e=>{
-      const move={ArrowUp:-1,ArrowDown:1}[e.key];
-      if(!move)return;
-      e.preventDefault();
-      const items=Array.from(roster.querySelectorAll('button'));
-      items[(items.indexOf(b)+items.length+move)%items.length].focus();
-    };
-  }
-  selectSortie(selection||campaign.find(id=>!settings.records[id])||1);
-  roster.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest'});
+  const initial=board.includes(selection)?selection:board.find(id=>!settings.records[id]);
+  bindSorties([...$('content').querySelectorAll('.sortie')],$('openBrief'),initial,selectSortie,selectBriefing);
 }
 function selectBriefing(id){
-  if(!missions[id])return;
+  if(!board.includes(id))return;
+  resetBoard();setForecast(missions[id].weather);
   track('mission_select',{mission_id:id,from_result:Number(finished)});
   briefing(id);
 }
 function briefing(id){
-  selection=id;
+  if(!available(id))return;
+  sound.prepareRadio(id);
+  if(!storyMode)selection=id;
   const m=missions[id];
-  const coarse=settings.touch;
-  const lessons=[
-    '',
-    coarse?('Hold A/B to accelerate. Move the left stick '+(settings.invert?'down':'up')+' to climb. Tap GEAR to retract the wheels.'):'Hold Shift to accelerate. Press '+(settings.invert?'↓':'↑')+' to climb, then G to raise the gear. Hold Ctrl to level out.',
-    coarse?'Steer with the left stick and hold LEVEL to recover.':'Use the arrow keys to steer. Hold Ctrl to recover. M opens the route map.',
-    coarse?'Hold A/B to close the gap. Use BRAKE to slow down.':'Hold Shift to close the gap. Use B to slow down.',
-    coarse?'Tap the stick gently for small corrections. Hold BRAKE on the runway.':'Use A / D to align. When prompted, briefly tap '+(settings.invert?'↓':'↑')+' to flare, then release. Hold B on the runway.',
-    coarse?'A/B on straights, BRAKE before bends. Tap Fire on lock. Wait 4 s between shots or 5 s to tap Reload.':'Hold Shift on straights and B before bends. Press Space on lock. Wait 4 s between shots or 5 s to reload with R.',
-    coarse?'Tap Record to start the camera. Use LEVEL for a steady shot.':'Press Space to start the camera. Hold Ctrl for a steady shot.',
-    coarse?'Tap Arm, then tap Release when the drop cue turns green.':'Press Space to arm. Press it again when the drop cue turns green.',
-    coarse?'Start each turn before you reach the bend.':'Use ← and → to bank. Pull back to tighten your turn.',
-    ...Array(3).fill(coarse?'Move the sight with the stick. Hold Level for fine aim. Tap Release on green. Tap Pilot view to check the jet.':
-      'Arrows or mouse drag move the sight. Hold Ctrl for fine aim. Space releases on green. X switches views.')
-  ];
   const plan=configure(settings.loadout,id);
-  const step=campaign.indexOf(id);
-  const summary=facts[id].map(([label,value])=>'<div>'+label+'<strong>'+(label==='Missiles'?'0'+plan.missiles:value)+'</strong></div>').join('');
+  const chapter=storyMode?storyChapter(id):null;
+  const summary=m.facts.map(([label,value])=>'<div>'+label+'<strong>'+value+'</strong></div>').join('');
   modal(m.name,wingmark+
-    '<div class="sortieBrief"><div class="briefCopy"><div class="eyebrow">'+(step<0?'Training':'Northstar')+' &nbsp; / &nbsp; '+modes[id]+'</div>'+
-    '<h3>'+m.name+'</h3><p class="story">'+m.story+'</p><div class="flightFacts">'+summary+'</div>'+
-    missionSteps(id)+'<p class="flightLesson">'+lessons[id]+'</p>'+briefingReward(id,settings)+
+    '<div class="sortieBrief"><div class="briefCopy"><div class="eyebrow">'+(chapter?'The Ninth Channel · '+chapter.number:'Single sortie')+' &nbsp; / &nbsp; '+m.mode+'</div>'+
+    '<h3>'+m.name+'</h3><p class="flightLesson">'+firstMove(id,m,settings,!!standardPad())+'</p><p class="story">'+m.story+'</p><div class="flightFacts">'+summary+'</div>'+
+    missionSteps(id,m,plan)+briefingReward(id,settings)+
     '<p class="best" id="missionBest" hidden></p></div><div class="briefSetup">'+
     row('weather','Weather',options('weather',fronts.map(w=>w.name)))+
-    (id===3||id===5?difficultyRow():'')+
+    difficultyRow('Difficulty')+
     '<button class="missionKit" data-go="kit" data-mission="'+id+'">'+icon('loadout')+
-      ((plan.tip!==settings.loadout.tip||plan.outer!==settings.loadout.outer||plan.inner!==settings.loadout.inner)?'Loadout · Required stores added':'Loadout')+'</button>'+
-    '<button data-go="launch" data-launch="'+id+'" class="primary bevel">Prepare flight</button></div></div>'+
-    '<div class="missionAtlas"><canvas id="briefMap" aria-label="Route for '+m.name+'" width="1280" height="960"></canvas><span>Preparing terrain…</span></div>',listMissions);
+      ((plan.tip!==settings.loadout.tip||plan.outer!==settings.loadout.outer||plan.inner!==settings.loadout.inner)?'Loadout · Mission equipment':'Loadout')+'</button>'+
+    '<button data-go="launch" data-launch="'+id+'" class="primary bevel">Start flight</button></div></div>'+
+    '<div class="missionAtlas"><canvas id="briefMap" aria-label="Route for '+m.name+'" aria-describedby="routeSteps" width="1280" height="960"></canvas><span>Preparing terrain…</span></div>',chapter?()=>archive(id):listMissions);
   $('shade').className='dispatch plan';
   const map=$('briefMap');
   const record=$('missionBest'),tier=$('s-difficulty');
   const showBest=()=>{
-    const time=settings.records[timeKey(id)];
+    const key=timeKey(id),time=settings.records[key];
     record.hidden=!time;
-    record.textContent=time?'Best time  ·  '+formatTime(time)+(tier?'  ·  '+difficultyNames[settings.difficulty]:''):'';
+    record.textContent=time?'Best time  ·  '+formatTime(time)+'  ·  '+difficultyNames[settings.difficulty]:'';
   };
   showBest();
+  tier.addEventListener('change',showBest);
   Promise.all([getGame(),import('./briefmap.js')]).then(([,module])=>{
     if(!map.isConnected||dialog!==m.name)return;
-    const draw=()=>module.briefingMap(map,id,settings.difficulty);
-    draw();
-    if(tier)tier.addEventListener('change',()=>{
-      showBest();
-      if(id===3)draw();
-    });
+    module.briefingMap(map,id,settings.difficulty);
     map.parentElement.classList.add('plotted');
   }).catch(error=>{
     loadError('briefing',error);
@@ -785,6 +957,12 @@ async function manageMatch(action){
     if(control)control.disabled=false;
   }
 }
+function practiceReport(m){
+  const recap=practiceRecap(m,settings.records);
+  if(!recap)return '';
+  if(recap.improved)save();
+  return '<p><strong>'+recap.summary+'</strong><br>'+recap.tip+'</p>';
+}
 function pauseMenu(){
   if(inMatch()){
     const {paused,actions,notice}=matchOptions(lobby.net.room,lobby.net.id);
@@ -796,7 +974,7 @@ function pauseMenu(){
       button('menu','Leave server','home')+'</div>',resume);
     return;
   }
-  modal('Flight paused','<div class="stack">'+button('resume','Resume flight','play',true)+button('review','Flight recorder','film')+
+  modal('Flight paused',practiceReport(engine.practice())+'<div class="stack">'+button('resume','Resume flight','play',true)+button('review','Flight recorder','film')+
     button('map','Navigation map','map')+button('settings','Settings','cog')+button('feedback','Feedback','feedback')+
     button('restart','Restart flight','restart')+button('menu','Main menu','home')+'</div>',resume);
 }
@@ -813,7 +991,7 @@ function resume(){
   hide();sound.start();if(!inMatch())engine.resume();
 }
 function showMap(){
-  if(!active||finished)return;
+  if(!active||finished||loading)return;
   if(dialog==='Navigation map'){back();return}
   if(!inMatch())engine.pause();
   const tool=(name,title,body)=>'<button data-chart="'+name+'" title="'+title+'" aria-label="'+title+'">'+body+'</button>';
@@ -830,44 +1008,55 @@ function showMap(){
   closeChart=engine.map($('chart'));
   track('map_open',{mission_id:currentId});
 }
-// Old mission times belong to a different course. Retain their campaign
-// completion checks and keep them separate from the revised records.
 function timeKey(id,tier=settings.difficulty){
-  const version=[1,3,5,6,7].includes(id)?4:id===8?3:2;
-  const group=(id===3||id===5)&&tier!==1?'-skill'+tier:'';
-  return 'northstar'+version+'-'+id+group;
+  return 'flight-'+id+'-skill'+tier;
 }
 function formatTime(t){return Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0')}
 function result(f,m){
   finished=true;
   const won=m.done&&!f.failure;
   const awards=settleSortie(f,m,settings);
+  const elapsed=f.time+(currentId===25?m.storyFlight.penalty:0);
   const recordKey=timeKey(currentId,m.difficulty),record=settings.records[recordKey];
-  const best=won&&(!record||f.time<record);
+  const best=won&&(!record||elapsed<record);
   track('flight_result',{mission_id:currentId,won:won?1:0});
   if(best){
-    settings.records[recordKey]=f.time;settings.records[currentId]??=f.time;
-    track('personal_best',{mission_id:currentId,seconds:Math.round(f.time)});
+    settings.records[recordKey]=elapsed;
+    if(!settings.records[currentId]||elapsed<settings.records[currentId])settings.records[currentId]=elapsed;
+    track('personal_best',{mission_id:currentId,seconds:Math.round(elapsed)});
   }
-  if(won)save();
+  const flags={...settings.storyFlags,...m.storyFlight?.flags};
+  if(won){
+    // Replaying a chapter can improve a time or a ribbon. Only the first
+    // campaign clear commits its choices to the subsequent chapters.
+    if(storyMode&&completeStory(settings,currentId))settings.storyFlags=flags;
+    save();
+  }
   const stats=[['Flight time',formatTime(f.time)],['Distance',(f.distance/NM).toFixed(1)+' NM'],['Top speed','Mach '+f.maxMach.toFixed(2)],['Peak altitude',Math.round(f.maxAlt*FT).toLocaleString('en-US')+' ft']];
-  if(currentId===8)stats[3]=['Gates cleared',m.index+' / '+m.path.length];
-  if(currentId===5)stats[3]=['Missiles fired',m.shots];
-  if(m.strike)stats[3]=['Bombs released',m.shots+' / 2'];
-  if(won&&currentId===4)stats[3]=['Touchdown',Math.round(f.landSpeed*1.944)+' kt'];
-  const next=won&&campaign.includes(currentId)&&campaign[campaign.indexOf(currentId)+1];
+  if(currentId===25){
+    stats[0]=['Race time',elapsed.toFixed(1)+' s'];
+    stats[1]=['Flight time',f.time.toFixed(1)+' s'];
+    stats[3]=['Photo penalty','+'+m.storyFlight.penalty+' s'];
+  }
+  if(won&&currentId===40)stats[3]=['Touchdown',Math.round(f.landSpeed*1.944)+' kt'];
+  const next=won&&storyMode&&storyNext(currentId);
   const recovery=m.rescue?.status==='safe'?'Pilot recovered':m.rescue?'Recovery failed':'Flight ended';
   const report=m.rescue?m.rescue.status==='safe'?'Rescue beacon received. Your pilot survived, but the aircraft was lost.':
     m.rescue.reason+' Aim for open, level ground and flare just before touchdown.':f.failure;
   if(m.rescue)stats[3]=['Descent',formatTime(m.rescue.time)];
-  modal(won?'Mission complete':recovery,
-    '<p>'+(won?missions[currentId].outcome+(best?' Personal best.':''):report)+'</p>'+awards+
+  const debrief=()=>modal(won?'Mission complete':recovery,
+    '<p>'+(won?(m.storyFlight?.reward||missions[currentId].outcome)+(best?' Personal best.':''):report)+'</p>'+
+    (won&&!storyMode&&m.closingCall?'<p>'+m.closingCall+'</p>':'')+awards+practiceReport(m)+
     '<div class="stats">'+stats.map(([n,v])=>'<div>'+n+'<strong>'+v+'</strong></div>').join('')+'</div>'+
     (next?button('next','Next  ·  '+missions[next].name,'target',true):'')+
-    (won?button('continue','Continue in free flight','flight',!next):'')+
+    (won&&currentId&&!next?button('roster',storyMode?'Story archive':'All missions','map',true):'')+
+    (won?button('continue','Continue in free flight','flight',!currentId):'')+
     button('restart',won?'Fly again':'Try again','restart',!won)+(currentId?button('rebrief','Review briefing','map'):'')+button('review','Flight recorder','film')+button('menu','Main menu','home'),menu);
+  if(storyMode&&won)story.scene(currentId,debrief,flags,m);
+  else debrief();
 }
-function menu(stay=false){
+function menu(stay=false,retain=false){
+  if(!retain)resetBoard();
   pendingMatchAction=null;
   $('matchPaused').hidden=true;
   if(active&&!finished)engine.endFlight(stay===true?(lobby.net.room?'lobby':'disconnect'):'quit');
@@ -878,10 +1067,12 @@ function menu(stay=false){
 }
 watchDownloads((loaded,total)=>{
   const mb=n=>(n/1e6).toFixed(1);
-  $('loadBytes').textContent=mb(loaded)+' / '+mb(total)+' MB';
+  const size=mb(total);
+  const bytes=mb(loaded).padStart(size.length,'\u2007')+' / '+size+' MB';
+  $('flightBytes').textContent=bytes;
   $('loadProgress').value=loaded/Math.max(1,total);
   if(!$('menu').classList.contains('live')&&$('retryView').hidden){
-    $('startSize').textContent=$('loadBytes').textContent;
+    $('startBytes').textContent=bytes;
     $('startProgress').value=$('loadProgress').value;
   }
 });
@@ -897,6 +1088,7 @@ function requireNewBuild(){
   return true;
 }
 async function launch(id,net=null){
+  if(id!==0&&!available(id))return;
   if(loading||!net&&requireNewBuild())return;
   select();sound.play('silence');
   const g=++generation;
@@ -907,24 +1099,22 @@ async function launch(id,net=null){
     if(g!==generation)return;
     await preparing('Starting flight systems');
     if(g!==generation||!net&&requireNewBuild())return;
-    game.start(id,net);
-    active=true;loading=false;score();activity();
+    game.start(id,net,false,storyMode?settings.storyFlags:null);
+    active=true;loading=!!id&&!net;score();activity();
     $('menu').hidden=true;$('flight').hidden=false;$('loading').hidden=true;
     $('pause').title=net?'Match menu (Esc)':'Pause (Esc)';
     $('pause').innerHTML=icon(net?'matchMenu':'pause');
     $('pause').setAttribute('aria-label',net?'Match menu':'Pause');
     if(net)matchState(net.room);
     if(id&&!net){
-      // A staged flight renders its actual starting pose with no timer,
-      // input or analytics running until the pilot accepts control.
-      const spec=missions[id];
-      modal('Ready to fly',firstMove(id,spec,modes[id],settings),()=>{menu();briefing(id)});
-      $('shade').className='handoff';
-      const pane=$('readyFlight');
-      prepareTakeoff(pane,()=>{
-        if(g!==generation||dialog!=='Ready to fly'||!pane.isConnected||requireNewBuild())return;
-        hide();sound.start();game.flyMission();
-      },select);
+      // Keep controls disabled and Escape bound to cancel until the staged
+      // pose gives way to a running simulation. The briefing was consent.
+      $('flight').inert=true;
+      if(!await prepareTakeoff(()=>g===generation,select)||g!==generation)return;
+      if(requireNewBuild())return;
+      $('flight').inert=false;
+      loading=false;activity();
+      game.flyMission();
     }
   }catch(err){
     console.error(err);gamePromise=null;
@@ -938,6 +1128,7 @@ function cancelLoad(){track('load_cancel',{});menu()}
 $('cancelLoad').onclick=cancelLoad;
 $('fly').onclick=()=>{select();freeFlight()};
 $('loadout').onclick=()=>{select();loadout()};
+$('story').onclick=()=>{select();menuOpen('story');archive()};
 $('missions').onclick=()=>{select();menuOpen('missions');listMissions()};
 $('settings').onclick=()=>{select();preferences()};
 $('quickSettings').onclick=$('settings').onclick;
@@ -982,6 +1173,10 @@ $('replay').addEventListener('click',e=>{
 $('playhead').addEventListener('change',()=>track('replay_action',{action:'seek'}));
 $('content').addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.alert){sound.start();sound.audition(+b.dataset.alert);return}
+  if(b.id==='resetKeys'){
+    settings.bindings=flightBindings();select();save();refreshBindings();return;
+  }
   if(dialog==='Free Flight'){
     const prompt=$('confirmStrike');
     if(b.dataset.go==='launch'&&departure(settings).missingBombs){
@@ -995,8 +1190,7 @@ $('content').addEventListener('click',e=>{
   }
   if(b.dataset.go==='back'){back();return}
   if(b.dataset.go!=='launch'&&b.dataset.go!=='restart')select();
-  if(b.dataset.go==='kit')return loadout(dialog==='Free Flight'?freeFlight:()=>briefing(+b.dataset.mission));
-  if(b.dataset.id)return selectBriefing(+b.dataset.id);
+  if(b.dataset.go==='kit')return dialog==='Free Flight'?loadout(freeFlight):loadout(()=>briefing(+b.dataset.mission),+b.dataset.mission);
   if(['in','out','aircraft','fit','clear'].includes(b.dataset.chart)){
     track('map_action',{action:b.dataset.chart});
     return;
@@ -1016,20 +1210,20 @@ $('content').addEventListener('click',e=>{
   const actions={
     feedback,sendFeedback,review,reconfigure,lobby:()=>manageMatch('lobby'),
     pauseMatch:()=>manageMatch('pause'),resumeMatch:()=>manageMatch('resume'),
-    rebrief:()=>{menu();briefing(currentId)},launch:()=>launch(+b.dataset.launch),resume,map:showMap,settings:preferences,controls:()=>controlPanel(),menu,
+    roster:()=>{const campaign=storyMode;menu();if(campaign)archive(currentId);else listMissions()},
+    rebrief:()=>{menu(false,true);briefing(currentId)},launch:()=>launch(+b.dataset.launch),resume,map:showMap,settings:preferences,controls:()=>controlPanel(),menu,
     restart:()=>{
       track('flight_restart',{mission_id:currentId,from_result:Number(finished)});
       launch(currentId);
     },
     next:()=>{
-      const n=campaign[campaign.indexOf(currentId)+1];
-      track('mission_select',{mission_id:n,from_result:1});
-      menu();briefing(n);
+      const n=storyNext(currentId);
+      menu();openChapter(n);
     },
     continue:()=>{
       if(requireNewBuild())return;
       track('mission_continue',{mission_id:currentId});
-      currentId=0;finished=false;hide();engine.continueFlight();
+      currentId=0;storyMode=false;finished=false;hide();engine.continueFlight();
     }
   };
   actions[b.dataset.go]?.();
@@ -1159,7 +1353,7 @@ function titleError(error){
   console.error('Could not display the 3D view',error);
   $('menu').classList.remove('live');
   $('startStatus').textContent=error?.message?.includes('WebGL')?'WebGL 2 unavailable. Enable graphics acceleration and reload.':'The 3D view could not load. Check your connection and reload.';
-  $('startSize').textContent='';
+  $('startBytes').textContent='';
   $('startProgress').hidden=true;
   $('retryView').hidden=false;
 }
@@ -1178,6 +1372,9 @@ $('statsClose').onclick=()=>{settings.stats=false;showStats();save();settingChan
 showStats();
 async function showTitle(){
   cancelAnimationFrame(titleLoop);
+  const checkpoint=$('storyCheckpoint');
+  checkpoint.textContent=storyCheckpoint(settings);
+  checkpoint.hidden=!checkpoint.textContent;
   portalAccess();
   const title=$('menu');
   orbit.held=false;

@@ -1,7 +1,7 @@
 import * as T from './three.module.js';
 import {parkingReference,simplify} from './parking.js';
 
-// Nine other pilots plus 25 interceptors. Reuse the same four batches
+// Nine other pilots plus 25 interceptors. Reuse the same batches
 // across matches, even if the entire formation shares a detail level.
 const capacity=9+25;
 function batch(scene,name,geometry,material){
@@ -15,19 +15,29 @@ function batch(scene,name,geometry,material){
   return mesh;
 }
 
-function build(scene,jet){
+function airframe(jet){
   const model=(parkingReference(jet)??jet.group).clone(true);
   model.position.set(0,0,0);model.quaternion.identity();model.visible=true;
-  const paint=new T.MeshStandardMaterial({vertexColors:true,roughness:.49,metalness:.22,side:T.DoubleSide});
+
   // Multiplayer uses the dogfight preset without the two drop tanks.
   model.traverse(o=>{
     if(o.name==='afterburner'||o.isSprite||o.name.endsWith('drop tank'))o.visible=false;
   });
-  const gear=batch(scene,'Remote aircraft · gear down',simplify(model,.18),paint);
+  return model;
+}
+
+function retract(model){
   model.traverse(o=>{
     if(/^(landing gear wells|nose well door|nose gear|main gear |gear door )/.test(o.name))o.visible=false;
     if(o.name.startsWith('flaperon '))o.quaternion.identity();
   });
+}
+
+function build(scene,jet){
+  const model=airframe(jet);
+  const paint=new T.MeshStandardMaterial({vertexColors:true,roughness:.49,metalness:.22,side:T.DoubleSide});
+  const gear=batch(scene,'Remote aircraft · gear down',simplify(model,.18),paint);
+  retract(model);
   const close=batch(scene,'Remote aircraft',simplify(model,.145),paint);
   const far=batch(scene,'Distant aircraft',simplify(model,.53),paint);
   // A tapered luminous core behind the nozzle, fading toward the tail.
@@ -42,7 +52,68 @@ function build(scene,jet){
   const heat=batch(scene,'Remote afterburners',flame,new T.MeshBasicMaterial({
     vertexColors:true,transparent:true,depthWrite:false,blending:T.AdditiveBlending
   }));
-  return {close,far,gear,heat,all:[close,far,gear,heat]};
+  const all=[close,far,gear,heat],fine=[];
+  // Preserve the original nozzle petals, control surface gaps, missile
+  // fins and gear linkages for close passes without refining the whole room.
+  function interceptor(down){
+    const i=Number(down);
+    if(!fine[i]){
+      const copy=airframe(jet);
+      if(!down)retract(copy);
+      fine[i]=batch(scene,down?'Interceptor · gear down':'Interceptor',simplify(copy,.05),paint);
+      all.push(fine[i]);
+    }
+    return fine[i];
+  }
+  return {close,far,gear,heat,all,interceptor};
+}
+
+// Split the existing distant shell once at the wing roots and aft bulkhead.
+// Every face belongs to exactly one fragment, including the tip stores.
+function breakup(scene,fleet){
+  const g=fleet.far.geometry,p=g.attributes.position,indices=g.index.array;
+  const pieces=[[],[],[],[]],ash=g.attributes.color.clone();
+  for(let i=0;i<p.count;i++){
+    const edge=Math.min(Math.abs(Math.abs(p.getX(i))-1.35),Math.abs(p.getZ(i)-3.3));
+    const hot=Math.max(0,1-edge*3);
+    ash.setXYZ(i,.16*ash.getX(i)+hot*.65,.14*ash.getY(i)+hot*.14,.13*ash.getZ(i)+hot*.02);
+  }
+  for(let i=0;i<indices.length;i+=3){
+    const a=indices[i],b=indices[i+1],c=indices[i+2];
+    const x=(p.getX(a)+p.getX(b)+p.getX(c))/3,z=(p.getZ(a)+p.getZ(b)+p.getZ(c))/3;
+    pieces[z>3.3?3:x< -1.35?1:x>1.35?2:0].push(a,b,c);
+  }
+  const metal=new T.MeshStandardMaterial({vertexColors:true,roughness:.91,side:T.DoubleSide});
+  const parts=pieces.map((faces,i)=>{
+    const geo=new T.BufferGeometry();
+    geo.setAttribute('position',p);geo.setAttribute('normal',g.attributes.normal);
+    geo.setAttribute('color',ash);geo.setIndex(faces);
+    const box=new T.Box3(),point=new T.Vector3();
+    for(const index of faces)box.expandByPoint(point.fromBufferAttribute(p,index));
+    const mesh=batch(scene,'Interceptor debris '+i,geo,metal);
+    fleet.all.push(mesh);
+    return {mesh,center:box.getCenter(new T.Vector3())};
+  });
+  const impact=new T.Vector3(),origin=new T.Vector3(),attitude=new T.Quaternion(),offset=new T.Vector3();
+  const tumble=new T.Euler(),spin=new T.Quaternion(),matrix=new T.Matrix4(),size=new T.Vector3();
+  return (actor,event,t)=>{
+    attitude.fromArray(actor.rot).normalize();
+    const travel=event.type==='crash'?0:(actor.speed||0)*(1-Math.exp(-4*t))/4;
+    origin.set(0,0,-travel).applyQuaternion(attitude).add(impact.fromArray(event.pos));
+    const fade=Math.min(1,(1.6-t)*3),sign=event.id%2?1:-1;
+    for(let i=0;i<parts.length;i++){
+      const {mesh,center}=parts[i],side=i===1?-1:i===2?1:0;
+      offset.set(side*13*t,(i===3?10:4+side*sign*3)*t,(i===3?14:side?5:-3)*t)
+        .add(center).applyQuaternion(attitude).add(origin);
+      offset.y-=4.905*t*t;
+      tumble.set((i===3?5:1.5)*t,sign*(i+1)*t,side?side*7*t:sign*2*t);
+      spin.setFromEuler(tumble).premultiply(attitude);
+      matrix.compose(offset,spin,size.setScalar(fade));
+      offset.copy(center).multiplyScalar(-fade).applyQuaternion(spin);
+      matrix.elements[12]+=offset.x;matrix.elements[13]+=offset.y;matrix.elements[14]+=offset.z;
+      mesh.setMatrixAt(mesh.count++,matrix);
+    }
+  };
 }
 
 export function createTrafficLayer(scene,jet){
@@ -53,11 +124,23 @@ export function createTrafficLayer(scene,jet){
     if(fleet)for(const mesh of fleet.all){mesh.count=0;mesh.visible=false}
     const actors=m?.networkFrame?.actors;
     if(!actors?.length||m.playerId==null)return;
-    let count=0,prepared=false,spread=0;
+    let count=0,prepared=false,spread=0,fine=0;
     // sample() already interpolates the shortest rotation and snaps across
     // life changes. No additional smoothing or per-pilot history is needed.
     for(const actor of actors){
-      if(!actor.alive||actor.id===m.playerId)continue;
+      if(actor.id===m.playerId)continue;
+      if(!actor.alive){
+        if(actor.npc&&m.networkFrame.events){
+          const event=m.networkFrame.events.findLast(e=>e.to===actor.id&&(e.type==='kill'||e.type==='crash'));
+          const age=event&&m.networkFrame.time-event.time;
+          if(event&&age>=0&&age<1.6&&pos.fromArray(event.pos).distanceToSquared(camera.position)<1200**2){
+            fleet??=build(scene,jet);
+            fleet.scatter??=breakup(scene,fleet);
+            fleet.scatter(actor,event,age);
+          }
+        }
+        continue;
+      }
       pos.fromArray(actor.pos);
       const distance=pos.distanceToSquared(camera.position);
       if(distance>20000**2)continue;
@@ -84,7 +167,8 @@ export function createTrafficLayer(scene,jet){
       }
       if(count++>=capacity)break;
       fleet??=build(scene,jet);
-      const mesh=distance>620**2?fleet.far:actor.gear>.5?fleet.gear:fleet.close;
+      const mesh=actor.npc&&distance<125**2&&fine++<4?fleet.interceptor(actor.gear>.5):
+        distance>620**2?fleet.far:actor.gear>.5?fleet.gear:fleet.close;
       rot.fromArray(actor.rot).normalize();
       matrix.compose(pos,rot,scale.setScalar(1));
       mesh.setColorAt(mesh.count,actor.team==='red'?red:blue);

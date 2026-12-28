@@ -45,17 +45,17 @@ test('each pair contributes its own mass and fuel, campaign rounds remain availa
 });
 
 test('saved choices are sanitized and campaign requirements never replace compatible stores',()=>{
-  assert.deepEqual(configure({tip:'tank',outer:'recon',inner:'bomb'}),configure(presets['Bombing run']));
+  assert.deepEqual(configure({tip:'tank',outer:'recon',inner:'rocketPod'}),configure(presets['Bombing run']));
   for(const tip of rails.tip)for(const outer of rails.outer)for(const inner of rails.inner){
     const plan=Object.freeze({tip,outer,inner,missiles:54,bombs:-1,droppedAt:3,extra:250});
     const kit=configure(plan),chase=configure(plan,5),strike=configure(plan,7);
-    assert.equal(chase.missiles,outer==='rocketPod'?14:4);
-    assert.equal(chase.bombs,0);
+    assert.equal(chase.missiles,(outer==='rocketPod'?14:4)+(catalog[inner].type==='missile'?2:0));
+    assert.equal(chase.bombs,catalog[inner].type==='bomb'?2:0);
     assert.equal(chase.tip,tip==='empty'?'missile':tip);
     assert.equal(chase.outer,catalog[outer].type==='missile'?outer:'missile');
     assert.equal(strike.outer,catalog[outer].type==='bomb'?outer:'bomb');
     assert.equal(strike.tip,tip);
-    assert.equal(strike.bombs,2);
+    assert.equal(strike.bombs,catalog[inner].type==='bomb'?4:2);
     assert.equal(chase.inner,inner);assert.equal(strike.inner,inner);
     assert.equal(capacity(kit),coreFuel+2*catalog[inner].fuel);
     assert.equal(kit.droppedAt,-1);
@@ -276,4 +276,19 @@ test('load scale follows configured fuel, weapon weight and handling thresholds'
   assert.equal(band({...presets['Bombing run'],outer:'bombHeavy'}).level,'Elevated');
   const full=band({tip:'missileHeavy',outer:'bombXL',inner:'tankXL'});
   assert.equal(full.level,'Heavy');assert.equal(full.mass,full.maximum);
+});
+
+test('HUD distinguishes active weapons and reserves across all three firing stations',()=>{
+  const kit=configure({tip:'missileLite',outer:'rocketPod',inner:'missile'});
+  assert.equal(weaponLabel(kit,true),'K-2 × 2+12+2');
+  kit.missiles-=2;
+  assert.equal(weaponLabel(kit,true),'P-6 × 12+2');
+  kit.missiles=1;
+  assert.equal(weaponLabel(kit,true),'AIM-9 × 1');
+  const heavy=configure({outer:'bombXL',inner:'bombLaser'});
+  assert.equal(weaponLabel(heavy,false),'B-910 × 2+2');
+  heavy.bombs-=2;
+  assert.equal(weaponLabel(heavy,false),'L-12 × 2');
+  assert.equal(weaponLabel(configure({outer:'missile',inner:'missile'}),true),'AIM-9 × 6');
+  assert.equal(weaponLabel(configure({outer:'bomb',inner:'bomb'}),false),'T-47 × 4');
 });

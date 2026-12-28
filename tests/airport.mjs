@@ -1,7 +1,9 @@
+import {solidHit,beginSweep,sweepJet} from '../dist/solids.js';
 import test,{before} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {Scene,PerspectiveCamera,Raycaster,Vector3} from '../dist/three.module.js';
+import {Scene,PerspectiveCamera,Raycaster,Vector3,CustomBlending,SrcAlphaFactor,OneFactor,ZeroFactor} from '../dist/three.module.js';
+import {outpost} from '../dist/outpost.js';
 import {createAirport} from '../dist/airport.js';
 import {createTerrain,ground} from '../dist/terrain.js';
 import {Flight,clamp,RAD} from '../dist/flight.js';
@@ -51,6 +53,22 @@ test('runway 11 / 29 stays level into both shoulders and through the shared cros
     const forward={x:Math.sin(hdg*RAD),z:-Math.cos(hdg*RAD)};
     assert.equal(runwayNumber(strip.x,strip.z,forward),hdg/10);
   }
+});
+
+test('the red mast beacon and runway lamps add light without covering the sky or a partially visible horizon',()=>{
+  const lights=field.getObjectByName('Airfield lights');
+  const {position,params}=lights.geometry.attributes;
+  const mast=Array.from({length:params.count},(_,i)=>i).find(i=>
+    position.getX(i)===-192&&position.getY(i)===60.5&&position.getZ(i)===407);
+  assert.notEqual(mast,undefined);
+  assert.equal(params.getY(mast),4,'flashing obstruction beacon');
+  const m=lights.material;
+  assert.ok(m.transparent&&m.depthTest&&!m.depthWrite);
+  assert.equal(m.blending,CustomBlending);
+  assert.deepEqual([m.blendSrc,m.blendDst],[SrcAlphaFactor,OneFactor]);
+  // Even a fully lit point has black corners. Writing alpha there
+  // would replace the sky with a 29-pixel square at close range.
+  assert.deepEqual([m.blendSrcAlpha,m.blendDstAlpha],[ZeroFactor,OneFactor]);
 });
 
 test('both crosswind approaches have thresholds, glide indications and uninterrupted main runway lights',()=>{
@@ -144,7 +162,9 @@ test('the crosswind returns and west taxi lanes clear the structures and reach a
     const n=Math.ceil(Math.hypot(c-a,d-b)/4);
     for(let j=0;j<=n;j++){
       const x=2000+a+(c-a)*j/n,z=b+(d-b)*j/n;
+      beginSweep(f);
       f.pos.set(x,36.92,z);
+      assert.equal(sweepJet(f),false,'taxi obstruction at '+[x,z]);
       assert.equal(ground(x,z),35);
       assert.notEqual(fieldSurface(x,z),'grass');
       assert.ok(!airportContact(f));
@@ -166,4 +186,31 @@ test('the passenger terminal has a high roof ridge and lower eaves',()=>{
   assert.ok(!airportContact(f));
   f.pos.y=46;
   assert.ok(airportContact(f));
+});
+
+test('listening post sweeps resolve the reflector, helipad and clearing',()=>{
+  const v=(x,y,z)=>new Vector3(-10100+x,y,-11650+z);
+  assert.ok(solidHit(v(-40,105,0),v(30,105,0))<1);
+  assert.ok(solidHit(v(-9,95,-167),v(-9,80,-167))<1);
+  assert.equal(solidHit(v(-9,95,-167),v(-9,90,-167)),Infinity);
+  assert.equal(solidHit(v(-6,91,-47),v(22,91,-47),.4),Infinity);
+  const update=outpost(scene);
+  camera.position.copy(v(35,130,-29));
+  update(0,camera);
+  const rotor=scene.getObjectByName('Surveillance radar');
+  const point=rotor.localToWorld(new Vector3(11.94,2.85,36*.071));
+  assert.equal(solidHit(point,point,.1),0);
+  update(Math.PI/(2*1.091),camera);
+  assert.equal(solidHit(point,point,.1),Infinity);
+});
+
+test('a wingtip catches a thin apron mast between frames with a clear fuselage path',()=>{
+  const f=new Flight({pos:[2179.5,45,-630],speed:210,hdg:0,gear:0},ground,noop);
+  const end=new Vector3(2179.5,45,-675);
+  assert.equal(solidHit(f.pos,end,1),Infinity);
+  beginSweep(f);
+  f.pos.copy(end);
+  assert.ok(sweepJet(f));
+  assert.match(f.failure,/airfield structure/);
+  assert.ok(Math.abs(f.pos.z+652)<3);
 });

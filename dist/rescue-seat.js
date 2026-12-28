@@ -21,6 +21,27 @@ export function ejectionSeat(g){
     const at=t=>[x+(axis===0?h*t:0),y,z+(axis===2?h*t:0)];
     tube(color,[at(0),at(.83),at(1),at(1.01)],i=>[w,w,.81*w,.0001][i],alloy,n);
   }
+  // A regulator dial faces outboard. Build the painted scale as short
+  // tangent strips on the ivory face, with a separate needle and hub.
+  function regulator(s){
+    const y=1.073,z=.222;
+    cap(brass,s*.279,y,z,.022,s*.02,0,8);
+    cap(soot,s*.295,y,z,.038,s*.013,0,16);
+    cap(bright,s*.307,y,z,.034,s*.005,0,16);
+    cap(0xd5cdb3,s*.311,y,z,.029,s*.003,0,16);
+    function mark(color,x,a,r0,r1,w){
+      surface(color,vinyl,2,2,(i,k)=>{
+        const r=i?r1:r0,t=(k-.5)*w;
+        vertex(s*x,y+r*cos(a)-t*sin(a),z+r*sin(a)+t*cos(a),1,vinyl);
+      },false);
+    }
+    for(let k=-5;k<=5;k++)
+      mark(k<-3?red:k>0&&k<4?0x236146:ink,.3143,k*.43,k%2?.018:.014,.022,.0035);
+    mark(ink,.3146,.72+s*.16,-.007,.02,.003);
+    cap(red,s*.314,y,z,.004,s*.002,0,6);
+    tube(brass,[[s*.294,y,z],[s*.297,y+.014,.26],[s*.298,1.109,.278],
+      [s*.297,1.18,.278],[s*.279,1.215,.259]],.0045,alloy,6);
+  }
   // Small stencils on the service placard. Keep the ink in the same draw,
   // with no font, canvas or texture upload during an ejection.
   function stencil(){
@@ -174,6 +195,21 @@ export function ejectionSeat(g){
     pad(edge,s*.09,1.29,.5,.048,.049,.016,alloy);
     pad(soot,s*.09,1.29,.51,.03,.028,.006,vinyl);
     pad(piping,s*.09,1.291,.514,.029,.011,.003);
+    // Turn the strap back through a wire bail and bar-tack its doubled
+    // end. The parallel stitching follows the fold over the pouch hood.
+    tube(bright,path([[.072,1.302,.503],[.07,1.283,.515],[.074,1.275,.519],
+      [.106,1.275,.519],[.11,1.283,.515],[.108,1.302,.503]]),.003,alloy,6);
+    strap(canvas,path([[.09,1.281,.51],[.09,1.275,.524],[.09,1.256,.518],
+      [.09,1.227,.501],[.09,1.212,.496]]),.026);
+    for(const h of [-1,1]){
+      const u=.09+.012*h;
+      tube(piping,path([[u,1.312,.5],[u,1.35,.51],[u,1.41,.507],[u,1.462,.476],
+        [u,1.488,.401]]),.0014,textile,4);
+    }
+    for(const h of [-1,1]){
+      const y=1.24+h*.008,z=.51+h*.0046;
+      tube(piping,path([[.079,y,z],[.09,y,z+.001],[.101,y,z]]),.0016,textile,4);
+    }
     tube(web,path([[.134,1.114,.412],[.148,1.157,.434],[.153,1.278,.449],
       [.154,1.348,.448],[.151,1.392,.449],[.132,1.443,.463],[.087,1.466,.455]]),.005,textile);
     strap(piping,path([[.032,1.126,.465],[.037,1.165,.491],[.063,1.212,.495],
@@ -223,6 +259,14 @@ export function ejectionSeat(g){
     lathe(caseColor,x,z,[[.877,.021],[.886,.045],[.91,.046],[.918,.032]],paint,12);
     cap(s===1?brass:red,s*.216,1.333,.22,.011,s*.05,0,8);
     pad(0x97a197,.289*s,1.142,.222,.007,.042,.05,vinyl);
+    regulator(s);
+    // Curved cradle feet carry the clamp load back to the carriage.
+    for(const y of [.995,1.217]){
+      tube(enamel,path([[.275,y,.254],[.263,y,.283],[.242,y,.307],
+        [.223,y,.324]]),.018,paint,6,[0,1,0],.45);
+      cap(bright,s*.294,y,.259,.008,s*.009,0,6);
+      cap(edge,s*.236,y,.307,.013,s*.017,0,8);
+    }
     for(let i=0;i<3;i++)pad(ink,.293*s,1.134+i*.009,.222,.003,.005,.037-i*.006,vinyl);
     tube(edge,path([[.236,1.333,.222],[.267,1.333,.24],[.282,1.334,.282],
       [.283,1.365,.322],[.263,1.445,.341],[.233,1.458,.344]]),.007,alloy,8);
@@ -245,6 +289,18 @@ export function ejectionSeat(g){
     lathe(edge,s*.135,-.074,[[.659,.047,.35],[.64,.036,.7],[.621,.032],[.609,.034],
       [.589,.047],[.579,.058],[.576,.058],[.576,.044],[.601,.032,.45],
       [.62,.026,.23],[.626,.001,.08]],alloy,24);
+    // Bronze throat clamp, split ears and tie bolt. The sacrificial liner
+    // follows the interior taper without closing the mouth of the bell.
+    lathe(brass,s*.135,-.074,[[.611,.034],[.613,.037],[.623,.037],[.625,.032]],alloy,16);
+    lathe(0x574136,s*.135,-.074,[[.578,.043],[.601,.031],[.619,.025,.35]],paint,24);
+    for(const h of [-1,1])
+      pad(edge,s*(.135+h*.009),.618,-.112,.009,.014,.021,alloy);
+    cap(bright,s*.121,.618,-.117,.004,s*.033,0,6);
+    cap(brass,s*.148,.618,-.117,.007,s*.006,0,6);
+    // Shielded ignition line and compression nut on the motor housing.
+    tube(rubber,path([[.135,.67,-.139],[.135,.656,-.168],[.114,.653,-.188],
+      [.057,.661,-.189],[.023,.676,-.162],[0,.69,-.121]]),.006,vinyl,6);
+    cap(brass,s*.135,.67,-.146,.012,-.016,2,6);
     for(const h of [-1,1]){
       const x=.135+.083*h;
       tube(enamel,path([[x,.71,-.214],[x,.675,-.158],[x,.662,-.06],[x,.683,.122],[x,.731,.246]]),.018,paint,8);
@@ -258,5 +314,21 @@ export function ejectionSeat(g){
     }
     tube(edge,path([[.155,.659,-.034],[.155,.658,.103],[.136,.668,.189],[.089,.681,.238],[.042,.753,.33]]),.012,alloy,9);
   }
-  return g.mesh('Ejection seat');
+  const seat=g.mesh('Ejection seat');
+  // The empty chair tumbles immediately after burnout. Use its absolute
+  // pose so the soot resets when replay jumps back to a fresh launch.
+  const mat=seat.material,compile=mat.onBeforeCompile;
+  mat.customProgramCacheKey=()=>'rescue-seat';
+  mat.onBeforeCompile=shader=>{
+    compile(shader);
+    shader.uniforms.spent={get value(){return Math.min(1,Math.abs(seat.rotation.x)*5);}};
+    shader.vertexShader='uniform float spent;\n'+shader.vertexShader.replace('#include <color_vertex>',`
+      #include <color_vertex>
+      float throat=length(vec2(abs(position.x)-.135,position.z+.074));
+      float deposit=(1.-smoothstep(.58,.656,position.y))*(1.-smoothstep(.04,.074,throat));
+      vColor.rgb*=mix(vec3(1.),vec3(.26,.19,.17),deposit*spent);
+      vColor.rgb+=vec3(1.,.23,.04)*seatBurn*deposit;
+    `);
+  };
+  return seat;
 }

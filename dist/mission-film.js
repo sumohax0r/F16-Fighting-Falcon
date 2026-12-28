@@ -17,7 +17,7 @@ export function highlights(tape){
     if(!m.id||m.online||f.failure||f.crashed)return;
     let age;
     if(m.id===1)age=f.boomAge;
-    else if(m.id===4){
+    else if(m.id===4||m.id===40){
       if(!f.grounded)return;
       if(!Number.isFinite(mark))mark=f.time;
       if(!clip&&f.time-mark>=2.6)clip=tape.excerpt(mark-2.7,f.time);
@@ -110,7 +110,7 @@ function exitPass(tape,id,ground){
 export function missionFilm(tape,f,m,ground){
   if(!m.id||m.online||!m.done||m.rescue||f.failure||f.crashed||tape.end<=tape.start)return null;
   if(m.id===1)return barrier(tape,ground)??exitPass(tape,m.id,ground);
-  if(m.id===4)return touchdown(tape,f,ground)??exitPass(tape,m.id,ground);
+  if(m.id===4||m.id===40)return touchdown(tape,f,ground)??exitPass(tape,m.id,ground);
   if(m.blast){
     const shot=strikeReel(tape,f,m,ground);
     if(shot)return {...shot,impact:true};
@@ -124,7 +124,7 @@ export function playMissionFilm({tape,f,m,name,ground,graphics,sound,onFinish}){
   const scene=prefersReducedMotion()?null:missionFilm(tape,f,m,ground);
   const card=missionCard(name,finish);
   const rig=new PerspectiveCamera();
-  const input={orbitX:0,orbitY:0,range:1,weaponCamera:{
+  const input={orbitX:0,orbitY:0,range:1,missionFilm:scene?.impact?'impact':'pass',weaponCamera:{
     phase:scene?.impact?'impact':'return',
     apply(camera){
       camera.position.copy(rig.position);camera.quaternion.copy(rig.quaternion);
@@ -138,12 +138,16 @@ export function playMissionFilm({tape,f,m,name,ground,graphics,sound,onFinish}){
     announced=true;
     sound.update(.02,{paused:true});
     sound.play('complete');
-    sound.play(['','mach','done','contact','landed'][m.id]||'done');
+    if(m.id<20)sound.play(m.id===18?'relay10':['','mach','done','contact','satoHome'][m.id]||'done');
   }
   function finish(){
     if(closed)return;
     closed=true;cancelAnimationFrame(request);
-    card.dispose();announce();onFinish();
+    card.dispose();announce();
+    // The report supplies the subtitle even for an immediate skip. Campaign
+    // dialogue instead hands its cursor to the opening of the story scene.
+    if(m.id>=20&&m.id<26&&m.closingCall)sound.speak(m.closingCall,m.closingOffset);
+    onFinish();
   }
   function frame(now){
     if(closed)return;

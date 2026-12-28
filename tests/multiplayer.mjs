@@ -379,3 +379,52 @@ test('standalone CLI starts, serves the game and exits with live pilots', {timeo
   assert.deepEqual(await exited,[0,null]);
   await stream.body.cancel().catch(()=>{});
 });
+
+for(const mode of ['dogfight','hill'])test(mode+' host setup, shared final frame and new match',async t=>{
+  const {client}=await setup(t),host=client(),guest=client();
+  const room=await host.create('North',{title:'Flight',scenario:'sea',separation:2000,mode});
+  await assert.rejects(host.start(),status(409));
+  await guest.join('South',room.code);
+  await eventually(()=>host.room.players.length===2,'second pilot');
+  assert.equal(host.room.players[1].team,'red');
+  await host.move(guest.id,'blue');
+  await assert.rejects(host.start(),status(409));
+  await host.move(guest.id,'red');
+  await host.configure({mode:'coop'});
+  await host.configure({mode});
+  // Full scoring runs in air-contest.mjs. Start the wire test at match
+  // point so both clients can play through the final second or missile.
+  const step=Match.prototype.step;
+  t.mock.method(Match.prototype,'step',function(dt){
+    if(this.match===1&&!this.time){
+      this.scores.blue=this.contest.limit-1;
+      if(mode==='hill')this.contest.seconds.blue=this.scores.blue;
+    }
+    return step.call(this,dt);
+  });
+  await host.start();
+  await eventually(()=>host.frame&&guest.frame,'both aircraft');
+  assert.equal(host.frame.contest.mode,mode);
+  assert.equal(host.frame.actors.length,2);
+  const blue=plane(host),red=plane(guest);
+  if(mode==='hill')guest.send(red);
+  const timer=setInterval(()=>{
+    host.send(blue);
+    if(mode==='dogfight')guest.send(red);
+  },90);
+  try{
+    if(mode==='dogfight'){
+      await eventually(()=>actor(host).lock===1,'lock on red');
+      await host.fire(guest.id);
+    }
+    await eventually(()=>host.frame.won&&guest.frame.won,'shared victory');
+    assert.equal(host.frame.contest.winner,'blue');
+    assert.deepEqual(host.frame,guest.frame);
+    assert.equal(host.frame.scores.blue,mode==='hill'?60:5);
+  }finally{clearInterval(timer)}
+  await host.lobby();
+  await host.start();
+  await eventually(()=>guest.frame?.match===2,'restart');
+  assert.deepEqual(guest.frame.scores,{blue:0,red:0});
+  assert.equal(guest.frame.contest.winner,null);
+});

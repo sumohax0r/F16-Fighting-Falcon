@@ -117,6 +117,7 @@ export function seekCraters(time){
 // triangle so a crater on the boundary cannot sink a taxi lane.
 const protectedGround=(x,z)=>Math.abs(x-2000)<720&&Math.abs(z)<2110||crosswindEdge(x,z)<10;
 const clamp=t=>Math.min(1,Math.max(0,t));
+const ridge=(d,centre,span)=>clamp(1-((d-centre)/span)**2)**2;
 export function stampCrater(baseGround,p,blast,time,store){
   if(!p||![p.x,p.y,p.z,blast,time].every(Number.isFinite)||blast<=0)return false;
   const {x,z}=p;
@@ -131,6 +132,8 @@ export function stampCrater(baseGround,p,blast,time,store){
   const ratio=store==='rocketPod'?.094:light?.125:blast<22?.163:glide?.224:.208;
   const depth=Math.min(15.75,radius*ratio*(1+.24*steep));
   const phase=x*.113+z*.237+time*.74,points=[];
+  // Fade small features out when the contact mesh cannot resolve them.
+  const relief=clamp((radius/step-3)/4);
   // Shorten the cut across a steep face and throw more rock downhill.
   // Alternate angular harmonics break up the excavated lip and ejecta.
   for(let j=Math.ceil((z-radius)/step);j<=(z+radius)/step;j++){
@@ -145,10 +148,21 @@ export function stampCrater(baseGround,p,blast,time,store){
       const h=baseGround(u,v);
       if(h<=0)continue;
       const bowl=clamp(1-(d/.69)**2)**1.42;
-      const lip=clamp(1-((d-.728)/.235)**2)**2;
+      const lip=ridge(d,.728,.235);
       const lift=lip*(.174+.044*debris-.096*rise/radius);
-      const height=Math.round(8*depth*(lift-bowl*(1+.17*rise/radius)));
-      const shade=Math.round(255*(1-d*d)*(1-.18*d));
+      // Failed sections of the rim leave an inward bench and shed a fan
+      // of spoil out over the apron. Keep these aligned along each ray.
+      const failure=clamp(.26+.48*Math.cos(3*angle-phase)+.19*debris-.45*rise/radius);
+      const breach=lift*failure*.84;
+      const bench=.102*failure*ridge(d,.55+.035*debris,.152);
+      const fan=.069*failure*ridge(d,.864,.136);
+      // Coarse fallback collects at the foot of the wall. Leave the
+      // centre clear so the deepest contact still reflects weapon yield.
+      const talus=.076*ridge(d,.318+.052*debris,.175)*(.72+.28*Math.sin(4*angle+phase));
+      const reliefHeight=relief*(bench+talus+fan-breach);
+      const height=Math.round(8*depth*(lift-bowl*(1+.17*rise/radius)+reliefHeight));
+      const stain=(1-d*d)*(1-.18*d)+relief*(1.9*fan-.8*talus+.48*breach);
+      const shade=Math.round(255*clamp(stain));
       const floor=Math.max(0,128-Math.floor(Math.max(0,h-.125)*8));
       points.push([i,j,height,shade,floor]);
     }

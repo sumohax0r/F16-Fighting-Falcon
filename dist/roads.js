@@ -3,6 +3,7 @@ import * as T from './three.module.js';
 import {highways,span,avenues,farms} from './landmarks.js';
 import {connectors,localStreets,expressway,junctions} from './gateway.js';
 import {crosswindReserved} from './field.js';
+import {track} from './ruins.js';
 export {crosswindReserved as belowRunway};
 const {abs,ceil,floor,min,max,hypot,round}=Math;
 
@@ -424,6 +425,15 @@ function yieldSign(tile,plan,ground,layers){
   plate(-.06,.585,3.27,2.25,0x828784);
   plate(.06,.585,3.27,2.25,0xaf2e23);
   plate(.084,.39,3.15,2.47,0xf2ead5);
+  // Rolled perimeter, rear channel clamps and the breakaway post sleeve.
+  const rim=[[-.585,3.27],[.585,3.27],[0,2.25]];
+  rim.forEach(([w,h],i)=>{
+    const [s,t]=rim[(i+1)%3];
+    g.face(0xb8b8aa,[P(w,h,-.06),P(s,t,-.06),P(s,t,.06),P(w,h,.06)]);
+  });
+  for(const h of [2.68,3.03])
+    g.face(0x535e61,[P(-.19,h,-.067),P(.19,h,-.067),P(.19,h+.075,-.067),P(-.19,h+.075,-.067)]);
+  g.solid(P,0,-.14,0,.16,.48,.16,0x525b5c);
 }
 
 // Cut-and-cover entrances keep the airport strip clear. Traffic disappears
@@ -434,17 +444,37 @@ export function streetFurniture(plan,ground,layers,register){
     const dx=side*(b[0]-a[0])/19.26,dz=side*(b[1]-a[1])/19.26;
     const P=(u,h,v)=>[x+u*dx+v*dz,y+h,z+u*dz-v*dx];
     const [g,near]=layers(x,z);
+    const finish=track(register(x,z,19,8,y+6.74,0,dx,dz),y-2,'tunnel',[g,near]);
     g.solid(P,0,-1,2,16,6.4,2.7,0x1a1c20);
     g.solid(P,0,5.4,3,19.2,1.1,8.2,0x888983);
     g.solid(P,0,6.5,3,18.9,.24,8,0x606949);
-    register(x,z,19,8,y+6.74,0,dx,dz);
+    // Coping, drip groove and construction joints across the headwall.
+    near.solid(P,0,6.28,-1.14,19.2,.22,.28,0xb0ada1);
+    near.solid(P,0,6.19,-1.11,19.2,.09,.08,0x494b46);
+    for(let j=-3;j<=3;j++){
+      const m=j*2.4;
+      near.face(0x525551,[P(m,5.4,-1.11),P(m+.05,5.4,-1.11),P(m+.05,6.19,-1.11),P(m,6.19,-1.11)]);
+    }
     for(const k of [-1,1]){
       g.solid(P,k*8,-2,3,2.2,7.5,8,0x90918c);
       g.face(0x777a75,[P(k*8.6,-.65,-14),P(k*8.6,-.65,0),P(k*8.6,5.8,0)]);
-      near.solid(P,k*3.5,4.84,.54,3.8,.19,.2,0xffda89,10);
-      near.solid(P,k*7.98,.55,-1.1,.51,4.64,.15,0xc88e33);
-      for(let j=1;j<=4;j++)near.solid(P,k*7.98,j,-1.2,.54,.45,.16,0x343436);
+      // Recessed strip lights hang from the slab on paired brackets.
+      const lamp=k*3.5;
+      near.solid(P,lamp,5.03,.54,4,.14,.38,0x44494a);
+      for(const end of [-1,1])near.solid(P,lamp+end*1.63,5.17,.54,.12,.24,.19,0x676a67);
+      near.solid(P,lamp,4.84,.54,3.8,.19,.2,0xffda89,10);
+      // The stripes slope down towards the carriageway.
+      near.solid(P,k*7.98,.55,-1.1,.51,4.64,.22,0xc88e33);
+      for(let j=1;j<=4;j++)near.face(0x343436,[P(k*7.725,j,-1.22),P(k*8.235,j+.41,-1.22),
+        P(k*8.235,j+.86,-1.22),P(k*7.725,j+.45,-1.22)]);
+      // Cap the sloping wing, with a scupper and grate at its foot.
+      const lip=(w,h,v)=>P(k*(8.6+w),h,v);
+      near.face(0xb3b0a6,[lip(-.22,-.65,-14),lip(.22,-.65,-14),lip(.22,5.8,0),lip(-.22,5.8,0)]);
+      near.solid(P,k*8.43,-.48,-6,.42,.72,10,0x888a82);
+      near.solid(P,k*8.19,.045,-3,.1,.18,1.32,0x252a2a);
+      for(let j=-2;j<=2;j++)near.solid(P,k*8.13,.045,-3+j*.23,.04,.18,.044,0x92958c);
     }
+    finish();
   }
   // A shared point on each station keeps the folded rail continuous on
   // tight bends. Check beyond the graded shoulder to find the cliff edge.
@@ -467,14 +497,25 @@ export function streetFurniture(plan,ground,layers,register){
       const A=point(a,tile.quad[1-i]),B=point(b,tile.quad[2+i]);
       const rail=(t,h,d=0,w=0)=>[A[0]+(B[0]-A[0])*t+d*u+dx*w/l,
         A[1]+(B[1]-A[1])*t+h,A[2]+(B[2]-A[2])*t+d*v+dz*w/l];
-      wall.face(0xa8adaa,[rail(0,.68),rail(1,.68),rail(1,.99),rail(0,.99)]);
+      // Two pressed ribs with a recessed centre web. Leave the flange on
+      // the outside so the corrugation never narrows the driving lane.
+      const fold=(h,d,H,D,c)=>wall.face(c,[rail(0,h,d),rail(1,h,d),rail(1,H,D),rail(0,H,D)]);
+      fold(.68,.08,.75,0,0x757e80);
+      fold(.75,0,.835,.065,0xbec2bc);
+      fold(.835,.065,.92,0,0x747c7d);
+      fold(.92,0,.99,0,0xa8adaa);
       wall.face(0xd6d4c7,[rail(0,.99),rail(1,.99),rail(1,.99,.18),rail(0,.99,.18)]);
       for(const t of [0,.5]){
+        wall.face(0x454d4d,[rail(t,.79,.03,-.085),rail(t,.79,.03,.085),rail(t,.88,.03,.085),rail(t,.88,.03,-.085)]);
+        wall.face(0xb8bab1,[rail(t,1.04,.04,-.09),rail(t,1.04,.04,.09),rail(t,1.04,.19,.09),rail(t,1.04,.19,-.09)]);
         wall.face(0x555a5a,[rail(t,-.22,.11,-.09),rail(t,-.22,.11,.09),rail(t,1.04,.11,.09),rail(t,1.04,.11,-.09)]);
         wall.face(0x737676,[rail(t,-.22,.04),rail(t,-.22,.19),rail(t,1.04,.19),rail(t,1.04,.04)]);
       }
-      if(tile.id%3===0)wall.face(0xe7b741,[rail(.5,.73,-.025,-.28),rail(.5,.73,-.025,.28),
-        rail(.5,.95,-.025,.28),rail(.5,.95,-.025,-.28)]);
+      if(tile.id%3===0){
+        wall.face(0x373e40,[rail(.5,.705,-.01,-.31),rail(.5,.705,-.01,.31),rail(.5,.975,-.01,.31),rail(.5,.975,-.01,-.31)]);
+        wall.face(0xe7b741,[rail(.5,.73,-.025,-.28),rail(.5,.73,-.025,.28),
+          rail(.5,.95,-.025,.28),rail(.5,.95,-.025,-.28)]);
+      }
     }
   }
 }

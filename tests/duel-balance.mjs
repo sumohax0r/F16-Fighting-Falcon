@@ -6,14 +6,14 @@ import {missions,sortie,tick} from '../dist/missions.js';
 
 const tiers=[0,1,2,3],sea=()=>-180,noop=()=>{},dt=1/60;
 const limit=x=>Math.max(-1,Math.min(1,x));
-function practice(difficulty,speed=226){
+function practice(difficulty,speed=226,toast=noop){
   const f=new Flight({...missions[0].start,speed},sea,noop);
   const m=sortie(0,{difficulty,enemies:true});
   attach(f,m,{});
-  tick(f,m,0,noop,noop,sea);
+  tick(f,m,0,noop,toast,sea);
   function step(input={}){
     f.step(dt/2,input,true,0);f.step(dt/2,input,true,0);
-    tick(f,m,dt,noop,noop,sea);
+    tick(f,m,dt,noop,toast,sea);
   }
   return {f,m,step};
 }
@@ -78,14 +78,65 @@ test('a first round on Easy damages a straight flyer, but a timely break works o
   }
 });
 
-test('flying out of range cannot refill an opponent',()=>{
+test('flying out of range cannot refill or relocate an opponent',()=>{
   const {f,m,step}=practice(1);
   m.foe.ammo=2;m.foe.fuel=1400;
   m.foe.pos.copy(f.pos).addScaledVector(f.forward,8000);
+  const jet=m.foe,before=jet.pos.clone();
   step();
   assert.equal(m.foe.ammo,2);
   assert.ok(m.foe.fuel<1400&&m.foe.fuel>1399);
-  assert.ok(m.foe.pos.distanceTo(f.pos)<5000);
+  assert.equal(m.foe,jet);
+  assert.ok(jet.pos.distanceTo(before)<11);
+  assert.equal(m.target,jet.pos);
+});
+
+test('an Easy pilot can disengage at speed without another head-on spawn',()=>{
+  const messages=[],toast=s=>messages.push(s);
+  const {f,m,step}=practice(0,450,toast),jet=m.foe;
+  for(let i=0;i<90/dt&&!jet.servicePhase;i++){
+    const before=jet.pos.clone();
+    step({level:1,burner:1});
+    assert.equal(m.foe,jet);
+    assert.ok(jet.pos.distanceTo(before)<11);
+    if(i===20/dt-1)assert.ok(jet.separated&&!jet.servicePhase);
+  }
+  assert.equal(jet.serviceReason,'distance');
+  assert.ok(jet.engagementDistance>=27000&&jet.engagementDistance<27011);
+  assert.equal(jet.ammo,4);
+  assert.ok(jet.fuel>900);
+  const breakTime=jet.engagementTime;
+  // Observe the same contact fly back to the airfield while the player
+  // holds position. Only the completed stop should buy a new pursuit.
+  for(let i=0;i<540/.05&&jet.servicePhase;i++){
+    f.time+=.05;tick(f,m,.05,noop,toast,sea);
+    assert.equal(m.foe,jet);
+    assert.ok(!m.threat&&!m.incoming);
+    if(['return','approach','refuel'].includes(jet.servicePhase))assert.equal(jet.engagementTime,breakTime);
+    else assert.equal(jet.engagementTime,0);
+  }
+  assert.equal(jet.servicePhase,'');
+  assert.equal(jet.serviceReason,'');
+  assert.equal(jet.engagementDistance,0);
+  assert.equal(messages.filter(s=>s.includes('breaking off')).length,1);
+  assert.equal(messages.filter(s=>s.includes('Jet rearmed')).length,1);
+  step();
+  assert.ok(jet.engagementTime>0&&jet.engagementTime<1);
+  assert.equal(m.passes,1);
+});
+
+test('a timed recall clears a pending lock and a landed player cannot freeze the returning jet',()=>{
+  const {m,f}=practice(1),jet=m.foe;
+  jet.engagementTime=90-dt;jet.ammo=2;
+  jet.warning=jet.confirmed=true;m.threat=1;jet.commit=.999;
+  tick(f,m,dt,noop,noop,sea);
+  assert.equal(jet.serviceReason,'time');
+  assert.ok(!jet.warning&&!jet.confirmed&&!jet.commit&&!m.threat&&!m.incoming);
+  assert.equal(jet.ammo,2);
+  const start=jet.pos.clone();
+  f.grounded=true;
+  for(let i=0;i<60;i++)tick(f,m,dt,noop,noop,sea);
+  assert.ok(jet.pos.distanceTo(start)>100);
 });
 
 for(const cause of ['fuel','ammo'])test('the same Free Flight pilot lands, resupplies and rejoins after low '+cause,()=>{
@@ -99,7 +150,10 @@ for(const cause of ['fuel','ammo'])test('the same Free Flight pilot lands, resup
     assert.ok(!m.threat&&!m.incoming);
     if(phases.at(-1)===jet.servicePhase)continue;
     phases.push(jet.servicePhase);
-    if(jet.servicePhase==='return')assert.match(m.text,/Returning to base/);
+    if(jet.servicePhase==='return'){
+      assert.match(m.text,/Returning to base/);
+      assert.equal(jet.serviceReason,cause);
+    }
     if(jet.servicePhase==='launch')assert.deepEqual([jet.fuel,jet.ammo],[coreFuel,4]);
     f.grounded=jet.servicePhase==='approach'||jet.servicePhase==='refuel';
     if(!jet.servicePhase)break;

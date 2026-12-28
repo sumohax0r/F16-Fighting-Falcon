@@ -4,6 +4,7 @@ import * as T from './three.module.js';
 import {along,direction,passFloor} from './pass.js';
 import {baseGround as ground} from './terrain.js';
 import {onStrike} from './worldDamage.js';
+import {registerSolids,boxHit} from './solids.js';
 import {breakableSpan} from './span-damage.js';
 
 export const crossingSpecs=[
@@ -38,7 +39,7 @@ const orange=0xff5110, dark=0x26262b, white=0xfffae8;
 // Bake all members into one indexed surface, plus obstruction lights and
 // thin line cores. The latter keep the wires readable at subpixel widths.
 function fabricate(s,draw=true){
-  const group=new T.Group(),solids=[],lights=[],lines=[],hits=[];
+  const group=new T.Group(),solids=[],lights=[],lines=[],hits=[],obstacles=[];
   const [left,right]=s.spans,wire=s.kind==='power lines';
   const length=right-left-28,bays=2*Math.round(length/23),step=length/bays;
   // One bay per truss, plus an independent stone portal at each end.
@@ -91,7 +92,9 @@ function fabricate(s,draw=true){
     // strips of trim. Road paint and asphalt only expose their upper face.
     const paint=!wire&&h<=.14&&y>=s.height-.1&&w>1;
     add(solids,cube,V(x,y,z),V(w,h,d),c,null,paint?4:joined&&d<11?60:63);
-    if(physical)hits.push({piece:span.at(x),x0:x-w/2,x1:x+w/2,y0:y-h/2,y1:y+h/2,z0:z-d/2,z1:z+d/2});
+    const shape={piece:span.at(x),x0:x-w/2,x1:x+w/2,y0:y-h/2,y1:y+h/2,z0:z-d/2,z1:z+d/2};
+    if(physical)hits.push(shape);
+    if(!paint)obstacles.push(shape);
   }
   function rod(from,to,width,c,physical=false){
     a.set(...from);b.set(...to);
@@ -100,19 +103,26 @@ function fabricate(s,draw=true){
     q.setFromUnitVectors(yAxis,b.sub(a).normalize());
     add(solids,cube,a.addScaledVector(b,l*.5),V(width,l+.03,width),c,q);
     const r=width*.5;
-    if(physical)hits.push({piece:span.at((from[0]+to[0])*.5),a:V(...from),d:b.clone(),length:l,r,
+    // Keep the square beam's local frame so a diagonal brace doesn't
+    // block an entire truss opening. a now contains the beam centre.
+    const shape={piece:span.at(a.x),a:V(...from),d:b.clone(),length:l,r,
       x0:min(from[0],to[0])-r,x1:max(from[0],to[0])+r,
       y0:min(from[1],to[1])-r,y1:max(from[1],to[1])+r,
-      z0:min(from[2],to[2])-r,z1:max(from[2],to[2])+r});
+      z0:min(from[2],to[2])-r,z1:max(from[2],to[2])+r};
+    if(physical)hits.push(shape);
+    shape.center=a.clone();shape.inverse=q.clone().invert();
+    obstacles.push(shape);
   }
   function orb(x,y,z,r,c,light=false){
     add(light?lights:solids,light?lamp:sphere,V(x,y,z),V(r,r,r),c);
-    if(!light)hits.push({piece:span.at(x),x0:x-r,x1:x+r,y0:y-r,y1:y+r,z0:z-r,z1:z+r});
+    const shape={piece:span.at(x),x0:x-r,x1:x+r,y0:y-r,y1:y+r,z0:z-r,z1:z+r};
+    if(!light)hits.push(shape);
+    obstacles.push(shape);
   }
   const tools={box,rod,orb,lines};
   if(s.kind==='bridge')viaduct(s,tools);
   else transmission(s,tools);
-  s.hits=hits;
+  s.hits=hits;s.obstacles=obstacles;
   if(!draw)return;
   function surface(data,mat){
     const g=new T.BufferGeometry(),buf=new T.InterleavedBuffer(new Float32Array(data),9);
@@ -143,16 +153,25 @@ function fabricate(s,draw=true){
 
 // A deck truss with a shallow rise in its lower chord. Bearing shoes sit
 // on the river side of each portal. Nothing stands in the middle channel.
-function viaduct(s,{box,rod,orb}){
+function viaduct(s,{box,rod,orb,lines}){
   const H=s.height,abut=s.spans.map(x=>x-Math.sign(x)*14);
   const [a,b]=abut,mid=(a+b)/2,len=b-a;
   const cells=2*Math.round(len/23),step=len/cells;
   const low=i=>H-20+6*(1-(2*i/cells-1)**2);
   const full=s.spans[1]-s.spans[0],rail=len+14;
+  // Surface joints use the thin line batch. Keep every segment inside a
+  // single bay so the line and its substrate hinge about the same bearing.
+  const seam=(p,q)=>lines.push(...p,...q);
   box(mid,H-1,0,full,1.88,11.6,steel,true);
   box(mid,H-.07,0,full,.14,10.5,0x43464a);
   box(mid,H+.015,0,full,.04,.18,yellow);
-  for(let x=a-5;x<b+7;x+=6)box(x,H+.018,.35,2.8,.04,.13,ice);
+  for(let x=a-5;x<b+7;x+=6){
+    const l=x-1.4,r=x+1.4,cut=a+Math.ceil((l-a)/step)*step;
+    if(cut>l&&cut<r){
+      box((l+cut)/2,H+.018,.35,cut-l,.04,.13,ice);
+      box((r+cut)/2,H+.018,.35,r-cut,.04,.13,ice);
+    }else box(x,H+.018,.35,2.8,.04,.13,ice);
+  }
   for(const d of sides){
     const z=d*4.75;
     box(mid,H+.018,d*4.07,full,.04,.18,ice);
@@ -167,19 +186,26 @@ function viaduct(s,{box,rod,orb}){
     box(mid,H-1.46,z,len,.11,1.43,primer);
     box(mid,H-2.28,z,len,.11,1.43,iron);
     for(let i=0;i<=cells;i++){
-      const x=a+i*step,y=low(i);
+      // Avoid assigning opposite halves of one gusset to different bays.
+      const x=a+i*step+.001,y=low(i);
       rod([x,y,z],[x,H-2,z],.55,rust,true);
       box(x,y,z,1.57,1.38,1.13,rust,true);
       box(x,H-2.35,z,1.66,1.29,1.15,primer);
       box(x,H-1.93,d*5.74,.28,.83,.58,steel);
-      for(const side of sides){
-        box(x+.48*side,y,z+d*.58,.135,.76,.06,iron);
-        box(x+.48*side,H-2.31,z+d*.59,.16,.66,.06,iron);
+      // Backing rib over the post and paired bolt rows on the lap.
+      box(x,y,z+d*.58,.135,.76,.06,iron);
+      box(x,H-2.31,z+d*.59,.16,.66,.06,iron);
+      for(const u of [x+.26,x+.58]){
+        for(const [level,face] of [[y,z+d*.574],[H-2.31,z+d*.584]]){
+          for(const h of [-.36,0,.36])
+            seam([u-.088,level+h,face],[u+.088,level+h,face]);
+        }
       }
       if(i===cells)break;
       const next=x+step,j=i<cells/2;
       rod([x,y,z],[next,low(i+1),z],.96,rust,true);
-      rod([x,y-.49,z],[next,low(i+1)-.49,z],.19,iron);
+      for(const h of [-.49,.49])
+        rod([x,y+h,z+d*.44],[next,low(i+1)+h,z+d*.44],.19,h<0?iron:primer);
       const top=j?H-2:y,end=j?low(i+1):H-2;
       rod([x,top,z],[next,end,z],.76,primer,true);
       rod([x,top,z+d*.36],[next,end,z+d*.36],.21,rust);
@@ -192,6 +218,25 @@ function viaduct(s,{box,rod,orb}){
       }
       // Faded hazard panels along the fascia, with clear breaks between bays.
       box(x+step*.5,H-.99,d*5.82,step-.28,1.17,.09,i%2?ice:rust);
+      // Folded fascia panels, with standing seams at the rail posts.
+      for(let k=1;k<4;k++){
+        const u=x+k*step/4;
+        seam([u,H-1.56,d*5.88],[u,H-.41,d*5.88]);
+      }
+      for(const h of [-1.44,-.52])
+        seam([x+.18,H+h,d*5.88],[next-.18,H+h,d*5.88]);
+      // Curb inlet with parallel grate bars, elbow into the collector
+      // and wraparound strap at the coupling.
+      const drain=x+step*.5;
+      for(let k=-4;k<=4;k++){
+        const u=drain+k*.125;
+        seam([u,H+.016,d*4.33],[u,H+.016,d*4.9]);
+      }
+      for(const edge of [4.33,4.9])
+        seam([drain-.5,H+.016,d*edge],[drain+.5,H+.016,d*edge]);
+      box(drain,H-1.12,d*5.9,.37,1.91,.35,steel);
+      for(const h of [-.56,-1.62])
+        seam([drain-.18,H+h,d*6.09],[drain+.18,H+h,d*6.09]);
       if(i%4===0){
         box(x,H+1.54,d*5.42,.2,.96,.2,iron);
         orb(x,H+2.12,d*5.42,.21,orange,true);
@@ -199,9 +244,16 @@ function viaduct(s,{box,rod,orb}){
     }
   }
   for(let i=0;i<=cells;i++){
-    const x=a+i*step;
+    const x=a+i*step+.001;
     box(x,H-2.16,0,.69,1.06,10.12,iron,true);
     box(x,low(i),0,.48,.48,9.5,steel,true);
+    for(const edge of [.06,.24])
+      seam([x+edge,H+.045,-4.94],[x+edge,H+.045,4.94]);
+    // Transverse movement joint with interlocking steel fingers.
+    if(i%4===0)for(let k=0;k<30;k++){
+      const z=-4.8+.32*k;
+      seam([x+.06,H+.045,z],[x+.24,H+.045,z]);
+    }
   }
   for(const [i,d] of sides.entries()){
     const x=abut[i],wall=x+7*d;
@@ -225,6 +277,14 @@ function viaduct(s,{box,rod,orb}){
       box(x+1.45*d,H-11.9,side*6.5,2.17,18.1,2.39,stone,true);
       box(x+8.88*d,H-11.9,side*7.23,2.14,18.1,1.04,stone);
       for(let k=1;k<=4;k++)box(x+5.6*d,H-3.05-k*3.51,side*7.04,6.33,.15,.12,iron);
+      // Staggered courses in the recessed masonry between buttresses.
+      const face=side*7.015;
+      for(let k=0;k<10;k++){
+        const y=H-3.05-k*1.755;
+        if(k%2)seam([x+2.54*d,y,face],[x+7.79*d,y,face]);
+        for(let u=k%2?3.21:4.52;u<7.79;u+=2.62)
+          seam([x+u*d,y,face],[x+u*d,y-1.755,face]);
+      }
       // Stepped approach parapets rise from the guardrail to the portal.
       for(let k=0;k<3;k++){
         box(x+d*(.3+2.31*k),H+.8,side*5.41,.21,1.18,.22,steel);
@@ -266,6 +326,7 @@ function transmission(s,{rod,box,orb,lines}){
   const wireZ=(j,d)=>d*(j===1?9:7.2);
   const wireY=(j,u)=>H+(j===3?14:5*j)+sag*(2*u-1)**2;
   const mast=wireY(3,0);
+  const seam=(p,q)=>lines.push(...p,...q);
   for(const [i,side] of sides.entries()){
     const x=s.spans[i],front=x-side*4;
     const sill=u=>max(s.heightAt(u,-4),s.heightAt(u,4))+2;
@@ -289,8 +350,20 @@ function transmission(s,{rod,box,orb,lines}){
       box(u,(top+foot)/2,z,2.39,top-foot,2.39,stone,true);
       box(u,top,z,2.6,.57,2.6,zinc);
       box(u,top+.36,z,1.49,.22,1.49,iron);
+      for(const dx of sides)for(const dz of sides)
+        box(u+.52*dx,top+.55,z+.52*dz,.19,.18,.19,zinc);
       for(let j=0;j<8;j++){
         const p=leg(j,k,l),q=leg(j+1,k,l),c=j<4?steel:j%2?orange:ice;
+        // Splice shoes straddle the changes of steel section and paint.
+        if(j>0&&j%2===0){
+          const [cx,cy,cz]=p;
+          box(cx,cy,cz,.57,.78,.57,j===4?primer:zinc);
+          for(const sign of sides){
+            const h=cy+sign*.27;
+            seam([cx-.28,h,cz+l*.29],[cx+.28,h,cz+l*.29]);
+            seam([cx+k*.29,h,cz-.28],[cx+k*.29,h,cz+.28]);
+          }
+        }
         rod(p,q,.36,c,true);
         rod(p,leg(j+1,-k,l),.18,c,true);
         rod(p,leg(j+1,k,-l),.18,c,true);
@@ -298,6 +371,18 @@ function transmission(s,{rod,box,orb,lines}){
         if(l===1)rod(p,leg(j,k,-l),.19,c);
       }
     }
+    // The climbing ladder follows the battered gorge face. Tie it back
+    // at each horizontal girt and keep the rungs on the same damage bay.
+    const rail=(j,d)=>[x-side*(width(j)+.32),base+j*(mast-base)/8,d*.34];
+    for(const d of sides){
+      rod(rail(0,d),rail(8,d),.093,zinc,true);
+      for(let j=0;j<=8;j++){
+        const [u,y,z]=rail(j,d);
+        rod([u,y,z],[u+side*.35,y,z],.105,steel);
+      }
+    }
+    const steps=Math.ceil((mast-base)/.39);
+    for(let j=0;j<steps;j++)seam(rail(8*j/steps,-1),rail(8*j/steps,1));
     box(x,mast,0,2.24,.46,2.24,orange,true);
     orb(x,mast+.56,0,.38,0xff2213,true);
     for(let j=0;j<3;j++)for(const d of sides){
@@ -314,6 +399,17 @@ function transmission(s,{rod,box,orb,lines}){
       // Suspension saddle and a small twin-weight vibration damper.
       box(x,level+.09,z,1.12,.32,.38,iron);
       box(x,level+.25,z,.45,.42,.54,zinc);
+      // Outward-facing arc horns leave a clear air gap beside the glass.
+      for(const end of sides){
+        const h=end>0?y-.24:level+.28;
+        rod([x,h,z],[x,h,z+d*.66],.085,zinc);
+        rod([x,h,z+d*.66],[x,h-end*.43,z+d*.86],.085,zinc);
+      }
+      // Diagonal web lacing between the existing crossarm verticals.
+      for(let k=1;k<6;k++){
+        const node=n=>[x-side*.07,y-(n%2?2.67*(1-n/6):0),z*n/6];
+        seam(node(k),node(k+1));
+      }
       const u=x-2.3*side,v=wireY(j,(u-a)/span)-.47;
       box(u,v+.25,z,.16,.63,.18,steel);
       box(u,v,z,.99,.1,.1,zinc);
@@ -338,18 +434,59 @@ function transmission(s,{rod,box,orb,lines}){
     for(let i=j===3?1:2;i<16;i+=2){
       const [x,y]=point(i/16),r=j===3?.88:.71;
       orb(x,y,z,r,i%4<2?orange:white);
+      // The moulded halves meet at a meridian perpendicular to the cable.
+      // Bias the whole seam into its sphere's section at the break plane.
+      const plane=x+Math.sign(s.sections.at(x).u-x)*.01;
+      const rim=k=>[plane,y+r*1.013*cos(k*PI/6),z+r*1.013*sin(k*PI/6)];
+      for(let k=0;k<12;k++)seam(rim(k),rim(k+1));
+      for(const sign of sides)box(x,y+sign*.105,z,2.12*r,.065,.28,zinc);
       box(x,y,z,2.19*r,.19,.19,steel);
       if(j===3)orb(x,y+.91,z,.15,0xff3608,true);
     }
   }
 }
 
+function sweepCrossing(spec){
+  const start=V(),end=V(),u=V(),v=V();
+  return (a,b,r)=>{
+    const s=crossingLayout(spec);
+    if(!s||a.distanceToSquared(s.origin)>(680+r+a.distanceTo(b))**2)return Infinity;
+    if(!s.hits)fabricate(s,false);
+    delta.subVectors(a,s.origin);
+    start.set(delta.dot(s.right),delta.y,-delta.dot(s.forward));
+    delta.subVectors(b,s.origin);
+    end.set(delta.dot(s.right),delta.y,-delta.dot(s.forward));
+    if(boxHit(start,end,r,s.spans[0]-141,-100,-11,s.spans[1]+141,220,11)===Infinity)return Infinity;
+    const left=min(start.x,end.x)-r,right=max(start.x,end.x)+r;
+    let first=Infinity;
+    for(const h of s.obstacles){
+      if(h.piece.down||h.x1+1<left||h.x0-1>right)continue;
+      if(!h.inverse){
+        first=min(first,boxHit(start,end,r,h.x0,h.y0,h.z0,h.x1,h.y1,h.z1));
+        continue;
+      }
+      u.subVectors(start,h.center).applyQuaternion(h.inverse);
+      v.subVectors(end,h.center).applyQuaternion(h.inverse);
+      const y=h.length*.5+.015;
+      first=min(first,boxHit(u,v,r,-h.r,-y,-h.r,h.r,y,h.r));
+    }
+    return first;
+  };
+}
+
 let detachCrossings;
+const detachSolids=[];
 export function buildCrossings(scene){
   const active=new Map();
   detachCrossings?.();
+  for(const detach of detachSolids)detach();
+  detachSolids.length=0;
+  for(const spec of crossingSpecs)detachSolids.push(registerSolids(spec.kind,sweepCrossing(spec),'air',f=>{
+    f.crossingImpact=spec.kind;
+    f.failure=spec.kind==='bridge'?'You struck the bridge. Climb over the deck or pass below the truss.':'You struck the power lines. Follow the drone under the markers.';
+  }));
   for(const s of layouts.values()){
-    s.sections?.reset();s.hits=s.sections=null;
+    s.sections?.reset();s.hits=s.obstacles=s.sections=null;
   }
   function build(s){
     const obj=fabricate(s);
@@ -449,6 +586,9 @@ function touches(shape,r,dist2){
 }
 
 export function crossingImpact(f,dt=0){
+  // The main sweep stops at first contact, before the old point probes
+  // necessarily overlap the wire or truss.
+  if(f.failure&&f.crossingImpact)return f.crossingImpact;
   const travel=max(0,(f.speed||0)*dt);
   for(const spec of crossingSpecs){
     const s=crossingLayout(spec);

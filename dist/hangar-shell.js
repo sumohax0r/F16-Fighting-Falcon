@@ -91,8 +91,35 @@ function door(b,x){
   for(const k of [-1,1])box(x+.7*k,1.28,.32,.05,2.56,.05,edge);
   for(let i=0;i<6;i++)box(x,.38+i*.053,.31,.85,.022,.043,iron);
   rod([x-.63,.94,.31],[x-.63,1.09,.31],.027,steel);
+  // Hinged fire door, kick plate and overhead closer with a jointed arm.
+  box(x,.16,.298,1.32,.26,.025,steel);
+  for(const y of [.28,1.18,2.29])rod([x+.67,y,.35],[x+.67,y+.16,.35],.026,steel);
+  box(x+.36,2.44,.35,.45,.14,.135,iron);
+  box(x-.12,2.59,.35,.18,.06,.1,edge);
+  b.bar([x+.43,2.52,.36],[x+.14,2.55,.56],.034,.032,steel);
+  b.bar([x+.14,2.55,.56],[x-.12,2.59,.36],.034,.032,iron);
   box(x,2.91,.19,.62,.28,.16,0x1f6652);
   mark(x,2.91,.282,.55,.19,0xe0ffef,1);lamp(b,x,3.56,.32,.87);
+}
+function fireStation({box,rod,bar},x){
+  box(x,1.38,.21,.68,1.21,.36,red,paint);
+  box(x,1.38,.408,.55,.99,.044,black);
+  // Extinguisher in an open recess with a retaining strap and clipped hose.
+  box(x,.905,.536,.54,.052,.31,iron);
+  rod([x,.93,.548],[x,1.58,.548],.118,red,paint);
+  rod([x,1.58,.548],[x,1.64,.548],.081,red,paint);
+  rod([x,1.64,.548],[x,1.73,.548],.034,steel);
+  rod([x,1.7,.55],[x,1.7,.635],.046,iron);
+  rod([x,1.7,.63],[x,1.7,.64],.034,0xefe6c9);
+  box(x-.073,1.741,.548,.211,.031,.06,steel);
+  bar([x,1.75,.548],[x-.18,1.8,.548],.025,.056,red,paint);
+  box(x,1.42,.664,.127,.174,.016,0xe3dbc3,paint);
+  box(x,1.21,.677,.34,.049,.03,edge);
+  for(const s of [-1,1])box(x+s*.161,1.21,.55,.023,.049,.262,iron);
+  rod([x,1.69,.548],[x+.21,1.63,.548],.019,black);
+  rod([x+.21,1.63,.548],[x+.21,1.19,.548],.019,black);
+  rod([x+.21,1.22,.548],[x+.21,1.07,.548],.033,iron);
+  box(x+.21,1.39,.51,.07,.037,.135,steel);
 }
 function equipment(b,x,variant=0){
   const {box,rod,mark,hose}=b;
@@ -160,8 +187,23 @@ function endWall(b,reverse){
     box(x,.057,z,3.8,.044,.07,0x928669,light);
     box(x-1.65,1.25,z+.218,.23,.4,.044,iron);
     box(x-1.65,1.25,z+.26,.048,.27,.07,steel);
+    // Paired roller hangers pick up the overhead track. Reinforced shoes
+    // at the sill run in a separate floor guide for each sliding plane.
+    box(x,.018,z+.15,3.85,.036,.094,edge);
+    for(const s of [-1,1]){
+      const u=x+s*1.49;
+      box(u,.19,z+.225,.37,.28,.052,edge);
+      box(u,.076,z+.19,.19,.13,.08,dark);
+      box(u,9.19,z+.225,.215,.31,.062,edge);
+      box(u,9.12,z+.27,.38,.127,.048,iron);
+      box(u,9.19,(z+1.04)/2,.108,.07,.62-z,iron);
+      box(u,9.33,.807,.108,.34,.057,edge);
+      rod([u,9.46,.61],[u,9.46,.73],.151,dark);
+      rod([u,9.46,.637],[u,9.46,.854],.061,steel);
+    }
   }
   for(const y of [9.47,10.90,11.79])box(0,y,.33,37.9,.24,.61,iron);
+  box(0,9.28,.672,37.9,.066,.235,edge);
   for(let x=-10;x<=10;x+=2){
     box(x,10.22,.096,1.94,1.14,.043,reverse?0x556a73:0x2f414b,metal);
     for(const k of [-1,0,1])box(x+k*.91,10.2,.15,.065,1.21,.08,iron);
@@ -211,11 +253,7 @@ function sideWall(b,right){
     if((i+(right?0:1))%3===0)equipment(b,x,i);
     else if(i===1||i===6)door(b,x);
     else if(i%2)guard(b,x,1.08,4.78);
-    else{
-      box(x,1.38,.21,.68,1.21,.36,red,paint);
-      box(x,1.48,.408,.52,.67,.044,black);
-      box(x,1.48,.428,.248,.54,.108,red,paint);
-    }
+    else fireStation(b,x);
     if(i!==1&&i!==6)lamp(b,x,3.24,.4,.86);
     if(i%2)bollard(b,x-2.59,1.12);
   }
@@ -258,13 +296,54 @@ function roof(b){
       box(x,10.59,v,1.75,.091,.552,0xffe2b3,light);
     }
   }
-  // Opposed crane rails and a bridge parked clear of the fighter.
+  bridgeCrane(b);
+}
+function bridgeCrane(b){
+  const {box,rod,bar}=b;
+  // End trucks run below the paired outer runway beams.
+  for(const s of [-1,1]){
+    const x=s*17;
+    box(x,10.77,18.65,.62,.145,2.64,iron);
+    for(const z of [17.64,19.66]){
+      box(x,10.875,z,.58,.106,.32,edge);
+      box(x,10.66,z,.43,.095,.43,dark);
+    }
+    box(x,10.56,18.65,.41,.36,1.94,0x8a5b21,paint);
+    box(x,10.39,18.65,.53,.08,2.05,iron);
+  }
+  // Stiffeners on both web faces and buffers at the limits of travel.
   for(const y of [10.07,10.64])box(0,y,18.65,36.8,.13,.89,0x9d6b29,paint);
   box(0,10.36,18.65,36.5,.57,.27,0x8a5b21,paint);
+  for(let i=-6;i<=6;i++)box(i*2.75,10.36,18.65,.063,.48,.81,0xb27a2c,paint);
+  for(const s of [-1,1]){
+    box(s*15.85,9.94,18.65,.2,.29,.81,iron);
+    box(s*15.72,9.92,18.65,.095,.17,.67,black);
+  }
+  // Hoist carriage, winding drum and geared drive.
   box(10.9,9.94,18.65,2.15,.86,1.39,iron);
-  for(const k of [-1,1])rod([10.9+k*.19,9.5,18.65],[10.9+k*.08,6.57,18.65],.037,black);
+  rod([10.31,9.48,18.65],[11.49,9.48,18.65],.225,edge);
+  rod([11.49,9.48,18.65],[11.94,9.48,18.65],.21,dark);
+  for(const k of [-1,1]){
+    const z=18.65+k*.702,x=10.9+k*.56;
+    box(10.9,9.93,z,2.08,.71,.063,0x9d6b29,paint);
+    box(10.9,9.625,z+k*.044,2.1,.066,.105,edge);
+    for(const u of [10.17,11.63]){
+      rod([u,10.15,z],[u,10.15,z+k*.08],.146,iron);
+      rod([u,10.15,z+k*.08],[u,10.15,z+k*.105],.061,steel);
+    }
+    rod([x-.04,9.48,18.65],[x+.04,9.48,18.65],.28,dark);
+    rod([10.9+k*.19,9.48,18.65],[10.9+k*.08,6.57,18.65],.037,black);
+  }
   box(10.9,6.48,18.65,.38,.53,.3,yellow,paint);
-  b.hose(10.9,6.06,18.65,.235,steel);
+  rod([10.9,6.55,18.47],[10.9,6.55,18.83],.106,iron);
+  rod([10.9,6.55,18.455],[10.9,6.55,18.845],.043,steel);
+  rod([10.9,6.13,18.65],[10.9,6.25,18.65],.084,dark);
+  const hook=[[0,6.16],[-.02,6.02],[-.139,5.9],[-.134,5.77],[-.038,5.695],[.104,5.706],[.185,5.818],[.195,5.92]];
+  for(let i=1;i<hook.length;i++){
+    const [x,y]=hook[i-1],[u,v]=hook[i];
+    rod([10.9+x,y,18.65],[10.9+u,v,18.65],i===7?.033:.047,steel);
+  }
+  bar([10.9,6.01,18.65],[11.083,5.879,18.65],.023,.045,yellow,paint);
 }
 export function shell(scene,material){
   const emitters=[];

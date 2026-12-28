@@ -1,18 +1,18 @@
 // Range exercise. A wing kit can trade fall speed for time
 // and make a shallow bank. It has no motor, and cannot circle for a retry.
 import {baseContact} from './vessels.js';
-import {damageScale} from './payload.js';
+import {catalog,damageScale,weaponRail,weaponSide} from './payload.js';
 import {Quaternion} from './three.module.js';
 import {weaponResolved} from './ga-combat.js';
-import {bombMiss} from './impact-surface.js';
+import {bombMiss,traceObstacle} from './impact-surface.js';
 import {clamp,position} from './flight.js';
 
 const {sin,cos,hypot,min,max,abs,atan2,exp,log,sqrt}=Math;
 // Small stores shed horizontal speed sooner. Heavy stores retain more
 // momentum and have less lift available for a guided glide.
-const drag=id=>id==='bombLite'?.025:id==='bombHeavy'?.013:id==='bombXL'?.01:.016;
+const drag=id=>id==='bombLaser'?.019:id==='bombLaserHeavy'?.012:id==='bombLite'?.025:id==='bombHeavy'?.013:id==='bombXL'?.01:.016;
 const sink=store=>store==='bombGlide'?6.7:store==='bombLite'?8.45:9.81;
-const glide=id=>id==='bombGlide'?4.8:id==='bombLite'?6.1:id==='bombHeavy'?7.6:id==='bombXL'?8:7;
+const glide=id=>id==='bombLaser'?5.8:id==='bombLaserHeavy'?7.5:id==='bombGlide'?4.8:id==='bombLite'?6.1:id==='bombHeavy'?7.6:id==='bombXL'?8:7;
 const forward=position(0,0,-1),before=position(),tangent=position();
 const site=m=>m.sandbox?m.site:m.ships[m.index];
 const hull=m=>!!m.ships;
@@ -20,9 +20,14 @@ const hull=m=>!!m.ships;
 // Unguided drops and their HUD pipper use the same path. Sample terrain
 // along the arc, including ridges between the jet and the sea-level mark.
 const mount=new Quaternion(),bank=position(1,0,0),rack=position(),initial=position();
-function pylon(f,side){
+const bombRail=kit=>kit?.inner?weaponRail(kit,false):'outer';
+function pylon(f,side,rail,store){
   mount.setFromAxisAngle(bank,f.aoa||0).premultiply(f.rot);
-  return rack.set(side*3.51,-.533,1.241).applyQuaternion(mount).add(f.pos);
+  if(rail==='inner')rack.set(side*2.158,catalog[store]?.type==='missile'?-.416:-.581,.128);
+  else if(rail==='tip')rack.set(side*4.901,.028,1.13);
+  else if(store!=='rocketPod'&&catalog[store]?.type==='missile')rack.set(side*3.51,-.374,1.13);
+  else rack.set(side*3.51,-.533,1.241);
+  return rack.applyQuaternion(mount).add(f.pos);
 }
 function arc(p,v,t,out,drop,resistance){
   out.copy(p).addScaledVector(v,(1-exp(-resistance*t))/resistance);
@@ -46,18 +51,46 @@ function intercept(p,v,ground,out,t0,t1,steps,drop,resistance){
   }
   return -1;
 }
-export function ballistic(f,ground,out={}){
-  const p=pylon(f,f.loadout?.bombs===1?-1:1),v=initial.copy(f.forward).multiplyScalar(f.speed);
-  const drop=sink(f.loadout?.outer);
+// Trace short chords up to the terrain crossing. Refine only the chord
+// containing a contact so the cue tracks a roof edge without tracing every
+// simulation tick along a high-altitude release.
+const chordStart=position(),chordEnd=position(),probe=position();
+function predictObstacle(p,v,out,drop,resistance){
+  const n=clamp(Math.ceil(out.time/.4),1,96),step=out.time/n;
+  chordStart.copy(p);
+  for(let i=0;i<n;i++){
+    arc(p,v,(i+1)*step,chordEnd,drop,resistance);
+    if(traceObstacle(chordStart,chordEnd,true)){
+      for(let j=1;j<=8;j++){
+        arc(p,v,(i+j/8)*step,probe,drop,resistance);
+        const hit=traceObstacle(chordStart,probe,true);
+        if(hit){
+          const fraction=chordStart.distanceTo(hit)/max(1e-9,chordStart.distanceTo(probe));
+          out.time=(i+(j-1+fraction)/8)*step;
+          out.point.copy(hit);
+          return;
+        }
+        chordStart.copy(probe);
+      }
+    }
+    chordStart.copy(chordEnd);
+  }
+}
+export function ballistic(f,ground,out={},rail=bombRail(f.loadout),obstacles=false){
+  const side=f.loadout?.inner?weaponSide(f.loadout,rail):f.loadout?.bombs===1?-1:1;
+  const p=pylon(f,side,rail),v=initial.copy(f.forward).multiplyScalar(f.speed);
+  const store=f.loadout?.[rail],drop=sink(store),resistance=drag(store);
   const t=(v.y+sqrt(v.y*v.y+2*drop*max(0,p.y)))/drop+.01;
   const steps=clamp(Math.ceil(t*f.speed/24),12,320);
   out.point??=position();
-  out.time=intercept(p,v,ground,out.point,0,t,steps,drop,drag(f.loadout?.outer));
+  out.time=intercept(p,v,ground,out.point,0,t,steps,drop,resistance);
+  if(obstacles&&out.time>0)predictObstacle(p,v,out,drop,resistance);
   out.range=hypot(out.point.x-f.pos.x,out.point.z-f.pos.z);
   return out;
 }
-export function freeStore(f,side,store=f.loadout?.outer??'bomb'){
-  const pos=pylon(f,side).clone(),velocity=f.forward.clone().multiplyScalar(f.speed);
+export function freeStore(f,side,store,rail=bombRail(f.loadout)){
+  store??=f.loadout?.[rail]??'bomb';
+  const pos=pylon(f,side,rail,store).clone(),velocity=f.forward.clone().multiplyScalar(f.speed);
   return {pos,rot:mount.clone(),side,age:0,velocity,origin:pos.clone(),initial:velocity.clone(),store};
 }
 export function freeBomb(f,b,dt,ground){
@@ -85,11 +118,11 @@ export function sail(ship,dt,time){
 
 // The release bar represents the playable part of the glide. A steady
 // descent, a pull-up, or a faster approach visibly changes its timing.
-function preview(f,m,origin,out){
+function preview(f,m,origin,out,store){
   const vessel=site(m),target=m.target;
   const speed=hypot(f.forward.x,f.forward.z)*f.speed;
   const height=max(1,origin.y-target.y),rise=f.forward.y*f.speed;
-  const store=m.loadout?.outer,drop=glide(store),resistance=drag(store);
+  const drop=glide(store),resistance=drag(store);
   const free=rise/drop+sqrt((rise/drop)**2+height*2/drop);
   const duration=clamp(free+.14,2,33);
   const drift=hull(m)?vessel.speed??6:0;
@@ -109,9 +142,11 @@ function preview(f,m,origin,out){
   out.angle=error;
 }
 
-export function releaseCue(f,m,play,block=''){
+export function releaseCue(f,m,play,block='',dt=0){
   const d=m.drop??={};
-  preview(f,m,f.pos,d);
+  const rail=bombRail(m.loadout),store=m.loadout?.[rail];
+  const origin=m.loadout?.inner?pylon(f,weaponSide(m.loadout,rail),rail):f.pos;
+  preview(f,m,origin,d,store);
   const ready=m.ready;
   const early=d.seconds>d.window,late=d.seconds< -d.window;
   const course=abs(d.steer)<=1;
@@ -123,12 +158,24 @@ export function releaseCue(f,m,play,block=''){
   m.aim=d.aligned&&!late?clamp(1-(d.seconds-d.window)/5):0;
   m.code=m.ready?'DROP':!course?'TURN':late?'LATE':'HOLD';
   m.text=cue||'Release now  ·  '+max(0,d.seconds+d.window).toFixed(1)+' s';
+  const lock=catalog[store]?.laser;
+  if(lock){
+    if(d.designation!==m.target||d.store!==store){d.designation=m.target;d.store=store;d.charge=0}
+    d.charge=d.aligned&&!late?clamp(d.charge+dt/lock):0;
+    if(d.aligned&&!late){
+      m.ready=m.ready&&d.charge===1;
+      m.aim=d.charge;
+      m.code=m.ready?'LASE':'HOLD';
+      m.text=d.charge<1?'Hold laser steady  ·  '+Math.floor(d.charge*100)+'%':'Laser locked  ·  '+m.text;
+    }
+  }
   if(!ready&&m.ready)play('locked');
 }
 
 export function separate(f,m,b){
   const d={};
-  preview(f,m,b.pos,d);
+  // Guidance belongs to the released bomb, even as the next rack cycles in.
+  preview(f,m,b.pos,d,b.store);
   b.velocity=f.forward.clone().multiplyScalar(f.speed);
   b.time=d.time;
   b.bearing=f.heading;
@@ -153,6 +200,13 @@ function contact(p,oldTarget,q,target,vessel,ship){
   return a.addScaledVector(b,fraction).lengthSq()<=1?fraction:-1;
 }
 
+export function laserCue(m,shot){
+  if(!catalog[shot.store]?.laser)return;
+  m.code=shot.blind?'LOST':shot.lost>.12?'TURN':'LASE';
+  m.text=shot.blind?'Laser lost  ·  Falling unguided':shot.lost>.12?'Restore laser  ·  Turn toward target':
+    'Hold laser on target  ·  '+max(0,shot.time-shot.age).toFixed(1)+' s';
+}
+
 export function flyBomb(f,m,dt,ground){
   const shot=m.bomb,p=shot.pos,v=shot.velocity,target=m.target;
   if(shot.result||dt<=0)return shot.result;
@@ -161,13 +215,32 @@ export function flyBomb(f,m,dt,ground){
   const dx=target.x-f.pos.x,dz=target.z-f.pos.z;
   const close=shot.age>shot.time-2||hypot(dx,dz)<400;
   const aligned=dx*sin(f.heading)-dz*cos(f.heading)>hypot(dx,dz)*.8;
-  const tracking=close||(aligned&&(m.sandbox||f.agl>90&&f.agl<810));
+  const laser=catalog[shot.store]?.laser;
+  let tracking=close||(aligned&&(m.sandbox||f.agl>90&&f.agl<810));
+  if(laser&&!shot.blind){
+    tracking=close||aligned&&abs(f.bank)<.72;
+    for(let i=1;tracking&&i<24;i++){
+      tangent.lerpVectors(f.pos,target,i/24);
+      if(ground(tangent.x,tangent.z)>tangent.y)tracking=false;
+    }
+  }
   shot.lost=clamp(shot.lost+dt*(tracking?-.9:1),0,2);
-  if(shot.lost>=2)shot.blind=true;
+  if(shot.lost>=(laser?1:2))shot.blind=true;
   const resistance=drag(shot.store);
   const speed=hypot(v.x,v.z),endSpeed=speed*exp(-resistance*dt);
-  const turn=shot.blind?0:shot.turn*dt/shot.time;
-  const drop=shot.blind?9.81:shot.pull;
+  let turn=shot.blind?0:shot.turn*dt/shot.time;
+  let drop=shot.blind?9.81:shot.pull;
+  if(laser&&!shot.blind){
+    // The spot follows a moving contact. Recalculate the remaining bend
+    // from its motion, with limited authority and no instant course change.
+    const left=max(.2,shot.time-shot.age);
+    const x=target.x-p.x+(target.x-shot.last.x)*left/dt;
+    const z=target.z-p.z+(target.z-shot.last.z)*left/dt;
+    const delta=atan2(x,-z)-shot.bearing;
+    turn=tracking?dt*clamp(2*atan2(sin(delta),cos(delta))/left,-.079,.079):0;
+    if(tracking)shot.pull=clamp(2*(p.y-target.y+v.y*left)/(left*left),3.3,11);
+    drop=shot.pull;
+  }
   const travel=(speed-endSpeed)/resistance;
   before.copy(p);
   p.x+=travel*sin(shot.bearing+turn*.5);
@@ -194,12 +267,18 @@ export function flyBomb(f,m,dt,ground){
   if(!shot.result&&hit>=0){
     p.lerp(before,1-hit);shot.result='hit';
   }
+  // Sweep only as far as the first candidate contact. A designated hangar
+  // also belongs to the physical airfield layer, so ties stay on target.
+  const wall=m.sandbox&&traceObstacle(before,p);
+  if(wall&&(shot.result!=='hit'||wall.distanceToSquared(p)>1e-8)){
+    p.copy(wall);shot.object=wall.kind;shot.result='miss';
+  }
   // A near miss that destroys the selected hangar in the pressure pass
   // should also complete the designation. Deck hits require actual contact.
   if(shot.result==='miss'&&vessel.base==='blue'&&baseContact(vessel,p,p,35*damageScale(shot.store))<=1)
     shot.result='hit';
   if(shot.result==='miss')bombMiss(m,shot,f.time,ground);
   if(shot.result)weaponResolved(m,shot,shot.result==='hit',
-    shot.result==='hit'?(hull(m)||vessel.base==='red'?'ship':vessel.base?'hangar':'radar'):m.burstWater?'water':'terrain');
+    shot.result==='hit'?(hull(m)||vessel.base==='red'?'ship':vessel.base?'hangar':'radar'):shot.object||(m.burstWater?'water':'terrain'));
   return shot.result;
 }

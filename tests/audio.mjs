@@ -2,7 +2,10 @@
 // browser, network, or package dependencies are needed for the default suite.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createSound,receiverCue} from '../dist/sound.js';
+import {createSound,receiverCue,missileTarget} from '../dist/sound.js';
+import {actor} from '../dist/story-tools.js';
+import {flightRadio} from '../dist/flight-radio.js';
+import {playMissionFilm} from '../dist/mission-film.js';
 import {createFormation} from '../dist/formation.js';
 import {Vector3} from '../dist/three.module.js';
 
@@ -43,6 +46,131 @@ async function graph(t,{missingBoom=false}={}){
   await new Promise(resolve=>setImmediate(resolve));
   return {sound,nodes,context,played};
 }
+
+const runway='Lantern Two · There’s the runway. Let’s get those lights back on.';
+test('cockpit warning previews play one real cycle and retire on replacement or exit',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  let last;
+  for(let stage=1;stage<=4;stage++){
+    const start=nodes.length;
+    sound.audition(stage);
+    const shot=nodes.slice(start).find(node=>node.buffer);
+    assert.equal(shot.loop,false);
+    assert.deepEqual(shot.buffer.getChannelData(0),receiverCue(context,stage).buffer.getChannelData(0));
+    if(last)assert.ok(last.stopTime<.05);
+    last=shot;
+  }
+  sound.audition();
+  assert.ok(last.stopTime<.05);
+});
+test('radio level adjusts ongoing speech and zero prevents later calls',async t=>{
+  const {sound,played}=await graph(t);
+  await sound.prepareRadio(20);
+  sound.radio(true,.55);
+  sound.speak(runway);
+  const call=played.find(p=>p.file==='sorties.mp3').n;
+  assert.equal(call.to.to.gain.value,.55);
+  sound.radio(true,.25);
+  assert.equal(call.to.to.gain.targets.at(-1)[0],.25);
+  sound.radio(true,0);
+  sound.speak(runway);
+  assert.equal(played.filter(p=>p.file==='sorties.mp3').length,1);
+  assert.ok(call.stopTime<.1);
+});
+test('a final tick hands the runway call to the report once',async t=>{
+  for(const mode of ['normal','skip','reduced','radio off'])await t.test(mode,async t=>{
+    const {sound,played}=await graph(t);
+    await sound.prepareRadio(20);
+    if(mode==='radio off')sound.radio(false);
+    const radio=flightRadio(sound),f={time:86},m={id:20,done:true,transmission:runway,until:90};
+    radio.update(f,m);radio.finish(m);radio.pause();
+    assert.equal(played.length,0);
+    const element={style:{},querySelector:()=>element,focus(){},remove(){},setAttribute(){}};
+    let next,reports=0;
+    const globals={window:new EventTarget(),document:{createElement:()=>element,
+      body:{append(){},classList:{add(){},remove(){}}}},matchMedia:()=>({matches:mode==='reduced'}),
+      requestAnimationFrame:fn=>{next=fn},cancelAnimationFrame(){}};
+    for(const [key,value] of Object.entries(globals)){
+      const previous=Object.getOwnPropertyDescriptor(globalThis,key);
+      Object.defineProperty(globalThis,key,{value,configurable:true});
+      t.after(()=>previous?Object.defineProperty(globalThis,key,previous):delete globalThis[key]);
+    }
+    const finish=playMissionFilm({tape:{end:0,start:0},f,m,name:'Night Shift',sound,
+      onFinish(){reports++;assert.equal(m.closingCall,runway)}});
+    if(mode!=='skip'){
+      const now=performance.now();
+      for(let i=1;i<=30&&!reports;i++)next(now+120*i);
+      assert.equal(reports,1);
+    }
+    finish();finish();
+    assert.equal(reports,1);
+    const calls=played.filter(p=>p.file==='sorties.mp3');
+    assert.equal(calls.length,mode==='radio off'?0:1);
+    if(calls.length){
+      assert.equal(calls[0].n.duration,2.74);
+      assert.equal(calls[0].n.stopTime,undefined);
+      sound.play('launch');
+      assert.ok(calls[0].n.stopTime<.1);
+    }
+  });
+});
+
+test('late decode extends only the caption and pause resumes after the warning',async t=>{
+  const {sound,played,context}=await graph(t);
+  const radio=flightRadio(sound),f={time:0},m={id:20,transmission:runway,until:4};
+  radio.update(f,m);
+  f.time=context.currentTime=1.8;
+  await sound.prepareRadio(20);
+  const first=played.at(-1);
+  assert.equal(m.until,4);
+  assert.ok(m.captionUntil>first.time+first.n.duration);
+  context.currentTime=first.time+.7;
+  radio.pause();
+  context.currentTime+=50;
+  radio.resume();
+  const resumed=played.at(-1);
+  assert.ok(Math.abs(resumed.offset-first.offset-.7)<1e-6);
+  context.currentTime=resumed.time+.5;
+  sound.play('terrain');
+  const warning=played.at(-1);
+  assert.equal(warning.file,'northcoast.mp3');
+  context.currentTime=warning.time+warning.n.duration;
+  warning.n.onended();
+  assert.ok(Math.abs(played.at(-1).offset-first.offset-1.2)<1e-6);
+  radio.pause();
+  m.transmission='A replacement order';
+  radio.resume();
+  assert.equal(played.at(-1).n.stopTime,context.currentTime+.05);
+});
+
+test('a missile lost before decode and an order cleared by restart both stay silent',async t=>{
+  const {sound,played,context}=await graph(t);
+  const radio=flightRadio(sound),f={time:10},shot={time:10};
+  const m={id:20,storyFlight:{inbound:shot},transmission:'Lantern One · He fired on you! Break!',until:14};
+  radio.update(f,m);
+  shot.hidden=true;
+  await sound.prepareRadio(20);
+  assert.equal(played.length,0);
+  sound.play('departure');
+  context.currentTime=played.at(-1).time+.52;
+  radio.pause();radio.pause();radio.resume();
+  assert.equal(played.length,2);
+  assert.ok(Math.abs(played[1].offset-played[0].offset-.52)<1e-5);
+  radio.pause();radio.reset();radio.resume();
+  assert.equal(played.length,2);
+});
+
+test('the cut samples the remaining audio at the end of a camera shot',async t=>{
+  const {sound,played,context}=await graph(t);
+  await sound.prepareRadio(20);
+  const radio=flightRadio(sound),f={time:0},m={id:20,transmission:runway,until:4};
+  radio.update(f,m);
+  m.done=true;radio.update(f,m);
+  context.currentTime=played.at(-1).time+1.25;
+  radio.finish(m);radio.pause();
+  assert.equal(m.closingCall,runway);
+  assert.equal(m.closingOffset,1.25);
+});
 
 test('immediate afterburner starts softly once, with no extra ignition on flameout',async t=>{
   const {sound,context,played,nodes}=await graph(t);
@@ -434,6 +562,44 @@ test('threat escalation replaces each cue on its first attack without frame chat
   }
 });
 
+test('escort distress survives loss of the launcher, yields to personal fire and stops on interception',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  sound.radio(false);
+  const s={actors:[]},m={storyFlight:s},f={};
+  const launcher=actor(s,'fighter','Moth',[0,0,0],true);
+  const shot=s.inbound=actor(s,'missile','Inbound',launcher.pos,true);
+  actor(s,'missile','Rescue intercept',launcher.pos);
+  const first=nodes.length,voices=()=>receiverNodes(nodes,first);
+  function frame(paused=false){
+    const target=missileTarget(m,f);
+    context.currentTime+=.05;
+    sound.update(.05,{paused,incoming:target==='pilot',escortUnderFire:target==='escort'});
+    return voices().at(-1);
+  }
+  const distress=frame(),samples=distress.buffer.getChannelData(0);
+  assert.ok(rms(samples.slice(0,3840))>.4&&rms(samples.slice(5400,9240))>.4);
+  assert.equal(rms(samples.slice(3840,5400)),0);
+  assert.equal(rms(samples.slice(9240)),0);
+  launcher.hidden=true;
+  assert.equal(frame(),distress);
+  m.incoming={};
+  const personal=frame();
+  assert.equal(receiverPower(distress),0);
+  assert.notEqual(personal.buffer,distress.buffer);
+  m.incoming=null;
+  assert.equal(frame().buffer,distress.buffer);
+  assert.equal(receiverPower(frame(true)),0);
+  assert.ok(receiverPower(frame())>0);
+  shot.hidden=true;s.inbound=null;
+  assert.equal(receiverPower(frame()),0);
+  const own=s.inbound=actor(s,'missile','Incoming',launcher.pos,true);
+  own.player=true;
+  assert.equal(frame().buffer,personal.buffer);
+  assert.equal(m.incoming,null);
+  own.hidden=true;s.inbound=null;
+  assert.equal(receiverPower(frame()),0);
+});
+
 test('direct AI launches, pause, landing, death and room exit fade the warning and reuse its buffer',async t=>{
   const {sound,nodes,context}=await graph(t);
   const inbound={incoming:true,threat:0,cockpit:true};
@@ -487,4 +653,124 @@ test('multiplayer receiver follows hostile lock, launch and immediate AI lock re
   frame.won=true;advance();
   assert.equal(level(),0);
   assert.equal(new Set(receiverNodes(nodes,first).map(n=>n.buffer)).size,3);
+});
+
+test('Switchback uses one optional download, twelve separate cues and one interruptible radio bus', async t=>{
+  const {sound,context,played}=await graph(t);
+  const downloads=()=>fetch.mock.calls.filter(c=>c.arguments[0].pathname.endsWith('radio/relay.mp3')).length;
+  const voices=()=>played.filter(p=>p.file==='relay.mp3');
+  assert.equal(downloads(),0);
+  sound.play('relayIntro');
+  await sound.prepareRadio(18);
+  assert.equal(downloads(),1);
+  assert.equal(voices().length,1);
+  for(const name of ['Lost',1,2,3,4,5,6,7,8,9,10]){
+    context.currentTime+=5;
+    sound.play('relay'+name);
+  }
+  const calls=voices().sort((a,b)=>a.offset-b.offset);
+  assert.equal(calls.length,12);
+  for(const [i,c] of calls.entries()){
+    assert.ok(c.n.duration>=2);
+    assert.ok(c.offset+c.n.duration<=(calls[i+1]?.offset??36));
+  }
+  sound.play('terrain');
+  assert.equal(played.at(-1).file,'northcoast.mp3');
+  sound.play('relay2');
+  assert.equal(voices().length,12);
+  played.at(-1).n.onended();
+  sound.play('relay4');
+  const current=played.at(-1);
+  sound.radio(false);
+  assert.ok(current.n.stopTime<=context.currentTime+.051);
+  sound.play('relay1');
+  sound.radio(true);
+  sound.volume(0);sound.play('relay4');
+  assert.equal(voices().length,13);
+  sound.volume(.3);sound.play('relay1');
+  assert.equal(voices().length,14);
+  assert.equal(downloads(),1);
+});
+
+test('pause, disable, mute and late decode cannot replay a stale ground call', async t=>{
+  for(const cancel of ['silence','radio','mute','late']){
+    await t.test(cancel,async t=>{
+      const {sound,played,context}=await graph(t);
+      const loading=sound.prepareRadio(18);
+      sound.play('relayIntro');
+      if(cancel==='silence')sound.play('silence');
+      if(cancel==='radio')sound.radio(false);
+      if(cancel==='mute')sound.volume(0);
+      if(cancel==='late')context.currentTime=3;
+      sound.volume(.30);sound.radio(true);
+      await loading;
+      assert.equal(played.filter(p=>p.file==='relay.mp3').length,0);
+      sound.play('relay3');
+      assert.equal(played.at(-1).file,'relay.mp3');
+    });
+  }
+});
+
+test('the tower and ground packs decode independently, even if both briefings load together',async t=>{
+  const {sound,played,context}=await graph(t);
+  const crews=sound.prepareRadio(18);
+  sound.play('satoFinal');
+  assert.equal(played.length,0);
+  await Promise.all([crews,sound.prepareRadio(4)]);
+  context.currentTime=8;sound.play('satoChair');
+  context.currentTime=90;sound.play('satoHome');
+  assert.deepEqual(played.map(p=>[p.file,p.offset,p.n.duration]),[
+    ['sato.mp3',0,2.93],['sato.mp3',3.15,3],['sato.mp3',6.37,.93]]);
+  sound.play('relayLost');
+  assert.equal(played.at(-1).file,'relay.mp3');
+  sound.play('terrain');
+  assert.equal(played.at(-1).file,'northcoast.mp3');
+});
+
+test('each campaign check-in, flight beat, scene and alternate rescue line has a playable cue',async t=>{
+  const {storyScript,evidenceLine}=await import('../dist/story-script.js');
+  const {dialogue}=await import('../dist/dialogue.js');
+  const {sound,played}=await graph(t);
+  let count=0;
+  for(const [i,c] of storyScript.entries()){
+    await sound.prepareRadio(i+26);
+    const entries=[c.order,...c.calls,...c.scene];
+    if(i===9)entries.push(evidenceLine);
+    for(const line of entries){
+      const name=line.join(' · ');
+      const packs=dialogue.filter(p=>Object.hasOwn(p.cues,name));
+      assert.equal(packs.length,1,name);
+      const [start,length]=packs[0].cues[name];
+      assert.equal(sound.speechLength(name),length);
+      assert.ok(start>=0&&length>.45);
+      sound.speak(name);
+      const clip=played.at(-1);
+      assert.equal(clip.file,packs[0].file+'.mp3',name);
+      assert.equal(clip.offset,start);
+      assert.equal(clip.n.duration,length);
+      sound.stopSpeech();
+      assert.ok(clip.n.stopTime>0);
+      count++;
+    }
+  }
+  assert.equal(count,94);
+  const name=storyScript[0].scene[0].join(' · ');
+  sound.speak(name,.31);
+  assert.equal(played.at(-1).n.duration,sound.speechLength(name)-.31);
+  const end=played.length;
+  sound.radio(false);sound.speak(name);
+  sound.radio(true);sound.speak('Crew · Unrecorded');
+  assert.equal(played.length,end);
+});
+
+test('standalone radio loads for voiced crews alone, and never downloads a campaign',async t=>{
+  const {sound,played}=await graph(t);
+  const packs=()=>fetch.mock.calls.filter(c=>c.arguments[0].pathname.includes('/radio/'));
+  for(const i of [21,23,24])await sound.prepareRadio(i);
+  assert.equal(packs().length,0);
+  const {sortieVoices}=await import('../dist/sortie-voices.js');
+  for(const i of [20,22,25])await sound.prepareRadio(i);
+  for(const name of Object.keys(sortieVoices))sound.speak(name);
+  assert.equal(packs().length,1);
+  assert.equal(played.filter(p=>p.file==='sorties.mp3').length,20);
 });

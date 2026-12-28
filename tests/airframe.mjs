@@ -148,41 +148,56 @@ test('all symmetric loadouts fit without duplicate stores, leaving parked jets u
     root.traverseVisible(o=>{if(!o.isMesh&&o.name.includes(s))found.push(o)});
     return found;
   };
+  const bombName=id=>id==='bomb'?'T-47 range store':catalog[id].name;
+  const bombNames=new Set(rails.outer.filter(id=>catalog[id].type==='bomb').map(bombName));
   for(const tip of rails.tip)for(const outer of rails.outer)for(const inner of rails.inner){
     const loadout=configure({tip,outer,inner});
     const m={loadout};
-    for(;loadout.missiles>=0;loadout.missiles--){
+    function inspect(){
       mounts.fit(f,m);
-      const tips=visible(jet.group,'wingtip missile'),mounted=visible(jet.group,'underwing missile');
-      const pods=visible(jet.group,'P-6 rocket pod').sort((a,b)=>b.getWorldPosition(vec()).x-a.getWorldPosition(vec()).x);
+      const groups=[];
+      jet.group.traverseVisible(o=>{if(!o.isMesh)groups.push(o)});
+      const pods=groups.filter(o=>o.name==='P-6 rocket pod').sort((a,b)=>b.getWorldPosition(vec()).x-a.getWorldPosition(vec()).x);
       assert.equal(pods.length,outer==='rocketPod'?2:0);
       const loaded=pods.map(p=>p.getObjectByName('Loaded tubes').count);
       if(pods.length)assert.ok(loaded[1]>=loaded[0]&&loaded[1]-loaded[0]<=1);
-      assert.equal(tips.length+mounted.length+loaded.reduce((n,v)=>n+v,0),loadout.missiles);
-      assert.equal(mounted.length,outer.startsWith('missile')?Math.min(2,loadout.missiles):0);
-      assert.equal(visible(jet.group,'K-2 Swift').length,
-        (outer==='missileLite'?mounted.length:0)+(tip==='missileLite'?tips.length:0));
-      assert.equal(visible(jet.group,'V-6 Longbow').length,
-        (outer==='missileHeavy'?mounted.length:0)+(tip==='missileHeavy'?tips.length:0));
-      assert.equal(visible(jet.group,'T-47 range store').length,outer==='bomb'?loadout.bombs:0);
-      assert.equal(visible(jet.group,'G-8 glide bomb').length,outer==='bombGlide'?loadout.bombs:0);
-      assert.equal(visible(jet.group,'High-capacity drop tank').length,inner==='tankXL'?2:0);
-      assert.equal(visible(jet.group,'Compact drop tank').length,inner==='tankLite'?2:0);
-      assert.equal(visible(jet.group,'R-3 survey pod').length,inner==='recon'?2:0);
-      assert.equal(jet.parts[0].visible,inner!=='empty');
-      assert.equal(jet.parts[1].visible,inner!=='empty');
-      if(loadout.missiles%2&&(tips.length||mounted.length))assert.ok((tips.length===1?tips:mounted)[0].name.startsWith('left'));
-      for(const obj of mounted){
-        const x=obj.name.startsWith('left')?-3.51:3.51;
-        near(obj.getWorldPosition(vec()),vec(x,-.374,1.13));
+      const stores=groups.filter(o=>o.name.includes('wingtip missile')||o.name.includes('underwing missile')||bombNames.has(o.name));
+      // Count from the innermost reserves first. The right store should
+      // leave each pair first even when adjacent pairs share a model.
+      let missiles=loadout.missiles,bombs=loadout.bombs;
+      for(const [id,x] of [[inner,2.158],[outer,3.51],[tip,4.901]]){
+        const item=catalog[id],air=item.type==='missile';
+        const count=air?Math.min(2*(item.rounds??1),missiles):item.type==='bomb'?Math.min(2,bombs):0;
+        if(air)missiles-=count;
+        else bombs-=count;
+        if(x===2.158){
+          const fitted=item.type==='tank'||item.type==='pod';
+          assert.equal(jet.parts[0].visible,fitted||count>=1);
+          assert.equal(jet.parts[1].visible,fitted||count===2);
+        }
+        if(item.rounds){
+          assert.equal(loaded[0]+loaded[1],count);
+          continue;
+        }
+        for(let i=0;i<count;i++){
+          const side=i?'right':'left',station=x===4.901?'wingtip':'underwing';
+          const name=air?side+' '+station+' missile'+(id==='missile'?'':' '+item.name):bombName(id);
+          const y=x===2.158?(air?-.416:-.581):x===4.901?.028:air?-.374:-.533;
+          const z=x===2.158?.128:air?1.13:1.241;
+          const pos=vec(i?x:-x,y,z);
+          const match=stores.findIndex(o=>o.name===name&&o.getWorldPosition(vec()).distanceTo(pos)<1e-6);
+          assert.ok(match>=0,name+' missing at '+pos.toArray());
+          stores.splice(match,1);
+        }
+      }
+      assert.equal(missiles+bombs+stores.length,0);
+      for(const [id,name] of [['tankXL','High-capacity drop tank'],['tankLite','Compact drop tank'],['recon','R-3 survey pod']]){
+        assert.equal(groups.filter(o=>o.name===name).length,inner===id?2:0);
       }
     }
-    if(loadout.bombs===2){
-      loadout.bombs=1;mounts.fit(f,m);
-      const bombs=visible(jet.group,outer==='bomb'?'T-47 range store':catalog[outer].name);
-      assert.equal(bombs.length,1);
-      near(bombs[0].getWorldPosition(vec()),vec(-3.51,-.533,1.241));
-    }
+    inspect();
+    while(loadout.missiles){loadout.missiles--;inspect()}
+    while(loadout.bombs){loadout.bombs--;inspect()}
   }
   assert.equal(visible(parked,'wingtip missile').length,2);
   assert.equal(visible(parked,'High-capacity drop tank').length,0);
@@ -432,4 +447,37 @@ test('ejecting uncouples the original canopy and chair and resets the intact jet
   assert.equal(scene.getObjectByName('Released canopy'),canopy);
   r.voluntary=false;
   assert.ok(release(f,r)>0);
+});
+
+test('campaign releases leave the visible stores at their actual launch positions',async t=>{
+  const {launch}=await import('../dist/operations.js');
+  const {consume,weight,weaponRail}=await import('../dist/payload.js');
+  const jet=aircraft(t),mounts=stores(new T.Scene(),new T.Scene(),jet);
+  const f={time:0,losses:0,engine:1,throttle:.8,burner:0,speed:225,aoa:0,heading:0,
+    pos:vec(0,900,0),rot:new T.Quaternion(),forward:vec(0,0,-1)};
+  for(const id of [20,21,22]){
+    const air=id!==21,key=air?'missiles':'bombs';
+    const m={id,shots:0,rockets:[],index:0,ships:[{hdg:0}],target:vec(0,0,-2500)};
+    attach(f,m,presets.Ultralight);
+    const kit=m.loadout;
+    for(let n=air?6:4;n>=0;n--){
+      mounts.fit(f,m);
+      const objects=[];
+      jet.group.traverseVisible(o=>{
+        if(!o.isMesh&&(air?o.name.endsWith(' missile'):o.name==='T-47 range store'))objects.push(o);
+      });
+      assert.equal(kit[key],n);
+      assert.equal(objects.length,n);
+      assert.equal(weight(kit,f.fuel),kit.missiles*86+kit.bombs*230);
+      consume(f,0);
+      assert.ok(Math.abs(f.storeDrag-(kit.missiles*.095+kit.bombs*.28-1.16))<1e-9);
+      if(!n)break;
+      assert.equal(weaponRail(kit,air),n>4?'tip':n>2?'outer':'inner');
+      launch(f,m,air,()=>{});
+      const shot=air?m.rockets.at(-1):m.bomb;
+      assert.equal(shot.side,n%2?-1:1);
+      const origin=shot.origin.clone().sub(f.pos);
+      assert.ok(objects.some(o=>o.getWorldPosition(vec()).distanceTo(origin)<1e-6),origin.toArray().join(','));
+    }
+  }
 });

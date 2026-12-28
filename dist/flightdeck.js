@@ -2,6 +2,17 @@ import * as T from './three.module.js';
 import {createInterior} from './interior.js';
 import {createPanel} from './panel.js';
 import {clamp,damp} from './flight.js';
+import {legacyTier} from './fidelity.js';
+
+// Map size, maximum shadow age, reflection width and maximum reflection age.
+// Shadow refresh is independent of the wider, more expensive cabin view.
+const lighting=[
+  [384,1/12,0,0],
+  [512,1/20,0,0],
+  [768,1/30,320,1/4],
+  [1024,1/60,480,1/7],
+  [1280,1/90,640,1/10]
+];
 
 // The near camera lives at the pilot's design eye, in metres. A second,
 // wider lens captures the live instrument lighting reflected in the bubble.
@@ -9,7 +20,10 @@ export function flightDeck(renderer,compact=false){
   const cabin=new T.Scene(),eye=new T.PerspectiveCamera(60,1,.014,4);
   const deck=createPanel(),body=createInterior(compact);
   const key=new T.DirectionalLight(),sky=new T.HemisphereLight(),bounce=new T.PointLight(0x91baef,.13,1.86);
-  bounce.position.set(.12,.27,.1);
+  // The combiner is a projected image at infinity. A reflection of it in
+  // the near canopy would make a second, displaced set of aiming marks.
+  deck.group.getObjectByName('Collimated flight display').layers.set(1);
+  eye.layers.enable(1);
   key.castShadow=true;key.shadow.autoUpdate=false;
   key.shadow.mapSize.setScalar(compact?512:1024);
   Object.assign(key.shadow.camera,{left:-1.37,right:1.37,bottom:-1.37,top:1.37,near:.4,far:6});
@@ -17,25 +31,30 @@ export function flightDeck(renderer,compact=false){
   cabin.add(deck.group,body.group,key,key.target,sky,bounce);
   cabin.traverse(o=>{
     if(o.isMesh&&!o.material.transparent&&o.material.isMeshStandardMaterial){
-      o.castShadow=!o.material.map;o.receiveShadow=true;
+      // The suit and gloves use an opaque print. Only the flat instrument
+      // labels can be skipped here, not the fabric casting onto the controls.
+      o.castShadow=o.castShadow||!o.material.map;o.receiveShadow=true;
     }
   });
   const inv=new T.Quaternion(),axis=new T.Vector3(1,0,0);
   const probe=new T.PerspectiveCamera(97,1.67,.03,3.5);
   probe.rotation.x=-.59;probe.updateMatrixWorld();
-  const reflection=new T.WebGLRenderTarget(480,288,{minFilter:T.LinearFilter});
+  const reflection=new T.WebGLRenderTarget(1,1,{minFilter:T.LinearFilter});
   const u={panel:{value:reflection.texture},ray:{value:new T.Matrix4()},day:{value:1},
     aim:{value:new T.Matrix4().multiplyMatrices(probe.projectionMatrix,probe.matrixWorldInverse)},
+    up:{value:sky.position},skyLight:{value:new T.Color()},floorLight:{value:sky.groundColor},
+    ridgeMap:{value:null},ridgeStrength:{value:0},worldToCabin:{value:new T.Matrix4()},
+    solar:{value:new T.Color()},
     sunDir:{value:new T.Vector3()},origin:{value:eye.position}};
   const glass=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
     transparent:true,blending:T.AdditiveBlending,depthWrite:false,depthTest:false,uniforms:u,
     vertexShader:`varying vec2 p;
     void main(){ p=position.xy; gl_Position=vec4(p,0.,1.); }`,
     fragmentShader:`varying vec2 p;
-    uniform mat4 ray,aim;
-    uniform sampler2D panel;
-    uniform vec3 sunDir,origin;
-    uniform float day;
+    uniform mat4 ray,aim,worldToCabin;
+    uniform sampler2D panel,ridgeMap;
+    uniform vec3 sunDir,origin,up,skyLight,floorLight,solar;
+    uniform float day,ridgeStrength;
     void main(){
       vec3 d=normalize((ray*vec4(p,1.,1.)).xyz);
       // Intersect the eye ray with an ellipsoid, then reflect it back
@@ -53,20 +72,35 @@ export function flightDeck(renderer,compact=false){
       vec2 uv=.5+.5*q.xy/max(.01,q.w);
       float edge=max(abs(uv.x-.5),abs(uv.y-.5));
       float mask=(1.-smoothstep(.34,.5,edge))*smoothstep(.02,.25,q.w)*smoothstep(.08,.37,-r.y);
-      vec3 ghost=texture2D(panel,uv).rgb+.32*texture2D(panel,uv+.0023).rgb;
-      float f=1.-max(dot(d,n),0.);
-      float glare=pow(max(0.,dot(sunDir,d)),9.)*day;
-      float fine=fract(sin(dot(floor(point.xy*1920.),vec2(54.1,67.7)))*4216.58);
-      vec3 c=vec3(.34,.52,.68)*(.018+.09*f*f);
-      c+=vec3(1.,.85,.58)*glare*(.035+.045*pow(fine,7.));
-      c+=sqrt(ghost)*mask*(.098+.14*f);
+      float f=1.-clamp(dot(d,n),0.,1.);
+      // Outside the reflected stack, rays cross the other side of the
+      // bubble. The reflected horizon rolls in the aircraft's frame.
+      float elevation=dot(r,up);
+      vec3 environment=mix(floorLight,skyLight,smoothstep(-.32,.48,elevation));
+      float side=smoothstep(.08,.83,abs(d.x));
+      // Reuse the exterior's azimuth probe. Its channels represent
+      // horizon elevation, urban walls, sea cover and snow cover.
+      if(ridgeStrength>0.&&side>.001&&abs(elevation)<.995){
+        vec3 world=r*mat3(worldToCabin);
+        vec4 local=textureLod(ridgeMap,vec2(.5+atan(world.x,world.z)/6.2831853,.5),0.);
+        float crest=local.r*2.-1.;
+        float clear=smoothstep(crest-.045,crest+.045,elevation);
+        vec3 surface=floorLight*mix(vec3(1.),vec3(.65,.93,1.28),local.b);
+        surface=mix(surface,skyLight*.68,.63*local.a)*(1.-.56*local.g);
+        environment=mix(environment,mix(surface,skyLight,clear),side*ridgeStrength);
+      }
+      vec3 c=environment*(.009+.032*side+.092*f*f)*(1.-mask);
+      float sun=clamp(dot(sunDir,d),0.,1.);
+      c+=solar*day*(.024*pow(sun,12.)+.039*pow(sun,88.));
+      if(mask>.001)c+=sqrt(texture2D(panel,uv).rgb)*mask*(.092+.14*f);
       gl_FragColor=vec4(c,1.);
     }`
   }));
   glass.frustumCulled=false;
   const ortho=new T.OrthographicCamera(-1,1,1,-1,0,2);
   const home=new T.Vector3(),rest=new T.Vector3();
-  let last=-1,owner=null;
+  const fire=new T.Color(1,.34,.07),view=new T.Vector3(),shadowSun=new T.Vector3();
+  let last=-1,owner=null,previous=-1,lastShadow=-1,exposure=1;
   function moveEye(dt,f,cam,vibration){
     inv.setFromAxisAngle(axis,f.aoa).premultiply(f.rot).invert();
     eye.userData.hideGlass=cam.userData.hideGlass;
@@ -81,32 +115,72 @@ export function flightDeck(renderer,compact=false){
     const yaw=cam.userData.panX||0,aft=clamp(-Math.cos(yaw));
     const reach=aft*aft*(3-2*aft);
     eye.position.set(rest.x-.12*Math.sin(yaw)*reach,rest.y+.164*reach,rest.z-.10*reach);
-    if(owner!==f){last=-1;owner=f}
+    if(owner!==f){previous=-1;owner=f}
     eye.updateMatrixWorld();
     cam.userData.eyeOffset=eye.position;
   }
-  function draw(dt,f,m,w,cam,env,flash,vibration,quality){
-    cabin.environment=env;cabin.environmentRotation.setFromQuaternion(inv);cabin.environmentIntensity=.43;
-    key.position.copy(w.sun).applyQuaternion(inv).multiplyScalar(3.5);
-    key.color.copy(w.sunlight);key.intensity=3.6*(1-.95*(w.mist||0));
-    sky.color.copy(w.ambient);sky.groundColor.setRGB(.134,.156,.183);
+  function draw(dt,f,m,w,cam,env,flash,vibration,quality,tier=legacyTier(quality),localLight){
+    const [mapSize,shadowAge,width,probeAge]=lighting[tier]||lighting[2];
+    const cut=previous<0||f.time<previous||f.time-previous>.5||!dt;
+    previous=f.time;
+    const day=1-(w.night||0),gold=w.gold||0;
+    const direct=clamp(localLight?.direct??1)*(1-.95*(w.mist||0));
+    const blast=clamp(localLight?.flash||0);
+    const sun=u.sunDir.value.copy(w.sun).applyQuaternion(inv);
+    view.set(0,0,-1).applyQuaternion(cam.quaternion);
+    // Adapt reflected and diffuse light on the physical surfaces only.
+    // Leave the HUD, illuminated readouts and the outdoor exposure alone.
+    const intoSun=Math.pow(clamp(view.dot(w.sun)),8)*day*direct;
+    const desired=1.05+.34*gold+.19*(1-direct)+.25*clamp(-view.y)-.12*intoSun;
+    exposure=cut?desired:damp(exposure,desired,desired<exposure?4:1.7,dt);
+    cabin.environment=env;cabin.environmentRotation.setFromQuaternion(inv);
+    cabin.environmentIntensity=(.53+.18*gold)*exposure*(.47+.53*day);
+    key.position.copy(sun).multiplyScalar(3.5);
+    key.color.copy(w.sunlight);key.intensity=3.6*direct;
+    // Ground radiance follows the local terrain. A small skylight floor
+    // keeps black-painted switchgear legible under the coaming at dawn.
+    sky.color.copy(w.ambient).lerp(w.haze,.095*day).lerp(fire,.34*blast);
+    sky.groundColor.setRGB(.146,.162,.184).multiplyScalar(.2+.8*day);
+    if(localLight?.bounce)sky.groundColor.lerp(localLight.bounce,.72);
+    sky.groundColor.lerp(fire,.49*blast);
     sky.position.set(0,1,0).applyQuaternion(inv);
-    sky.intensity=2.3+3*flash;
-    deck.update(dt,f,m,w,eye);body.update(dt,f,m,w,eye);
+    sky.intensity=2.7*exposure+3*flash+1.8*blast;
+    bounce.position.set(.24*sun.x*direct,.24,.14);
+    bounce.color.copy(sky.color).lerp(sky.groundColor,.19).lerp(w.sunlight,.18*direct).lerp(fire,.72*blast);
+    bounce.intensity=.35*exposure+.84*blast;
+    deck.update(dt,f,m,w,eye);body.update(dt,f,m,w,eye,tier);
+    cam.userData.seekerOnGlass=eye.userData.seekerOnGlass;
     // The probe and the pilot see the same cabin in this frame. Whichever
     // camera renders first updates the directional light's shadow map.
-    key.shadow.needsUpdate=true;
+    if(key.shadow.mapSize.x!==mapSize){
+      key.shadow.mapSize.setScalar(mapSize);
+      key.shadow.map?.setSize(mapSize,mapSize);
+      lastShadow=-1;
+    }
+    // Refresh between scheduled frames in a fast roll to prevent a stale
+    // shadow sweeping across the panel after the sun has already passed.
+    key.shadow.needsUpdate=cut||lastShadow<0||f.time-lastShadow>=shadowAge-1e-6||
+      shadowSun.dot(sun)<.9994;
+    if(key.shadow.needsUpdate){lastShadow=f.time;shadowSun.copy(sun)}
     renderer.clearDepth();
-    if(quality>0){
-      if(f.time<last||f.time===0||f.time-last>.22){
+    if(width>0){
+      if(cut||reflection.width!==width||f.time-last>=probeAge-1e-6){
         last=f.time;
-        renderer.setRenderTarget(reflection);renderer.clear();renderer.render(cabin,probe);
-        renderer.setRenderTarget(null);
+        reflection.setSize(width,width*3/5);
+        const target=renderer.getRenderTarget();
+        try{
+          renderer.setRenderTarget(reflection);renderer.clear();renderer.render(cabin,probe);
+        }finally{renderer.setRenderTarget(target)}
       }
       u.ray.value.extractRotation(eye.matrixWorld).multiply(eye.projectionMatrixInverse);
-      u.sunDir.value.copy(key.position).normalize();u.day.value=1-w.storm;
+      u.ridgeStrength.value=tier>=3&&localLight?.ridge?1-.76*(w.mist||0):0;
+      u.ridgeMap.value=u.ridgeStrength.value?localLight.ridge:null;
+      if(u.ridgeStrength.value)u.worldToCabin.value.makeRotationFromQuaternion(inv);
+      u.skyLight.value.copy(sky.color).lerp(w.haze,.33);
+      u.solar.value.copy(w.sunlight).multiplyScalar(.66);
+      u.day.value=day*direct*(1-w.storm);
       renderer.render(glass,ortho);
-    }
+    }else last=-1;
     renderer.render(cabin,eye);
   }
   return Object.assign(draw,{moveEye});

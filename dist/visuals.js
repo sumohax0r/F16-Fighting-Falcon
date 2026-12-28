@@ -1,12 +1,22 @@
+import {profiles} from './fidelity.js';
+import {atlasTraffic} from './atlas-traffic.js';
+import {inCity} from './skyline-plan.js';
+import {clearEye} from './camera-clearance.js';
+import {cameraActors} from './actor-solids.js';
 import {performanceMeter,cloudBudget,sceneryBudget,outputSize} from './instrumentation.js';
 import * as T from './three.module.js';
 import {createTerrain,ground} from './terrain.js';
 import {sampleCloud,createAtmosphere,environment,fronts,observerWeather} from './atmosphere.js';
-import {cameraMotion,createChase,followYaw,speedRush,clearDeck} from './chase.js';
+import {cameraMotion,createChase,followYaw,speedRush,clearDeck,protectCamera} from './chase.js';
 import {cascades,waterfallSpray} from './cascades.js';
 import {sprayFilm} from './windscreen.js';
 import {buildCrossings} from './crossings.js';
 import {waterWake} from './water-wake.js';
+import {groundWash} from './ground-wash.js';
+import {waterProbe} from './water-probe.js';
+import {worldShadows} from './world-shadows.js';
+import {localLighting} from './local-light.js';
+import {traceBuildings} from './ruins.js';
 import {iceWake} from './ice.js';
 import {lightning} from './lightning.js';
 import {sonic} from './shock.js';
@@ -30,6 +40,9 @@ import {createStrikeSite} from './strike-campaign.js';
 import {targetingCamera} from './sensor.js';
 import {createJet} from './airframe.js';
 import {parking} from './parking.js';
+import {createMissionContact} from './mission-contact.js';
+import {createWakes} from './mission-wake.js';
+import {createSortieLayer} from './sortie-models.js';
 import {createTrafficLayer} from './wingmen.js';
 import {createAirport} from './airport.js';
 import {clamp,damp,RAD,position} from './flight.js';
@@ -47,13 +60,22 @@ function lighting(scene,close=false,compact=false){
     sun.shadow.bias=-.00017;sun.shadow.normalBias=.014;
     scene.add(sun.target);
   }
-  return (w,fl,f,exposure=1)=>{
+  return (w,fl,f,exposure=1,local,tier)=>{
     const inCloud=1-(w.mist||0)*.91;
     sun.position.copy(w.sun);sun.color.copy(w.sunlight);sun.intensity=(close?3.4:3.14)*inCloud*exposure;
     if(close){sun.target.position.copy(f.pos);sun.position.multiplyScalar(24).add(f.pos)}
-    fill.color.copy(w.ambient);fill.groundColor.set(.115,.134,.178);
+    fill.color.copy(w.ambient);fill.groundColor.set(.115,.134,.178).multiplyScalar(1-.78*(w.night||0));
     fill.intensity=(close?1.53:2.28)+fl*3.5;
     if(close){
+      const size=[384,640,1024,1536,2048][tier];
+      if(size&&sun.shadow.mapSize.x!==size){
+        sun.shadow.map?.dispose();sun.shadow.map=null;
+        sun.shadow.mapSize.setScalar(size);
+      }
+      if(local){
+        fill.groundColor.copy(local.bounce);
+        fill.color.r+=local.flash*.53;fill.color.g+=local.flash*.19;
+      }
       fill.groundColor.lerp(w.haze,.082*(1-exposure));
       fill.color.lerp(w.haze,(1-exposure)*.17);
     }
@@ -72,8 +94,8 @@ function shadow(scene){
   const mat=new T.MeshBasicMaterial({map:new T.CanvasTexture(c),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
   const plane=new T.Mesh(new T.PlaneGeometry(21,21).rotateX(-PI/2),mat);
   scene.add(plane);
-  return (f,w)=>{
-    plane.visible=!f.crashed&&f.agl<160;
+  return (f,w,projected)=>{
+    plane.visible=!projected&&!f.crashed&&f.agl<160;
     if(!plane.visible)return;
     const shift=min(f.agl+1.1,100)/max(w.sun.y,.22);
     plane.position.copy(f.pos).addScaledVector(w.sun,-shift);
@@ -131,18 +153,26 @@ export async function makeGraphics(canvas,settings){
   renderer.autoClear=false;renderer.setClearColor(0x000000,1);
   const landscape=new T.Scene(),planeScene=new T.Scene(),camera=new T.PerspectiveCamera(49,1,1.2,72000),closeCam=new T.PerspectiveCamera();
   const atmosphere=createAtmosphere(renderer);
-  const terrain=createTerrain(landscape,atmosphere.noiseTex);
+  const terrain=createTerrain(landscape,atmosphere.noiseTex,renderer.capabilities.getMaxAnisotropy()||1);
+  const support=atlasTraffic(landscape);
+  const worldShade=worldShadows(renderer),reflection=waterProbe(renderer);
+  terrain.useWaterProbe(reflection.uniforms);
+  atmosphere.useShadows(worldShade.uniforms);
   // Observe both downloads immediately. They can reject while cockpit
   // assembly yields to the browser, before we reach the scenery wait.
   const sceneryReady=Promise.all([terrain.ready,atmosphere.ready]).then(()=>null,error=>error);
   await preparing('Building the F-16C');
-  const airport=createAirport(landscape),strike=lightning(landscape),ice=iceWake(landscape,atmosphere.noiseTex);
+  const airport=createAirport(landscape,atmosphere.noiseTex),strike=lightning(landscape),ice=iceWake(landscape,atmosphere.noiseTex);
   const compact=settings.quality===0;
   const wash=waterWake(landscape,atmosphere.noiseTex,compact);
+  const washLand=groundWash(landscape,atmosphere.noiseTex,terrain.streets);
   const sunlight=lighting(landscape),key=lighting(planeScene,true,compact),shade=shadow(landscape),vortex=trails(planeScene);
   const jet=createJet(compact);
+  const localLightingAt=localLighting(ground,traceBuildings,jet);
   const ramp=parking(landscape,jet);
   const traffic=createTrafficLayer(landscape,jet);
+  const contacts=createMissionContact(landscape,ground);
+  const sortieLayer=createSortieLayer(landscape,jet),shipWakes=createWakes(landscape);
   await preparing('Assembling cockpit instruments');
   const deck=flightDeck(renderer,compact);
   const rim=new T.DirectionalLight(0xf4f7ff,.86);
@@ -152,14 +182,14 @@ export async function makeGraphics(canvas,settings){
   const rain=precipitation(planeScene),shock=sonic(planeScene,atmosphere.noiseTex);
   const crash=createCrash(planeScene),vapor=condensation(planeScene,atmosphere.noiseTex),wake=tireWake(planeScene);
   let wreck=null,owner=null,direct=1;
-  function lightAtJet(f,w,dt){
+  function lightAtJet(f,w,dt,worldTime){
     const {x,y,z}=f.pos;
     const dir=w.sun;
     let rise=-1;
     if(y<3900)for(let d=64;d<9000;d*=1.58)
       rise=max(rise,(ground(x+dir.x*d,z+dir.z*d)-y-3)/d);
     const t=max(0,w.base+460-y)/max(.125,dir.y);
-    const cloud=t>0?sampleCloud(atmosphere.noiseTex,x+dir.x*t,w.base+460,z+dir.z*t,f.time,w):0;
+    const cloud=t>0?sampleCloud(atmosphere.noiseTex,x+dir.x*t,w.base+460,z+dir.z*t,worldTime,w):0;
     const sunlit=clamp(.5+7*(dir.y-rise));
     const target=.14+.86*sunlit*(1-.73*cloud);
     direct=dt&&owner===f?damp(direct,target,9,dt):target;
@@ -196,19 +226,21 @@ export async function makeGraphics(canvas,settings){
   const baseDamage=createBaseDamage(landscape,atmosphere.noiseTex);
   const rescueRig=createRescueRig(landscape,planeScene),strikeSite=createStrikeSite(landscape);
   const ships=fleet(landscape),station=outpost(landscape),drone=pursuit(landscape,planeScene);
-  const deckShip=makeCarrier();
+  const deckShip=makeCarrier(atmosphere.noiseTex);
   deckShip.position.set(carrier.x,carrier.y,carrier.z);
   landscape.add(deckShip);
   const flares=defensiveFlares(landscape,planeScene,atmosphere.noiseTex);
   const mounts=stores(landscape,planeScene,jet),sensor=targetingCamera(renderer,landscape);
   const track=createChase(camera,ground),motion={};
   let width=0,height=0,orbitX=0,orbitY=0,lastView=-1;
+  let tier=2;
   function resize(scale=1,viewportWidth=innerWidth,viewportHeight=innerHeight){
+    tier=settings.fidelity??settings.quality*2;
     width=viewportWidth;height=viewportHeight;
     budget.reset();scenery.reset();
     const [w,h]=outputSize(width,height,devicePixelRatio||1,settings.quality,settings.nativeResolution,scale);
     renderer.setSize(w,h,false);
-    atmosphere.resize(w,h,settings.quality);
+    atmosphere.resize(w,h,settings.quality,tier);
     camera.aspect=width/height;
   }
   await preparing('Preparing the North Coast');
@@ -283,7 +315,11 @@ export async function makeGraphics(canvas,settings){
     return orbit;
   }
   function draw(f,m,input,dt,view,w,flash){
-    if(settings.stats)stats.start();
+    cameraActors(m);
+    // The startup probe owns TIME_ELAPSED_EXT. WebGL permits only
+    // one active query for that target, even if Stats was saved on.
+    const metered=settings.stats&&!input.benchmark;
+    if(metered)stats.start();
     if(owner!==f){owner=f;lastView=-1;camera.userData.shudder=0}
     const groundWeather=w;
     w=observerWeather(w,m.rescue?.pos.y??f.alt);
@@ -318,6 +354,11 @@ export async function makeGraphics(canvas,settings){
       }
     }else if(f.crashed)crashCamera(f,dt);
     rescueRig(m.rescue,camera,dt,m.networkFrame,m.playerId,w,f);
+    if(input.missionFilm||!follow&&!m.rescue&&!cockpit&&(f.crashed||view>=3)){
+      if(input.missionFilm==='impact')clearEye(camera.position);
+      else protectCamera(camera,f.pos,ground);
+      camera.updateMatrixWorld();
+    }
     shock(jet.group,f,w,camera);
     vapor(jet.group,f,w);
     wake(f,dt,w,canvas.height,!cockpit);
@@ -329,14 +370,35 @@ export async function makeGraphics(canvas,settings){
     baseDamage(m,f,camera);
     // Water, weather and ground traffic keep moving after the jet is lost.
     const sceneTime=f.time+(m.rescue?f.crashTime:0);
+    deckShip.userData.updateDamage(sceneTime);
+    if(deckShip.visible)deckShip.userData.updateSurface(sceneTime,groundWeather,tier,f);
     station(sceneTime,camera,groundWeather);
-    if(!m.rescue)camera.near=follow?.55:Math.max(1.2,Math.min(m.online?4:75,f.agl*.054));
+    // Height above the street overestimates clearance beside a glass wall.
+    if(!m.rescue){
+      const p=camera.position;
+      const betweenTowers=p.y<760&&inCity(p.x,p.z,150);
+      camera.near=(follow||betweenTowers) ? .55 : Math.max(1.2,Math.min(m.online?4:75,f.agl*.054));
+    }
+    const tankerNear=support(m,f,camera,sceneTime,!follow&&!cockpit&&!m.rescue);
+    if(tankerNear<camera.near)camera.near=tankerNear;
     const closeThreat=drone(f,m,dt,camera,w);
     traffic(f,input.menu?null:m,dt,camera);
+    sortieLayer(f,m,camera,canvas.height);
+    const missionActors=m?.storyFlight?.actors??m?.opposition?.actors;
+    shipWakes(f,missionActors,camera);
+    contacts(missionActors,camera);
     landscape.fog.color.copy(groundWeather.haze);landscape.fog.density=groundWeather.fog*1.05;
     const inspection=view===3&&!input.menu;
     const profile=m.online?0:input.menu?m.weather:settings.weather;
-    sunlight(groundWeather,flash,f);key(w,flash,f,inspection?1:lightAtJet(f,w,dt));
+    const worldTime=sceneTime+(groundWeather.startTime||0);
+    const exposure=inspection?1:lightAtJet(f,w,dt,worldTime);
+    const localLight=localLightingAt(f,w,m,camera,exposure,tier,dt,sceneTime);
+    renderer.toneMappingExposure=.92*localLight.exposure;
+    atmosphere.exposure(localLight.exposure);
+    atmosphere.effects(m,sceneTime,follow?input.weaponCamera:null);
+    camera.userData.focusDistance=(input.replay||input.missionFilm)&&!cockpit?
+      camera.position.distanceTo(input.missionFilm==='impact'&&m.blast||f.pos):0;
+    sunlight(groundWeather,flash,f);key(w,flash,f,exposure,localLight,tier);
     if(inspection&&!coverLight)coverLight=environment(w);
     planeScene.environment=inspection?coverLight:maps[w.deckStorm&&w.storm<.32?0:profile];
     planeScene.environmentIntensity=inspection?.68:.54+.31*(1-direct);
@@ -346,8 +408,7 @@ export async function makeGraphics(canvas,settings){
     flares(f,m,camera,w,cockpit);
     // Pick an instant in the same moving weather field for the opening
     // formation. Keep the water, cloud volume and ground shadows in sync.
-    const worldTime=sceneTime+(groundWeather.startTime||0);
-    terrain.update(camera,worldTime,groundWeather,settings.quality);
+    terrain.update(camera,worldTime,groundWeather,settings.quality,tier);
     waterfalls(sceneTime,groundWeather);
     crossings(camera,sceneTime);
     const plume=view!==3&&!f.crashed?waterfallSpray(camera.position):0;
@@ -355,16 +416,20 @@ export async function makeGraphics(canvas,settings){
     strike(f,w,flash,settings.quality);
     ice(f,w,camera,input);
     wash(f,groundWeather,input);
-    shade(f,groundWeather);airport.update(camera,sceneTime,groundWeather,f);
+    washLand(f,groundWeather,dt,camera,tier,input);
+    airport.update(camera,sceneTime,groundWeather,f,tier);
+    shade(f,groundWeather,worldShade.render(landscape,camera,f,groundWeather,jet.group,tier,sceneTime));
     if(cockpit)deck.moveEye(dt,f,camera,camera.userData.shudder||0);
     // Avoid a second terrain render for an invisible targeting display.
     const pod=!!m.strike?.optics&&!m.strike.pilotView&&!follow&&!input.replay&&!f.crashed;
     const inset=!f.crashed&&!follow&&!cockpit&&!input.replay&&!camera.userData.hideGlass&&sensor.insetSize(width,height)>0;
+    reflection.uniforms.waterHistoryMix.value=0;
     sensor.take(f,m,w,view,settings.quality,pod||cockpit||inset);
+    reflection.prepare(camera,tier,f,sceneTime);
     // The live title is paced like a flight. Keep stills and the
     // inspection camera full quality and let the idle flyby adapt.
     const still=view===3&&(!input.menu||dt===0)||input.replay;
-    const sceneScale=still||!settings.adaptiveScenery?1:scenery.scale;
+    const sceneScale=still||!settings.adaptiveScenery?1:scenery.scale*(tier===0?.72:tier===1?.9:1);
     const cloudWidth=atmosphere.render(landscape,camera,worldTime,w,flash,f,cockpit,inspection||still&&dt===0,follow||m.rescue?null:jet.group,still?1:budget.scale,settings.adaptiveClouds!==false,sceneScale);
     if(!cockpit||orbit>.2||closeThreat){
       closeCam.copy(camera);closeCam.near=cockpit?2.41:.095;closeCam.far=600;closeCam.updateProjectionMatrix();
@@ -380,10 +445,10 @@ export async function makeGraphics(canvas,settings){
       if(!cockpit&&camera.userData.spray.film)atmosphere.lens();
     }
     if(cockpit){
-      deck(dt,f,m,w,camera,planeScene.environment,flash,camera.userData.shudder||0,settings.quality);
+      deck(dt,f,m,w,camera,planeScene.environment,flash,camera.userData.shudder||0,settings.quality,tier,localLight);
     }
     if(inset||pod)sensor.show(m,width,height);
-    if(settings.stats)stats.end(cloudWidth,atmosphere.sceneryWidth);
+    if(metered)stats.end(cloudWidth,atmosphere.sceneryWidth,(settings.autoQuality?'Auto · ':'')+profiles[tier]);
     return orbit;
   }
   function sampleFrame(seconds){

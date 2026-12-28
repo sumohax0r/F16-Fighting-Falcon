@@ -129,6 +129,12 @@ test('new admissions carry page build and respect streamed or rejected patch sta
     await net.start();assert.equal(net.room.phase,'playing');
     push(queued);await settle();
     await net.chat('Still flying');
+    // Patch notices keep matches live, but cannot double as a target update.
+    await assert.rejects(net.fire('other'),{status:409});
+    stream.enqueue(new TextEncoder().encode(JSON.stringify({frame:{match:1,time:1,actors:[
+      {id:'one',team:'blue',target:'other',alive:true},{id:'other',team:'red',alive:true}
+    ]}})+'\n'));
+    await settle();
     await net.fire('other');
     await net.lobby();
     assert.equal(net.room.phase,'lobby');

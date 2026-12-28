@@ -1,5 +1,6 @@
 // Single continuous shot, driven by the same clock as the canopy and seat.
 // Seeking a replay and flying live produce the same framing at any frame rate.
+import {clearEye} from './camera-clearance.js';
 import {Vector3} from './three.module.js';
 import {ignitionSeconds,seatSeconds,deploySeconds} from './rescue-limits.js';
 
@@ -63,6 +64,7 @@ export function createRescueCamera(floorAt){
       const floor=floorAt(aim.x+dx*k,aim.z+dz*k);
       eye.y=max(eye.y,aim.y+(floor+.72-aim.y)/k);
     }
+    clearEye(eye);
     camera.up.copy(up);camera.lookAt(aim);
     camera.fov=mix(52-12*climb+13*stretch-4*settle+fall*(13+7*dive),41,finish);
     camera.near=.6+.55*stretch;camera.far=72000;

@@ -22,6 +22,14 @@
 .ribbon9{--band:#8e6231;--trim:#71e4ed;--stripe:#f1ce82}
 .ribbon10{--band:#566732;--trim:#d6f489;--stripe:#dedfc7}
 .ribbon11{--band:#803539;--trim:#e8cd72;--stripe:#374875}
+.ribbon12{--band:#a73338;--trim:#f6ba55;--stripe:#fff9ec}
+.ribbon13{--band:#162e50;--trim:#fff5ea;--stripe:#ffb82e}
+.ribbon14{--band:#535987;--trim:#dcedff;--stripe:#75e7c7}
+.ribbon15{--band:#2b6350;--trim:#cbe38b;--stripe:#ecede2}
+.ribbon16{--band:#ecae52;--trim:#fff3c3;--stripe:#823224}
+.ribbon17{--band:#232447;--trim:#b48edc;--stripe:#c7e4ff}
+.ribbon18{--band:#a7e4db;--trim:#fff7db;--stripe:#18564f}
+.ribbon19{--band:#55365f;--trim:#f6ecce;--stripe:#e49869}
 
 .pilotBadge{display:inline-flex;align-items:center;gap:.45em;margin-left:auto}
 .pilotBadge .pilotRibbon{width:1.75em;height:.56em;align-self:center;margin:0}

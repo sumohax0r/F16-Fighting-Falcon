@@ -68,7 +68,7 @@ test('variable refresh and brief stalls keep both render targets sharp',()=>{
 
 test('scenery downshifts on sustained misses and recovers a tier at a time',()=>{
   const b=sceneryBudget(),run=(n,dt)=>{for(let i=0;i<n;i++)b.sample(dt)};
-  run(4,.025);assert.equal(b.scale,1);
+  run(10,.025);assert.equal(b.scale,1);
   run(1,.025);assert.equal(b.scale,.9);
   run(4,.03);assert.equal(b.scale,.9);
   run(200,.03);assert.equal(b.scale,.63);
@@ -96,3 +96,32 @@ test('Alpenglow has its own daylight and leaves variable weather selectable',()=
   assert.ok(w.sunlight.r>1.5&&w.sun.y>.2&&w.rain<.01);
   assert.equal(observerWeather(w,12000),w);
 })
+
+test('moonlight fades both ways and stays dark above the clouds',()=>{
+  const f={pos:position(0,700,300),time:0},w=weather(0),tex=volume();
+  assert.equal(fronts[5].name,'Moonlit night');
+  assert.equal(weather(5).night,1);
+  blendWeather(w,5,.5,f,tex);
+  assert.ok(w.night>0&&w.night<1);
+  blendWeather(w,5,30,f,tex);
+  assert.equal(w.night,1);
+  assert.equal(w.condition,'Moonlit night');
+  assert.ok(w.sun.y>.1&&w.sunlight.g<.3&&w.ambient.g<.1&&w.rain<.01);
+  assert.equal(observerWeather(w,16000),w);
+  blendWeather(w,3,30,f,tex);
+  assert.equal(w.night,0);
+  assert.equal(w.variable,1);
+  assert.equal(observerWeather(w,16000).night,0);
+});
+
+test('scenery and clouds tolerate 50 FPS, including an uneven cadence on a 60 Hz panel',()=>{
+  for(const budget of [cloudBudget(),sceneryBudget()]){
+    for(let i=0;i<900;i++){
+      budget.sample(.020);
+      for(const dt of [1/30,1/60,1/60,1/60,1/60])budget.sample(dt);
+    }
+    assert.equal(budget.scale,1);
+    for(let i=0;i<80;i++)for(const dt of [1/30,1/60,1/60,1/60])budget.sample(dt);
+    assert.ok(budget.scale<1);
+  }
+});

@@ -248,3 +248,35 @@ test('a high exit can rewind from a deployed canopy to controllable freefall',()
   assert.equal(free.openAt,null);
   assert.equal(free.deploy,0);
 });
+
+test('a midnight escort replay keeps formation, contact labels and moonlight independent of the live actors',()=>{
+  const {tape,f,m}=setup(17),w=weather(5);
+  const two=m.storyFlight.two,x=two.pos.x;
+  two.hdg=Math.PI-.06;f.time=.1;m.storyFlight.status='Cover Two';
+  tape.record(f,m,w,0);
+  two.hdg=-Math.PI+.06;two.pos.x+=20;f.time=.2;
+  m.storyFlight.status='Hold';
+  tape.record(f,m,w,0);
+  const movie=tape.sample(.15);
+  const echo=movie.op.storyFlight.actors.find(a=>a.label==='Two');
+  assert.ok(Math.abs(Math.abs(echo.hdg)-Math.PI)<1e-5);
+  assert.ok(Math.abs(echo.pos.x-x-10)<1e-5);
+  assert.equal(movie.sky.night,1);
+  assert.equal(movie.op.storyFlight.status,'Cover Two');
+  echo.pos.set(0,0,0);
+  assert.equal(two.pos.x,x+20);
+  assert.equal(tape.sample(.1).op.storyFlight.actors.find(a=>a.label==='Two').pos.x,x);
+});
+
+test('scrubbing out of a patrol removes its actor and preserves the next relay beacon',()=>{
+  const {tape,f,m,w}=setup(2);
+  m.opposition={run:{},actors:[{label:'Patrol',kind:'fighter',hostile:true,pos:f.pos.clone()}]};
+  f.time=.1;tape.record(f,m,w,0);
+  m.opposition.actors.length=0;m.opposition.run=null;
+  f.time=.2;tape.record(f,m,w,0);
+  assert.equal(tape.sample(.12).op.opposition.actors[0].label,'Patrol');
+  assert.equal(tape.sample(.2).op.opposition.actors.length,0);
+  assert.equal(tape.sample(.01).op.opposition,null);
+  const relay=setup(18).tape.sample(0).op.storyFlight;
+  assert.ok(relay.actors.includes(relay.beacons[0]));
+});

@@ -1,4 +1,5 @@
 import {Vector3,Quaternion} from './three.module.js';
+import {clearEye} from './camera-clearance.js';
 import {damageScale} from './payload.js';
 
 const {abs,atan2,cos,exp,max,min,sin,sqrt}=Math;
@@ -194,9 +195,9 @@ export function createWeaponCamera(ground,settings={}){
       // Several pilots and even several rounds from this pilot can be
       // attacking the same base. Follow the exact server round ID.
       const event=frame?.events?.find(e=>e.from===shot.from&&e.roundId===shot.id&&
-        (e.type==='baseHit'||e.type==='baseMiss'));
+        (e.type==='baseHit'||e.type==='baseMiss'||e.type==='baseCity'));
       if(event&&followSplash(m,event.roundId))return;
-      if(event)detonate(event.pos,bomb?1:.5,event.type==='baseHit'?5:3);
+      if(event)detonate(event.pos,bomb?1:.5,event.type==='baseMiss'?3:5);
       else if((gap+=dt)>.36)cancel();
       return;
     }
@@ -278,6 +279,7 @@ export function createWeaponCamera(ground,settings={}){
       if(!returnRise)returnRise=returnHeight(p);
       p.lerpVectors(eye,p,t);
       p.y=max(max(0,ground(p.x,p.z))+1.05,p.y+arc*returnRise);
+      clearEye(p);
       rotation.copy(camera.quaternion);
       camera.quaternion.slerpQuaternions(orientation,rotation,t);
       camera.fov=lens+(camera.fov-lens)*t+arc*8;
@@ -314,6 +316,7 @@ export function createWeaponCamera(ground,settings={}){
         aim.y+=min(radius*.24,scale*(2+48*expand+36*t));
         camera.fov=firstLens+(56-firstLens)*expand;
       }
+      clearEye(p);
       camera.lookAt(aim);
       if(bank)camera.rotateZ(bank);
       eye.copy(p);orientation.copy(camera.quaternion);lens=camera.fov;

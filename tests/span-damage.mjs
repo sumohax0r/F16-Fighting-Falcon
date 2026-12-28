@@ -1,5 +1,6 @@
 import test,{before,afterEach} from 'node:test';
 import assert from 'node:assert/strict';
+import {solidHit} from '../dist/solids.js';
 import {readFile} from 'node:fs/promises';
 import {Scene,PerspectiveCamera,Vector3,Quaternion} from '../dist/three.module.js';
 import {createTerrain} from '../dist/terrain.js';
@@ -39,8 +40,12 @@ test('Skala loses selected bays, lights, deck shadow, traffic and collision on t
   assert.equal(hit.kind,'bridge');
   assert.ok(hit.y>139&&hit.y<141);
   assert.ok(crossingHit(jet));
+  assert.ok(Math.abs(solidHit(a,b)-(320-139.5)/298)<.001);
+  const under=point(1850,100,-7000);
+  assert.equal(solidHit(under,under,2),Infinity);
   assert.ok(strikeWorld(hit,60,2)>0);
   assert.equal(traceWorld(a,b),null);
+  assert.equal(solidHit(a,b,.2),Infinity);
   assert.equal(crossingHit(jet),false);
   assert.ok(openBridge(u,1)&&!openBridge(u,2)&&!openBridge(u));
   assert.ok(openBridge(u-310,2));
@@ -55,6 +60,7 @@ test('Skala loses selected bays, lights, deck shadow, traffic and collision on t
   assert.ok(beam.array.every(Number.isFinite));
   draw(1);
   assert.ok(crossingHit(jet)&&openBridge(u));
+  assert.ok(solidHit(a,b,.2)<1);
   assert.equal(cars.count,36);
   assert.equal(spanShadow.image.data[48],255);
   assert.deepEqual(beam.array,original);
@@ -71,11 +77,13 @@ test('a nearby hit breaks the Glacier viaduct even before the first visible fram
   const hit=traceWorld(a,b);
   assert.equal(hit.kind,'bridge');
   assert.equal(crossingImpact(jet),'bridge');
+  assert.ok(solidHit(a,b,.2)<.46);
   const miss=hit.clone().addScaledVector(s.forward,9);
   assert.equal(strikeWorld(miss,3,1),0);
   assert.ok(strikeWorld(miss,28,2)>0);
   assert.equal(crossingImpact(jet),null);
   assert.equal(traceWorld(a,b),null);
+  assert.equal(solidHit(a,b,.2),Infinity);
   assert.equal(crossingImpact(flight(s,77,y)),'bridge');
   assert.equal(spanShadow.image.data[144],0);
   const obj=scene.getObjectByName('Glacier Pass bridge');
@@ -86,6 +94,7 @@ test('a nearby hit breaks the Glacier viaduct even before the first visible fram
   assert.ok(buf.array.every(Number.isFinite));
   draw(1);
   assert.equal(crossingImpact(jet),'bridge');
+  assert.ok(solidHit(a,b,.2)<.46);
   assert.deepEqual(buf.array,start);
   assert.equal(spanShadow.image.data[144],255);
   draw(12);
@@ -93,6 +102,7 @@ test('a nearby hit breaks the Glacier viaduct even before the first visible fram
   resetWorld();
   assert.deepEqual(buf.array,start);
   assert.equal(crossingImpact(jet),'bridge');
+  assert.ok(solidHit(a,b,.2)<.46);
 });
 
 test('a swept projectile severs the two circuits, shield, warning markers and line cores',()=>{
@@ -100,6 +110,7 @@ test('a swept projectile severs the two circuits, shield, warning markers and li
   const a=location(s,x,y,-80),b=location(s,x,y,80);
   const hit=traceWorld(a,b);
   assert.equal(hit.kind,'power lines');
+  assert.ok(Math.abs(solidHit(a,b)-(.5-7.2535/160))<.001);
   assert.ok(Math.abs(hit.distanceTo(a)-72.8)<.25);
   const draw=t=>crossings({position:s.origin},t);
   draw(0);
@@ -109,6 +120,7 @@ test('a swept projectile severs the two circuits, shield, warning markers and li
   assert.equal(crossingImpact(flight(s,x,y+14)),'power lines');
   assert.ok(strikeWorld(hit,20,8)>0);
   assert.equal(traceWorld(a,b),null);
+  assert.equal(solidHit(a,b,.2),Infinity);
   assert.equal(crossingImpact(flight(s,x,y)),null);
   assert.equal(crossingImpact(flight(s,x,y+14)),null);
   draw(10);

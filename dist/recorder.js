@@ -10,9 +10,9 @@ const continuous=('strut time speed g aoa pitch roll yaw gear brake stall vapor 
   'distance climb alt agl ias mach burner throttle engine damage roughness impact buffet touch '+
   'density steer skinWear lever crashTime pressure strain gDose greyout overG load pull breakup relight').split(' ');
 const colors=['sun','sunlight','haze','ambient','zenith'];
-const weatherValues=['base','gold','mist','rain','wet','storm','cloud','fog','variable'];
+const weatherValues=['base','gold','mist','rain','wet','storm','cloud','fog','variable','night'];
 const missionValues=['id','text','warning','code','index','shots','lock','armed','phase','active','ready','aim','weather','cue','ratio','exposure','tracking','track','data','stage','radar','button','focus','hold','turn','station','riverHeight','offset',
-  'sandbox','enemies','targets','air','threat','flares','kills','hits','tags','dodges','groundBlast','burstTime','bombMiss','burstGround','burstWater','freeAim','cooldown','wrecks','surfaceLabel','practiceFires'];
+  'sandbox','enemies','targets','air','threat','flares','kills','hits','tags','dodges','groundBlast','blastStore','burstStore','burstTime','bombMiss','burstGround','burstWater','freeAim','cooldown','wrecks','surfaceLabel','practiceFires'];
 const blend=(a,b,t)=>a+(b-a)*t;
 const timeAt=f=>f.time+f.crashTime;
 // Once the aircraft breaks up its flight clock freezes. The pilot keeps
@@ -73,12 +73,53 @@ function sampleIncoming(out,a,next,t){
   }
   return out;
 }
+// Copy only what the renderer uses. Actor references in a live mission
+// can point into a mutable formation, convoy, or flight-specific checklist.
+function actorFrame(s){
+  if(!s)return null;
+  const out={label:s.label,status:s.status,run:!!s.run,
+    actors:s.actors.map(({kind,label,pos,hostile,hidden,hdg=0,bank=0,pitch=0,gear,hits,dead})=>
+      ({kind,label,pos:pos.clone(),hostile,hidden,hdg,bank,pitch,gear,hits,dead}))};
+  // Damage belongs to a particular actor, even when two gate leaves
+  // share a label. Resolve against this copy on capture and on seek.
+  const copy=actor=>out.actors[s.actors.indexOf(actor)];
+  for(const key of ['truck','boat','ferry','ship','tug']){
+    if(s[key])out[key]=copy(s[key]);
+  }
+  if(out.truck||out.ferry)out.hits=s.hits;
+  if(out.truck)out.disabled=!!s.disabled;
+  if(out.boat)out.hull=s.hull;
+  if(out.ship)out.shuttle=!!s.shuttle;
+  if(s.lanes)out.lanes=s.lanes.map(l=>({ship:copy(l.ship),hits:l.hits}));
+  if(out.ferry&&s.gates)out.gates=s.gates.map(g=>({
+    open:g.open,p:{z:g.p.z},leaves:g.leaves.map(copy)
+  }));
+  return out;
+}
+function sampleActors(a,b,t){
+  if(!a)return null;
+  const out=actorFrame(a);
+  for(const [i,actor] of out.actors.entries()){
+    const next=b?.actors[i];
+    if(!next||next.kind!==actor.kind||next.label!==actor.label||next.hidden!==actor.hidden||
+      next.pos.distanceToSquared(actor.pos)>600*600)continue;
+    actor.pos.lerp(next.pos,t);
+    for(const key of ['hdg','bank','pitch']){
+      const delta=next[key]-actor[key];
+      actor[key]+=t*Math.atan2(Math.sin(delta),Math.cos(delta));
+    }
+  }
+  if(out.actors.some(x=>x.kind==='beacon'))out.beacons=out.actors.filter(x=>x.kind==='beacon');
+  return out;
+}
 function snapshot(f,m,w,flash){
   const jet={pos:f.pos.clone(),rot:f.rot.clone(),ground:f.ground,boomAge:f.boomAge};
   for(const k of discrete)jet[k]=f[k];
   for(const k of continuous)jet[k]=f[k]||0;
-  const op={target:m.target?.clone(),sensor:m.sensor?.clone(),lead:m.lead?.clone(),blast:m.blast?.clone(),burst:m.burst?.clone(),blastAge:m.blastAge,
+  const tankers=m.tankers?.map(t=>({pos:t.pos.clone(),rot:t.rot.clone(),nozzle:t.nozzle.clone(),boom:t.boom,connected:t.connected}));
+  const op={tankers,target:m.target?.clone(),sensor:m.sensor?.clone(),lead:m.lead?.clone(),blast:m.blast?.clone(),burst:m.burst?.clone(),blastAge:m.blastAge,
     drop:m.drop&&{...m.drop},prediction:m.prediction&&{...m.prediction,point:m.prediction.point.clone()},
+    storyFlight:actorFrame(m.storyFlight),opposition:actorFrame(m.opposition),
     rescue:recovery(m.rescue),incoming:incoming(m.incoming),manualShots:m.manualShots?.map(pair),impacts:m.impacts?.slice(),
     loadout:m.loadout&&{...m.loadout},foe:pair(m.foe),tower:pair(m.tower),
     path:m.path.map(v=>v.clone()),rotation:m.rotation.clone(),ships:m.ships?.map(pair),rockets:m.rockets.map(pair),bomb:pair(m.bomb)};
@@ -108,6 +149,7 @@ function notes(a,b){
     if(pilot.deploy>=.45&&last.deploy<.45)return 'Canopy';
     return '';
   }
+  if(b.op.tankers?.some((v,i)=>v.connected&&!a.op.tankers?.[i]?.connected))return 'Tanker contact';
   if(!k.crashed&&j.crashed)return 'Impact';
   if(b.op.loadout?.droppedAt>=0&&a.op.loadout?.droppedAt<0)return 'Tanks away';
   if(b.op.shots>a.op.shots)return b.op.id===5||b.op.air?'Launch':'Release';
@@ -196,6 +238,19 @@ function recording(frames){
     for(const k of weatherValues)w[k]=blend(a.sky[k],b.sky[k],t);
     w.sun.normalize();
     for(const k of missionValues)m[k]=a.op[k];
+    if(a.op.tankers){
+      m.tankers??=[];
+      m.tankers.length=a.op.tankers.length;
+      for(const [i,x] of a.op.tankers.entries()){
+        const y=b.op.tankers?.[i]||x;
+        const v=m.tankers[i]??={pos:position(),rot:new Quaternion(),nozzle:position()};
+        v.pos.lerpVectors(x.pos,y.pos,t);v.rot.slerpQuaternions(x.rot,y.rot,t);
+        v.nozzle.lerpVectors(x.nozzle,y.nozzle,t);
+        v.boom=blend(x.boom,y.boom,t);v.connected=x.connected;
+      }
+    }else m.tankers=undefined;
+    m.storyFlight=sampleActors(a.op.storyFlight,b.op.storyFlight,t);
+    m.opposition=sampleActors(a.op.opposition,b.op.opposition,t);
     m.incoming=sampleIncoming(m.incoming,a.op.incoming,b.op,t);
     m.rescue=sampleRecovery(m.rescue,a.op.rescue,b.op.rescue,t);
     m.drop=a.op.drop;m.prediction=a.op.prediction;m.impacts=a.op.impacts;

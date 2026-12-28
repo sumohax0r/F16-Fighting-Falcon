@@ -31,7 +31,7 @@
   #menu #feedback{padding-inline:10px;gap:7px;font-size:15px}
   #menu #github{width:44px}
   #menu #github svg{filter:none}
-  #menu .version{padding-inline:10px 5px}
+  #menu #releaseMenu{padding-inline:10px 5px}
   @media (orientation:portrait){
     #menu .utility{--extra-row:clamp(54px,calc(15.34vw + 8px),96px)}
     #menu .community{
@@ -51,8 +51,8 @@
     }
   }
   @media (orientation:portrait) and (max-width:520px), (orientation:landscape) and (max-width:650px){
-    #menu .version{
-      position:absolute;top:calc(100% + 4px);left:0;padding:5px 8px;
+    #menu #releaseMenu{
+      position:absolute;top:calc(100% + 4px);left:0;padding:5px 8px;height:38px;
       font-size:11px;background:rgb(var(--slate)/.58);
     }
   }
@@ -73,7 +73,7 @@
   #menu h1{width:min(100%,calc(var(--room) * .52));margin:0 0 clamp(8px,4vh,34px)}
   #menu .homeActions{pointer-events:auto;gap:2px}
   #menu .homeActions button{
-    height:clamp(44px,calc(var(--room) * .134),60px);min-height:0;
+    height:clamp(40px,calc(var(--room) * .123),60px);min-height:0;
     font-size:clamp(17px,4.9vh,24px);gap:.75em;letter-spacing:.04em;padding:0 .85em;
   }
   #menu .homeActions button:not(.primary){background:linear-gradient(90deg,rgb(var(--slate)/.65),rgb(var(--slate)/.2));border-color:#fff5}
@@ -128,7 +128,7 @@
 
   @media (orientation:landscape) and (max-height:360px){
     #menu h1{width:min(100%,clamp(90px,calc((var(--room) - 236px) * 3),156px));margin-bottom:8px}
-    #menu .homeActions button{height:clamp(36px,calc((var(--room) - 46px) / 5),44px)}
+    #menu .homeActions button{height:clamp(30px,calc((var(--room) - 50px) / 6),40px)}
   }
   @media (orientation:landscape) and (max-width:590px){
     #menu :is(#weather,#location){padding-inline:.48em;gap:.35em;font-size:13px}
@@ -139,7 +139,7 @@
     #menu :is(#weather,#location){padding-inline:.66em;font-size:clamp(15px,1.76vw,18px)}
   }
   @media (orientation:portrait){
-    #menu{--action-height:clamp(44px,6.25vh,64px);--fly-height:clamp(48px,7.2vh,72px)}
+    #menu{--action-height:clamp(44px,6.25vh,64px)}
     #menu:before{
       background:linear-gradient(0deg,rgb(var(--slate)/.99),rgb(var(--slate)/.84) 22%,transparent 49%),
                  linear-gradient(180deg,rgb(var(--slate)/.65),transparent 21%);
@@ -152,12 +152,11 @@
       gap:.62em;padding-inline:.72em;letter-spacing:.034em;
     }
     #menu .homeActions button:not(.primary){background:linear-gradient(105deg,rgb(var(--cool)/.91),rgb(var(--cool)/.53))}
-    #menu .homeActions #fly{grid-column:1/-1;font-size:clamp(20px,5.5vw,28px);height:var(--fly-height)}
     #menu footer{left:var(--left)}
     @media (min-height:680px){
       #menu .orbitHint{
         display:flex;gap:.6em;justify-content:center;pointer-events:none;
-        position:absolute;inset:auto 0 calc(var(--tap) + var(--fly-height) + 2 * var(--action-height) + 36px);
+        position:absolute;inset:auto 0 calc(var(--tap) + 3 * var(--action-height) + 36px);
       }
     }
     #menu .theater{width:100%}
@@ -386,7 +385,7 @@
     grid-template-rows:44px minmax(0,1fr);gap:8px 3vw;min-height:0;
   }
   #shade.plan .badge{grid-column:1/-1}
-  #shade.plan .sortieBrief{width:auto;overflow:auto;overscroll-behavior:contain;scroll-padding-bottom:60px;margin:0;font-size:15px}
+  #shade.plan .sortieBrief{width:auto;overflow:auto;overscroll-behavior:contain;margin:0;font-size:15px}
   #shade.plan .sortieBrief h3{font-size:clamp(28px,5vh,42px);margin:0 0 .27em}
   #shade.plan .eyebrow{margin:0 0 5px;font-size:13px;letter-spacing:.115em}
   #shade.plan .flightFacts{font-size:12px;letter-spacing:.08em;padding:7px 4px}
@@ -397,14 +396,33 @@
   #shade.plan .missionAtlas:after{display:none}
   #shade.plan .row{margin:10px 0 5px;background:rgb(var(--slate)/.55);border-color:#fff4}
   #shade.plan .missionKit{min-height:var(--tap);margin:0 0 6px;width:100%;justify-content:start;font-size:16px}
-  #shade.plan .bevel{position:sticky;bottom:0;box-shadow:0 12px 24px 10px rgb(var(--slate))}
+  #shade.plan .briefSetup{display:grid;grid-template-columns:minmax(0,1fr);order:3}
+  @media (orientation:landscape) and (max-height:615px){
+    #shade.plan #content{grid-template-rows:44px minmax(0,1fr) auto}
+    #shade.plan .sortieBrief{display:contents}
+    #shade.plan .briefCopy{display:block;grid-area:2/1/4/2;overflow-y:auto;scrollbar-width:thin;overscroll-behavior:contain}
+    #shade.plan .missionAtlas{grid-area:2/2;min-height:0}
+    #shade.plan .briefSetup{grid-area:3/2;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+    #shade.plan #content .briefSetup .row{flex-direction:column;align-items:stretch;gap:1px;padding:3px 7px;margin:0;min-width:0}
+    #shade.plan .briefSetup .row label{font-size:12px}
+    #shade.plan #content .briefSetup .row select{font-size:15px;padding:0 16px 0 0;min-width:0;width:100%;max-width:100%;height:28px;min-height:28px;text-align-last:left;text-align:left;white-space:nowrap}
+    @supports (appearance:base-select){
+      #shade.plan #content .briefSetup .row select{padding:0 4px 0 0;justify-content:space-between;gap:2px}
+    }
+    @media(max-width:705px){
+      #shade.plan .missionPlan{font-size:14px;gap:.47em;margin:.6em 0}
+      #shade.plan .flightFacts{padding-block:4px}
+    }
+    #shade.plan #content .briefSetup button{font-size:14px;line-height:1.1;min-width:0;min-height:44px;padding:5px 8px;margin:0;gap:5px}
+    #shade.plan .briefSetup .icon{flex:none}
+    #shade.plan .briefSetup .bevel:after{margin-right:4px}
+  }
   @media (orientation:portrait), (max-width:550px){
     #shade.plan #content{display:flex;flex:none;justify-content:start;min-height:100%;gap:0}
     #shade.plan .badge{margin-bottom:18px}
     #shade.plan .sortieBrief{display:contents}
     #shade.plan .missionAtlas{order:1;flex:none;aspect-ratio:4/3;height:auto;max-height:32vh;margin-top:12px}
-    #shade.plan .sortieBrief :is(.briefInstructions,.flightLesson,.best,.row,.missionKit,.bevel){order:2}
-    #shade.plan .sortieBrief .bevel{bottom:var(--bottom)}
+    #shade.plan .sortieBrief :is(.briefInstructions,details,.best){order:2}
     #shade.plan #content .sortieBrief p{margin:.48em 0}
     #shade.plan #content .story{font-size:15px}
   }

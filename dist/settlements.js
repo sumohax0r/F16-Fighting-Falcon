@@ -1,10 +1,18 @@
+import {createCauseways} from './causeways.js';
+import {lighthouseSites,lighthouseLots} from './vessels.js';
 // The streets use the same splines for the terrain mask, lot boundaries,
 // pavements and cars. Coordinates are east and south in metres. The main
 // spine goes around the base and out to the islands along the fjord.
 import * as T from './three.module.js';
+import {districtGrid} from './district-solids.js';
+import {registerSolids} from './solids.js';
 import {craterShader} from './craters.js';
-import {track,connectDamage} from './ruins.js';
-export {traceScenery,damageScenery,resetScenery} from './ruins.js';
+import {createMountainPort} from './mountain-port.js';
+import {createSkyline,resetCity} from './skyline.js';
+import {urbanFilm} from './skyroads.js';
+import {track,connectDamage,resetScenery as resetLots} from './ruins.js';
+export {traceScenery,traceBuildings,damageScenery} from './ruins.js';
+export function resetScenery(){resetLots();resetCity()}
 import {createTraffic,parkedCar,chassis} from './traffic.js';
 import {vehicleDamage} from './vehicle-damage.js';
 import {harborTrain} from './freight.js';
@@ -24,6 +32,7 @@ const cars=[0xacb0ae,0x34383e,0x993328,0xd2d3c6,0x374957,0xc1c5c9,0x313237];
 // Include the wingspan in the broad phase, then resolve each aircraft point
 // against the actual oriented walls and pitched roof in the local lot frame.
 const buildings=new Map();
+let detachDistricts;
 export const gardenTrees=[];
 function register(x,z,w,d,eaves,rise=0,dx=1,dz=0){
   const house={x,z,dx,dz,w:w/2,d:d/2,eaves,rise};
@@ -42,16 +51,14 @@ function intersects(b,x,y,z){
   return u<b.w+.61&&v<b.d+.61&&y<b.eaves+b.rise*max(0,1-v/b.d);
 }
 export function settlementHit(f){
-  if(f.agl>345)return false;
-  if(f.agl<18&&bypassHit(f))return 'bridge';
+  if(bypassHit(f))return 'bridge';
   const {x,y,z}=f.pos;
   if(z<-6400&&z>-7600&&x>1050&&x<2650&&crossingHit(f))return 'bridge';
-  if(f.agl>105)return false;
   const cell=buildings.get(floor(x/64)*65536+floor(z/64));
   if(!cell)return false;
   const nose=f.forward,wing=f.right;
   for(const b of cell){
-    if(b.destroyed||b.kind==='car'||y>b.eaves+b.rise+8)continue;
+    if(b.destroyed||b.kind==='viaduct'||b.kind==='car'||y>b.eaves+b.rise+8)continue;
     const a=x-b.x,c=z-b.z;
     if(intersects(b,a,y-1.12-.73*(f.gear||0),c))return true;
     for(const sign of sides){
@@ -92,12 +99,12 @@ function material(uniforms,common){
             world.y=mix(world.y,baseY-18.,smoothstep(.78*districtRange,districtRange,d));
           }
         #endif
-        gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
+        gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*(world-cameraPosition),1.);
         // Keep derivatives precise on centimetre-wide sashes even several
         // kilometres from the origin. Lighting still uses world positions.
         world-=cameraPosition;
       }`,
-    fragmentShader:common+craterShader+`
+    fragmentShader:common+craterShader+urbanFilm+`
       varying vec3 panel,world,basePaint;
       // A floor and bay address is stable through every camera movement.
       // Use a separate key for adjacent pairs of rooms sharing a tenant.
@@ -120,7 +127,7 @@ function material(uniforms,common){
         float kind=panel.z;
         float nearDetail=1.-smoothstep(.08,.52,max(w.x,w.y));
         float shine=0.;
-        float dusk=max(storm,gold);
+        float dusk=max(night,max(storm,gold));
         vec3 lamps=vec3(0.);
         if(kind<-.5){
           vec2 edge=abs(uv-vec2(0.,.5));
@@ -130,9 +137,14 @@ function material(uniforms,common){
             float frame=max(step(.432,edge.y),step(.93,fract(uv.x*5.)));
             paint=mix(paint,haze*.26,.51*uv.y)+.18*frame*nearDetail;
           }else if(kind< -4.5){
-            float r=length(vec2((edge.x-.334)*4.23,(uv.y-.37)*.79));
+            vec2 hub=vec2((edge.x-.334)*4.23,(uv.y-.37)*.79);
+            float r=length(hub);
             paint*=.21+.79*smoothstep(.24,.35,uv.y);
             vec3 wheel=mix(vec3(.21),vec3(.016),smoothstep(.132,.177,r));
+            if(fidelityTier>2.5&&fine>.0&&r<.142){
+              float spoke=abs(fract(atan(hub.y,hub.x+.00001)*.795775)-.5);
+              wheel+=fine*((1.-smoothstep(.0,.22,spoke))*.26-.14*smoothstep(.045,.077,r));
+            }
             paint=mix(paint,wheel,1.-smoothstep(.31,.366,r));
           }else if(kind< -3.5){
             float roller=step(.84,fract(uv.y*22.));
@@ -167,7 +179,9 @@ function material(uniforms,common){
           float grit=texture2D(earth,p.xz/8.).r;
           float joints=smoothstep(.878,.99,fract(uv.x*4.))*(1.-smoothstep(.01,.1,w.x));
           paint*=.74+.48*grit-.14*joints;
-          shine=.008+.077*storm;
+          float wet=surfaceFilm(p);
+          paint*=1.-.17*wet;
+          shine=.008+.077*wet;
         }else if(kind>10.5||(kind>.5&&kind<2.5)){
           bool home=kind<2.5,office=kind>10.5&&kind<11.5;
           // A bay and a storey are both about three metres. Subtract the
@@ -280,7 +294,13 @@ function material(uniforms,common){
           float patina=smoothstep(.49,.86,grit.y+.22*(1.-smoothstep(0.,.32,uv.y)));
           paint*=.75+.26*seam-.31*tiles+.39*grit.r;
           paint=mix(paint,vec3(.065,.073,.042),patina*.23);
-          shine=(.031+.12*storm)*(1.-.54*clay-.26*patina);
+          float wet=surfaceFilm(p);
+          paint*=1.-wet*(.28-.08*grit.g);
+          shine=(.031+.12*wet)*(1.-.54*clay-.26*patina);
+          if(fidelityTier>2.5&&wet>.0){
+            vec3 ray=reflect(-eye,n);
+            lamps+=roadSky(ray)*wet*(.018+.023*grit.r)*(1.-.47*clay)*smoothstep(.0,.36,ray.y);
+          }
         }else if(kind>3.5 && kind<4.5){
           // Scale the tree crown colour toward its outer sunlit branches.
           paint*=.58+.54*uv.y;
@@ -288,12 +308,32 @@ function material(uniforms,common){
           if(kind<7.5){
             paint+=haze*.051*pow(max(0.,1.-abs(dot(eye,n))),3.);
             shine=.12;
+            if(fidelityTier>1.5){
+              // The metal-flake paint and its clearcoat share a sky
+              // reflection. Only the coat catches the small sun glint.
+              vec3 ray=reflect(-eye,n);
+              float fade=1.-smoothstep(160.,570.,length(world));
+              float rim=pow(1.-clamp(dot(n,eye),0.,1.),4.);
+              float sky=smoothstep(-.2,.11,ray.y);
+              float wet=surfaceFilm(p);
+              paint*=1.-.095*wet;
+              lamps+=fade*(roadSky(ray)*sky*(.034+.26*rim+.043*wet)+
+                sunlight*pow(max(.0,dot(ray,sun)),173.)*(.23+.29*wet));
+            }
           }else if(kind<8.5){
             float sky=smoothstep(-.13,.32,reflect(-eye,n).y);
             float seal=smoothstep(.43,.488,max(abs(uv.x),abs(uv.y-.5)));
             paint=mix(paint,haze*.35,sky*(.21+.58*uv.y));
             paint*=1.-.77*seal*nearDetail;
             shine=.25;
+            if(fidelityTier>2.5){
+              vec3 ray=reflect(-eye,n);
+              float fade=1.-smoothstep(130.,450.,length(world));
+              float skyBand=smoothstep(-.12,.02,ray.y);
+              lamps+=roadSky(ray)*skyBand*(1.-seal)*fade*(.15+.19*uv.y);
+              // The tinted upper strip follows the real window outline.
+              paint*=1.-.42*smoothstep(.72,.94,uv.y)*nearDetail;
+            }
           }
         }else if(kind>4.5){
           float widening=kind>6.3&&kind<6.4?1.-smoothstep(0.,86.,uv.y):0.;
@@ -336,9 +376,21 @@ function material(uniforms,common){
             vec3 sidewalk=vec3(.243,.226,.195)*(.81+.37*grit-.28*seam-.32*joint);
             if(kind>5.5)sidewalk*=1.-.49*smoothstep(lane+.44,lane+1.36,a);
             paint=mix(paint,sidewalk,curb);
-            paint=mix(paint,vec3(.68,.671,.598),max(line*.81,marks*.92)*fine);
-            paint=mix(paint,vec3(.82,.59,.19),stripe*fine);
-            shine=.012+.18*storm;
+            float intact=fine;
+            if(fidelityTier>1.5)
+              intact*=1.-.44*smoothstep(.62,.91,grit+.18*worn);
+            paint=mix(paint,vec3(.68,.671,.598),max(line*.81,marks*.92)*intact);
+            paint=mix(paint,vec3(.82,.59,.19),stripe*intact);
+            float wet=surfaceFilm(p);
+            float pool=wet*smoothstep(.48,.76,.64*dust+.36*grit+.2*worn);
+            paint*=1.-.24*wet-.12*pool;
+            shine=.012+.076*wet+.11*pool;
+            if(fidelityTier>1.5&&wet>.005&&fine>.0&&burn<.13){
+              vec3 ray=reflect(-eye,n);
+              float rim=pow(1.-clamp(dot(n,eye),0.,1.),4.);
+              float coat=wet*fine*(.021+.27*rim)*(.23+.77*pool);
+              lamps+=roadSky(ray)*coat*smoothstep(.0,.14,ray.y)*(1.-smoothstep(.0,.13,burn));
+            }
           }
         }
         float lambert=max(.0,dot(n,sun));
@@ -355,7 +407,12 @@ function material(uniforms,common){
 // defined by frontage (u), height above the floor and setback from the road.
 function batch(){
   const xyz=[],tint=[],surface=[],indices=[];
-  const parts=[];
+  const parts=[],interiors=[];
+  // A probe may be created inside a wall volume (replay seek, camera
+  // change). Store its floor and first wall index for a containment test.
+  function interior(q,top){
+    interiors.push({q,top,start:indices.length});
+  }
   const palette=new Map();
   function face(c,points,type=0,u=1,low=0,high=1,offset=0){
     let col=palette.get(c);
@@ -374,6 +431,7 @@ function batch(){
     const a=x-w/2,b=x+w/2,u=z-d/2,v=z+d/2;
     const q=[P(a,y,u),P(b,y,u),P(b,y,v),P(a,y,v)];
     const r=[P(a,y+h,u),P(b,y+h,u),P(b,y+h,v),P(a,y+h,v)];
+    if(w>=1&&h>=1&&d>=1)interior(q,r[0][1]);
     for(let i=0;i<4;i++){
       const j=(i+1)%4;
       const windows=wall===1||wall===11||wall===12,door=wall===1&&i===0;
@@ -431,9 +489,10 @@ function batch(){
     if(!xyz.length)return null;
     const g=new T.BufferGeometry();
     g.setIndex(indices);
+    g.interiors=interiors;
     g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
     for(const part of parts){
-      part.index=g.index;
+      part.index=g.index;part.geometry=g;
       if(part.span)part.position=g.attributes.position;
     }
     g.setAttribute('color',new T.Float32BufferAttribute(tint,3));
@@ -446,7 +505,7 @@ function batch(){
     b.parts.push(part);
     parts.push(part);
   }
-  return {face,solid,pavement,geometry,mark,get cursor(){return indices.length},get vertexCount(){return xyz.length/3}};
+  return {face,solid,interior,pavement,geometry,mark,get cursor(){return indices.length},get vertexCount(){return xyz.length/3}};
 }
 
 // Place each building inside its surveyed lot. A local seed decouples
@@ -484,12 +543,19 @@ function dwelling(lot,layers,ground,rand,pick,poles,plan){
   if(onStreet(0,-s-2.17)||onStreet(0,s+.52))return;
   const owner=endOn?register(x,z,d,w,y+h,roofH,-dz,dx):register(x,z,w,d,y+h,block?0:roofH,dx,dz);
   const finish=track(owner,y+base,shop?'shop':block?'apartment':'house',layers);
+  // Projecting fittings share the shell's damage and replay record. Use
+  // lot axes even when an end-on cottage has a transverse ridge.
+  function fitting(point,width,depth,height){
+    (owner.crown??=[]).push({x:point[0],z:point[2],bottom:point[1],dx,dz,
+      w:width*.5,d:depth*.5,eaves:point[1]+height,rise:0});
+  }
   const trimPaint=vary()<.37?0x464d50:trim;
   if(!block){
     // Four walls meet the actual roof planes. Leave out the hidden lid,
     // and reserve a blank width of wall for the industrial loading bays.
     const sill=[P(-e,base,-s),P(e,base,-s),P(e,base,s),P(-e,base,s)];
     const plate=[P(-e,h,-s),P(e,h,-s),P(e,h,s),P(-e,h,s)];
+    shell.interior(sill,plate[0][1]);
     for(let i=0;i<4;i++){
       const j=(i+1)%4,bays=round((i%2?d:w)/3.05)|Number(i===0);
       shell.face(paint,[sill[i],sill[j],plate[j],plate[i]],i?1:shop?0:2,
@@ -539,9 +605,16 @@ function dwelling(lot,layers,ground,rand,pick,poles,plan){
     }else{
       const chimney=flueOffset*min(a*1.18,peak*1.58);
       const flue=ridge+.46+.65*vary();
-      yard.solid(R,chimney,ridge-1.23,.72,.71,flue-ridge+1.23,.79,vary()<.5?0x705247:0x5d6160,0,slate);
-      street.face(0x292624,[R(chimney-.43,flue+.03,.25),R(chimney+.43,flue+.03,.25),
-        R(chimney+.43,flue+.03,1.19),R(chimney-.43,flue+.03,1.19)]);
+      yard.solid(R,chimney,ridge-1.23,.72,.71,flue-ridge+1.23,.79,vary()<.5?0x705247:0x5d6160,0,0x989489);
+      fitting(R(chimney,ridge-1.23,.72),endOn?.79:.71,endOn?.71:.79,flue-ridge+1.23);
+      // Fold the lead apron down the pitch. A stone coping surrounds
+      // the soot-dark opening rather than sealing the chimney top.
+      street.face(slate,[panel(chimney-.54,.12/b),panel(chimney+.54,.12/b),
+        panel(chimney+.54,1.43/b),panel(chimney-.54,1.43/b)]);
+      street.face(0x989489,[R(chimney-.355,flue,1.115),R(chimney+.355,flue,1.115),
+        R(chimney+.39,flue-.14,1.17),R(chimney-.39,flue-.14,1.17)]);
+      street.face(0x181616,[R(chimney-.24,flue+.025,.44),R(chimney+.24,flue+.025,.44),
+        R(chimney+.24,flue+.025,1),R(chimney-.24,flue+.025,1)]);
       if(solar){
         const u=min(a*.72,peak+.18*hip),v=u*(.43+vary()*.48);
         yard.face(0x223444,[panel(-u,-.82),panel(v,-.82),panel(v,-.24),panel(-u,-.24)],-1);
@@ -592,8 +665,12 @@ function dwelling(lot,layers,ground,rand,pick,poles,plan){
     const lift=center+k*capW*.19;
     if(tall||vary()<.63){
       const height=tall?2.68:1.96;
+      fitting(P(lift,h,capD*.133),capW*.37,capD*.42,height+.17);
       yard.solid(P,lift,h,capD*.133,capW*.37,height,capD*.42,0x7e8380,0,0xaaa9a3,0,-2);
       street.solid(P,lift,h+height,capD*.133,capW*.37+.27,.17,capD*.42+.27,slate);
+      const door=-capD*.077-.035;
+      street.face(0x505959,[P(lift-.71,h,door),P(lift+.71,h,door),
+        P(lift+.71,h+height-.12,door),P(lift-.71,h+height-.12,door)],-4);
     }
     for(const i of sides)yard.solid(P,center-k*capW*.22,h,capD*.149*i,1.68,.74,1.69,0x888782,0,0xb7b6af,0,-3);
     if(tall||city){
@@ -625,7 +702,12 @@ function dwelling(lot,layers,ground,rand,pick,poles,plan){
           P(post+.1,1.23,-s-.41),P(post-.1,1.23,-s-.41)]);
       }
     }
-    yard.solid(P,0,4.47,-s-.83,w*.91,.23,1.69,0xad9b80);
+    yard.solid(P,0,4.47,-s-.83,w*.91,.23,1.69,0xad9b80,0,slate,0,3);
+    fitting(P(0,4.47,-s-.83),w*.91,1.69,.23);
+    for(const k of sides){
+      const u=k*w*.43;
+      street.face(slate,[P(u,3.5,-s),P(u,3.72,-s),P(u,4.47,-s-1.24),P(u,4.47,-s-1.55)]);
+    }
   }else{
     const porch=vary(),gabled=!block&&porch<.4;
     const a=block?1.74:porch>.73?min(e-.59,3.7):1.35+.32*vary();
@@ -656,6 +738,13 @@ function dwelling(lot,layers,ground,rand,pick,poles,plan){
       const u=k*(a-.14),top=block&&(city||storeys>6)?3.1:gabled?2.39+.58*.35/cap:2.598;
       street.face(trimPaint,[P(u-.08,.16,end+.12),P(u+.08,.16,end+.12),
         P(u+.08,top,end+.12),P(u-.08,top,end+.12)]);
+      // Return the inside face of the post and brace the header.
+      const side=u-k*.08;
+      street.face(trimPaint,[P(side,.16,end+.12),P(side,.16,end+.28),
+        P(side,top,end+.28),P(side,top,end+.12)]);
+      const joint=q=>P(u-k*q,top+(gabled?.58*q/cap:0),end+.17);
+      street.face(trimPaint,[P(side,top-.66,end+.17),P(side,top-.44,end+.17),
+        joint(.52),joint(.74)]);
     }
   }
 
@@ -744,15 +833,20 @@ function district(x,z){
   return 'Market bend';
 }
 
-export function settlements(scene,ground,uniforms,common,roads){
+export function settlements(scene,ground,uniforms,common,roads,registerPort){
   buildings.clear();gardenTrees.length=0;
-  for(let j=0;j<9;j++){
-    const z=735-143*j;
-    register(1305,z,44,76,ground(1305,z)+10);
+  detachDistricts?.();
+  const townSolids=districtGrid();
+  detachDistricts=registerSolids('building',townSolids.hit);
+  registerPort?.(register);
+  lighthouseLots.clear();
+  for(const [x,z] of lighthouseSites){
+    const base=ground(x,z)+4;
+    const lot=register(x,z,9,9,base+37);
+    lot.bottom=base;lot.kind='lighthouse';lot.parts=[];
+    lot.crown=[{...lot,w:.36,d:.36,bottom:base+37,eaves:base+41}];
+    lighthouseLots.set(x,lot);
   }
-  for(const z of [1150,1310,1370])register(1041,z,36,49,15.8);
-  for(const [x,z] of [[-1125,1750],[25,-1680],[1390,-7570],[2090,-9500]])
-    register(x,z,9,9,ground(x,z)+41);
   let seed=312925;
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   const pick=list=>list[floor(rand()*list.length)];
@@ -901,11 +995,19 @@ export function settlements(scene,ground,uniforms,common,roads){
     }
   }
   uniforms.street.value.needsUpdate=true;
+  // One mutable value is shared by houses, downtown, cars and street
+  // batches. Retain moisture after the sun returns. A rewind, scene
+  // change or jump starts from that frame's weather.
+  const film={value:0};
+  let previous;
+  uniforms={...uniforms,urbanDamp:film};
   const mat=material(uniforms,common),zones=[];
   const settlements=new T.Group();settlements.name='Coastal settlements';
   scene.add(settlements);
   for(const [name,parts] of groups)for(const [level,b] of parts.entries()){
     const g=b.geometry();if(!g)continue;
+    // The moving bridge spans have a separate provider.
+    if(name!=='Skala Bridge')townSolids.add(g);
     const mesh=new T.Mesh(g,mat);
     mesh.name=name+' · '+['houses','yards','street detail'][level];
     mesh.visible=false;settlements.add(mesh);
@@ -915,14 +1017,25 @@ export function settlements(scene,ground,uniforms,common,roads){
   const traffic=createTraffic(settlements,ground,uniforms,roads,lanes,roadCurve,batch,mat,poles,moving,plan.portals);
   const crossing=bridgeTraffic(settlements,batch,mat,chassis,moving);
   const train=harborTrain(settlements,batch,mat,moving);
+  const updateSkyline=createSkyline(settlements,uniforms,common,batch,register,townSolids.add,gardenTrees);
+  const updateRoads=createCauseways(settlements,ground,uniforms,common,batch,register,townSolids.add);
+  const updatePort=createMountainPort(settlements,uniforms,common,ground,batch,register,townSolids.add,mat);
   const updateDamage=connectDamage(buildings,settlements,ground,uniforms,common,batch,mat);
   return (camera,worldTime=0,startTime=0)=>{
     const time=worldTime-startTime;
+    const rain=min(1,max(0,(uniforms.storm.value-.18)/.68));
+    const dt=worldTime-previous;
+    previous=worldTime;
+    if(!(dt>=0&&dt<=1)||time===0)film.value=rain;
+    else film.value+=(rain-film.value)*(1-Math.exp(-dt*(rain>film.value ? .93 : .075)));
     crossing(camera,time);
     traffic(camera,time);
     train(camera,time);
     moving.update(camera,time);
     updateDamage(camera,time);
+    updateSkyline(camera,time);
+    updatePort(camera);
+    updateRoads(camera);
     const q=uniforms.quality.value;
     const districtRange=q===0?11600:q===1?15800:20400;
     mat.uniforms.districtRange.value=districtRange;

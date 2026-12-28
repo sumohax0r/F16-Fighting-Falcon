@@ -1,6 +1,8 @@
+import {cities} from './skyline-plan.js';
 // Closed circuits sampled from the same splines as the road mesh. Time is
 // integrated along the curve once, slowing both lanes before sharp corners.
 import * as T from './three.module.js';
+import {lampBlend} from './airborne.js';
 import {belowRunway} from './roads.js';
 import {expressway,deckHeight} from './gateway.js';
 const {min,max,abs,hypot,floor}=Math;
@@ -72,6 +74,27 @@ function circuit(segments,curve,speed){
   };
 }
 
+// Glazing trim follows the rake and taper of each cabin. The two edges
+// are measured at the belt and roof respectively, including the chamfers.
+function cabin(face,P,paint,w,y,front,rear,W,Y,F,R,pillar,chamfer=0){
+  const rubber=0x20272b;
+  for(const k of sides){
+    const post=(a,b,d,c)=>face(c,[P(k*w,y,a),P(k*w,y,a+d),P(k*W,Y,b+d),P(k*W,Y,b)]);
+    post(front,F,.065,paint);
+    post(rear-.1,R-.1,.1,paint);
+    if(pillar!==null){
+      post(pillar,pillar,.117,rubber);
+      post(rear-.43,R-.28,.036,rubber);
+    }
+    face(rubber,[P(k*w,y,front),P(k*w,y,rear),
+      P(k*(w-.005),y+.032,rear-.02),P(k*(w-.005),y+.032,front+.05)]);
+    // Two swept wipers resting just above the scuttle.
+    const blade=(x,t)=>P(x,y+(Y-y)*t,front+(F-front)*t-chamfer-.012);
+    const u=k*w*.4;
+    face(rubber,[blade(u-.308,.067),blade(u+.31,.103),blade(u+.31,.13),blade(u-.308,.094)]);
+  }
+}
+
 // The street batch keeps parked cars in their individual damage ranges.
 // The tyre and hub relief on their sides is shaded in the shared material.
 export function parkedCar({face},P,paint){
@@ -88,12 +111,39 @@ export function parkedCar({face},P,paint){
     face(0x182434,[cowl[i],cowl[j],roof[j],roof[i]],8);
   }
   face(paint,belt,7);face(paint,roof,7);
+  cabin(face,P,paint,.887,.83,-1.22,aft,.737,1.47,-.52,tip,.22);
+  if(!wagon)face(0x23333c,[P(-.51,1.476,-.36),P(.51,1.476,-.36),P(.51,1.476,.31),P(-.51,1.476,.31)],8);
+  else{
+    for(const v of [-.23,1.29]){
+      face(0x373a3b,[P(-.62,1.51,v),P(.62,1.51,v),P(.62,1.55,v),P(-.62,1.55,v)]);
+      face(0x616768,[P(-.62,1.55,v),P(.62,1.55,v),P(.62,1.55,v+.065),P(-.62,1.55,v+.065)]);
+    }
+    face(0x97211b,[P(-.25,1.39,1.725),P(.25,1.39,1.725),P(.25,1.44,1.711),P(-.25,1.44,1.711)]);
+  }
+  // Front air intake, grille bars and rear number plate recess.
+  const fascia=(k,y,h,w,c,depth=.008)=>{
+    const edge=(u,v)=>P(u,v,k*(2.14-(v-.04)*.09/.79+depth));
+    face(c,[edge(-w,y),edge(w,y),edge(w,y+h),edge(-w,y+h)]);
+  };
+  fascia(-1,.38,.323,.398,0x151c21);
+  fascia(-1,.622,.024,.387,0x83888a,.015);
+  fascia(1,.416,.204,.37,0x363940);
   for(const k of sides){
+    fascia(k,.185,.112,.843,0x252728);
+    fascia(k,.45,.127,.234,0xd5d6cd,.019);
     // The lamp housings follow the rake of the body ends.
     for(const i of sides)face(k>0?0xb12c24:0xbcc5c3,[
       P(.41*i,.47,k*2.108),P(.806*i,.47,k*2.108),P(.806*i,.68,k*2.084),P(.41*i,.68,k*2.084)
     ]);
-    face(0x24282c,[P(k*.893,.83,.22),P(k*.893,.83,.35),P(k*.743,1.47,.35),P(k*.743,1.47,.22)]);
+    const door=(a,b,y,h,c)=>{
+      const edge=(v,t)=>P(k*(.878+.04*(t-.04)/.79),t,v);
+      face(c,[edge(a,y),edge(b,y),edge(b,y+h),edge(a,y+h)]);
+    };
+    door(-1.018,1.018,.19,.078,0x343638);
+    for(const a of [-.984,.254,.962])door(a,a+.018,.268,.547,0x393d41);
+    for(const a of [.026,.732])door(a,a+.174,.701,.047,0xadada9);
+    face(0x292e32,[P(k*.88,.833,-.98),P(k*1,.861,-.94),P(k*1,.947,-.88),P(k*.846,.926,-.91)]);
+    face(0x505359,[P(k*.61,1.476,-.51),P(k*.639,1.476,-.51),P(k*.639,1.476,tip),P(k*.61,1.476,tip)]);
     if(wagon)face(0x3e4547,[P(.59*k,1.47,-.45),P(.59*k,1.47,1.55),P(.59*k,1.54,1.5),P(.59*k,1.54,-.4)]);
   }
 }
@@ -132,6 +182,9 @@ export function chassis(batch,van=false){
   strip(cowl,roof,0x1f3344,8);
   const rim=ring(x-.22,van?2.14:1.52,van?-1.82:-.48,van?-.6:1.09,.117);
   strip(roof,rim,white,7);cap(rim);
+  cabin(face,P,white,x-.047,sill,van?-2.318:-1.178,van?-.642:1.668,
+    x-.148,van?2.08:1.45,van?-1.778:-.468,van?-.632:1.078,van?null:.123,.112);
+  if(!van)face(0x273846,[[-.49,1.527,-.38],[.49,1.527,-.38],[.49,1.527,.26],[-.49,1.527,.26]],8);
   if(van){
     const box=ring(1,2.21,-.64,z-.104,.09),top=ring(.92,2.3,-.56,z-.19,.09);
     strip(ring(1,sill-.03,-.64,z-.104,.09),box,white,7);
@@ -142,19 +195,34 @@ export function chassis(batch,van=false){
       solid(P,side*.456,1.4,z-.093,.733,.596,.042,0x263947,8);
       solid(P,side*.59,2.297,1.06,.07,.047,2.79,0xa7a9a6);
       solid(P,side*1.002,1.28,.86,.026,.083,2.73,0xb7bab9);
+      // Sliding freight door, recessed pull and pressed upper panel.
+      const skin=(a,b,y,h,c)=>face(c,[[side*1.007,y,a],[side*1.007,y,b],
+        [side*1.007,y+h,b],[side*1.007,y+h,a]]);
+      for(const a of [-.488,1.005])skin(a,a+.025,1.035,1.072,black);
+      skin(-.46,1.01,2.084,.023,black);
+      skin(-.37,.905,1.482,.506,0xd2d4d3);
+      skin(-.398,-.191,1.128,.066,black);
+      for(const h of [1.13,1.96])solid(P,side*.831,h,z-.073,.136,.09,.058,0x64686c);
     }
   }
-  const endPanel=(end,u,y,w,h,color,kind=0)=>{
-    const v=end*(z+.012);
-    face(color,[[u-w/2,y,v],[u+w/2,y,v],[u+w/2,y+h,v],[u-w/2,y+h,v]],kind);
+  const endPanel=(end,u,y,w,h,color,kind=0,depth=.009)=>{
+    const edge=(a,b)=>{
+      const setback=end<0?.05:.04,top=end<0?.21:.15;
+      const t=b-(sill-.145);
+      const rake=t>0?setback+(top-setback)*t/.145:setback*(b-.31)/(sill-.455);
+      return [a,b,end*(z-rake+depth)];
+    };
+    face(color,[edge(u-w/2,y),edge(u+w/2,y),edge(u+w/2,y+h),edge(u-w/2,y+h)],kind);
   };
   endPanel(-1,0,.39,.77,sill-.51,black);
   endPanel(1,0,.47,.65,.234,0x24262a);
   for(const end of sides){
-    endPanel(end,0,end<0?.398:.513,.46,.12,0xdfded5);
+    endPanel(end,0,end<0?.398:.513,.46,.12,0xdfded5,0,.021);
+    endPanel(end,0,.323,1.396,.045,0x565960);
+    if(end<0)for(const y of [.553,.61,.667])endPanel(end,0,y,.742,.018,0x777c81,0,.017);
     for(const side of sides){
-      endPanel(end,side*.61,sill-.269,.375,.166,end>0?0xce2116:0xffedc5,end>0?9:10);
-      endPanel(end,side*.61,sill-.269,.363,.045,end>0?0x801411:0xffae45);
+      endPanel(end,side*.61,sill-.269,.375,.124,end>0?0xce2116:0xffedc5,end>0?9:10);
+      endPanel(end,side*.61,sill-.145,.363,.042,end>0?0x801411:0xffae45);
       const wheel=end*(z-.71),tread=0x131518;
       const tyre=(r,k,offset=.047)=>[side*(x+offset),.329+r*Math.sin(k*Math.PI/5),wheel+r*Math.cos(k*Math.PI/5)];
       for(let j=0;j<10;j++){
@@ -166,8 +234,15 @@ export function chassis(batch,van=false){
     }
   }
   for(const side of sides){
+    const seam=(a,b)=>face(0x383d40,[[side*(x-.018),.336,a],[side*(x-.018),.336,a+.019],
+      [side*(x+.007),sill-.145,b+.019],[side*(x+.007),sill-.145,b]]);
+    if(van){seam(-1.64,-1.61);seam(-.53,-.53);seam(1.005,1.005)}
+    else{seam(-1.044,-1.012);seam(.147,.147);seam(1.081,1.34)}
     solid(P,side*(x-.01),sill*.47,0,.044,.059,z*1.39,black);
-    solid(P,side*(x+.068),sill+.083,van?-2.07:-.85,.26,.136,.178,black);
+    solid(P,side*(x+.044),sill+.083,van?-2.07:-.85,.308,.136,.178,black);
+    const glassZ=van?-1.975:-.755;
+    face(0x748791,[[side*x,sill+.109,glassZ],[side*(x+.176),sill+.109,glassZ],
+      [side*(x+.176),sill+.195,glassZ],[side*x,sill+.195,glassZ]],8);
     solid(P,side*x,sill-.198,van?-.88:.05,.037,.058,.22,0x7d8184);
     if(!van)solid(P,side*x,sill-.198,1.29,.037,.058,.22,0x7d8184);
   }
@@ -180,7 +255,7 @@ function glows(scene,uniforms,count){
   const tint=new T.BufferAttribute(new Float32Array(count*3),3).setUsage(T.DynamicDrawUsage);
   g.setAttribute('position',points);g.setAttribute('lamp',tint);
   const lights=new T.Points(g,new T.ShaderMaterial({
-    uniforms,transparent:true,depthTest:true,depthWrite:false,blending:T.AdditiveBlending,
+    uniforms,...lampBlend,
     vertexShader:`
       attribute vec3 lamp;
       varying vec3 light;
@@ -203,7 +278,7 @@ function glows(scene,uniforms,count){
       void main(){
         vec2 p=gl_PointCoord-.5;
         float d=dot(p,p);
-        gl_FragColor=vec4(light,exp(-10.*d)*.43+exp(-93.*d));
+        gl_FragColor=vec4(light,(exp(-10.*d)*.43+exp(-93.*d))*(1.-smoothstep(.15,.25,d)));
         #include <colorspace_fragment>
       }`
   }));
@@ -233,8 +308,7 @@ function lowBeams(scene,uniforms,count,ground){
   g.setAttribute('uv',new T.Float32BufferAttribute(coords,2));
   g.setIndex(indices);
   const beams=new T.Mesh(g,new T.ShaderMaterial({
-    uniforms,transparent:true,depthWrite:false,depthTest:true,side:T.DoubleSide,forceSinglePass:true,
-    blending:T.AdditiveBlending,
+    uniforms,...lampBlend,side:T.DoubleSide,forceSinglePass:true,
     vertexShader:`
       varying vec2 coord;
       varying float gain;
@@ -328,6 +402,18 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
   }
   const join=(lo+hi)*.5*(north.length-1);
   loop([[expressway,0,expressway.length-1],r(8,1,0),r(2,11,14),r(9,4,join)],19.6,17,3.9,true);
+  // Follow two nested blocks. Intermediate stations keep the spline on
+  // the surveyed straightaways before the turn into each cross street.
+  for(const city of cities){
+    for(const [size,count] of [[120,8],[240,12]]){
+      const way=[];
+      for(const [x,z,dx,dz] of [[-1,-1,1,0],[1,-1,0,1],[1,1,-1,0],[-1,1,0,-1]]){
+        for(let j=0;j<2*size;j+=12)way.push([city.x+x*size+dx*j,city.z+z*size+dz*j]);
+      }
+      way.push(way[0]);
+      loop([[way,0,way.length-1]],size>120?12:9,count,size>120?2.4:3.2);
+    }
+  }
   const fleet=[false,true].map(van=>{
     const mesh=new T.InstancedMesh(chassis(batch,van),mat,vehicles.length);
     mesh.frustumCulled=false;mesh.name=van?'Delivery vans':'Road traffic';

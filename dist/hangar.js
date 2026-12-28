@@ -323,13 +323,16 @@ export async function makeBay(renderer,jet,mounts,environment){
   // degrees to the viewer's right of a head-on shot, including on reset.
   const parkedYaw=2.12,front=Math.PI-parkedYaw-20*Math.PI/180;
   const omitted=[],size=new T.Vector2(),location=new T.Vector3(),orientation=new T.Quaternion();
-  return (loadout,turn=0)=>{
+  return (loadout,turn=0,lift=0)=>{
     renderer.getDrawingBufferSize(size);
     const aspect=size.x/size.y,phone=aspect<.92;
     cam.aspect=aspect;
     cam.fov=2*Math.atan((phone?1.085:1)*.346*Math.max(1,1.74/aspect))*180/Math.PI;
     const aim=phone?2.69:Math.max(1.79,Math.min(2.39,3.42/aspect));
-    cam.position.set(-16.65*Math.sin(front+turn),3.23,16.65*Math.cos(front+turn));
+    // The vertical orbit stops below the lamps. Keep enough distance at
+    // full elevation for the pitot to clear the lower station buttons.
+    const radius=16.65-.72*lift;
+    cam.position.set(-radius*Math.sin(front+turn),3.23+6.82*lift,radius*Math.cos(front+turn));
     // Aim just forward of the pivot, keeping the long pitot clear of the
     // frame during broadside views without pushing the tail into the UI.
     cam.lookAt(-.69,aim,.42);cam.updateProjectionMatrix();

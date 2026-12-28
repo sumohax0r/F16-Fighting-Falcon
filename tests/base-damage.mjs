@@ -61,3 +61,33 @@ test('pre-defeat fires stay on the deck edges and clear both landing strips',()=
     }
   }
 });
+
+test('all fire layers follow practice strikes, rewinds and the next battle in one batch',()=>{
+  const {scene,camera,frame,m}=setup();
+  camera.position.copy(airport);
+  const battle=m.battle;
+  delete m.battle;
+  const marks=Array.from({length:7},(_,i)=>[400,-613+105*i,11]);
+  m.practiceFires={blue:marks};
+  frame();
+  const [mesh]=scene.children;
+  const {site,seed}=mesh.geometry.attributes;
+  const stride=site.count/marks.length;
+  assert.equal(mesh.geometry.instanceCount,site.count);
+  assert.equal(seed.count,site.count);
+  for(let i=0;i<site.count;i++){
+    assert.deepEqual([site.getX(i),site.getY(i),site.getZ(i)],marks[Math.floor(i/stride)]);
+    assert.equal(seed.getY(i),i%stride-1);
+  }
+  m.practiceFires={blue:marks.slice(2,4)};
+  frame();
+  assert.equal(mesh.geometry.instanceCount,2*stride);
+  assert.equal(site.getY(stride-1),marks[2][1]);
+  assert.equal(site.getY(2*stride-1),marks[3][1]);
+  m.battle=battle;
+  battle.hp.blue--;
+  frame();
+  assert.equal(scene.children.length,1);
+  assert.equal(mesh.geometry.instanceCount,stride);
+  for(let i=0;i<stride;i++)assert.equal(site.getX(i),342);
+});

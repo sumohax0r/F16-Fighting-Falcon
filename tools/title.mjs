@@ -46,8 +46,8 @@ export function fingerprint(files){
   return h.digest('hex');
 }
 
-export function verifyFrame(name,data){
-  const [width,height]=frames.get(name);
+export function verifyFrame(name,data,dimensions=frames){
+  const [width,height]=dimensions.get(name);
   const extended=data.toString('ascii',12,16)==='VP8X';
   if(data.length<width*height*.025||data.toString('ascii',0,4)!=='RIFF'||
       data.readUInt32LE(4)+8!==data.length||data.toString('ascii',8,12)!=='WEBP'||
@@ -79,7 +79,7 @@ function executable(){
   return candidates.find(existsSync)||'chromium';
 }
 
-async function capture(files){
+export async function capture(files,dimensions=frames,entry='tests/cover.html?export'){
   const results=new Map(),token=randomUUID(),profile=mkdtempSync(join(tmpdir(),'falcon-title-'));
   const {promise,resolve:done,reject:fail}=Promise.withResolvers();
   let host,browser,timer;
@@ -98,7 +98,7 @@ async function capture(files){
     if(req.method!=='POST'||!path.startsWith('capture/'))return finish(404);
     if(req.headers.origin!=='http://'+host||req.headers['x-capture']!==token)return finish(403);
     const name=path.slice(8);
-    if(!frames.has(name)&&name!=='error')return finish(404);
+    if(!dimensions.has(name)&&name!=='error')return finish(404);
     const size=Number(req.headers['content-length']);
     if(!(size>0&&size<=16*1024*1024))return finish(413);
     try{
@@ -106,11 +106,11 @@ async function capture(files){
       for await(const chunk of req)chunks.push(chunk);
       const data=Buffer.concat(chunks);
       if(name==='error')throw Error(data.toString().slice(0,800));
-      verifyFrame(name,data);
+      verifyFrame(name,data,dimensions);
       results.set(name,data);
       console.log('Captured '+name+' ('+data.length+' bytes)');
       finish(200);
-      if(results.size===frames.size)done();
+      if(results.size===dimensions.size)done();
     }catch(error){finish(400);fail(error)}
   });
   const cancel=()=>fail(Error('Capture interrupted'));
@@ -123,11 +123,11 @@ async function capture(files){
       '--headless=new','--no-first-run','--no-default-browser-check','--disable-sync',
       '--disable-background-networking','--disable-component-update','--mute-audio',
       '--force-device-scale-factor=1','--force-color-profile=srgb','--user-data-dir='+profile,
-      'http://'+host+'/tests/cover.html?export#'+token
+      'http://'+host+'/'+entry+'#'+token
     ],{stdio:'ignore'});
     browser.once('error',()=>fail(Error('Cannot launch Chrome or Chromium. Set CHROME_BIN to its executable.')));
-    browser.once('exit',()=>fail(Error('The browser closed before all three title frames were rendered.')));
-    timer=setTimeout(()=>fail(Error('Title capture timed out. Check WebGL 2 availability.')),300000);
+    browser.once('exit',()=>fail(Error('The browser closed before all frames were rendered.')));
+    timer=setTimeout(()=>fail(Error('Frame capture timed out. Check WebGL 2 availability.')),300000);
     await promise;
     return results;
   }finally{
@@ -147,7 +147,7 @@ async function capture(files){
   }
 }
 
-function install(path,bytes){
+export function install(path,bytes){
   const tmp=path+'.'+randomUUID()+'.tmp';
   try{
     writeFileSync(tmp,bytes,{flag:'wx'});

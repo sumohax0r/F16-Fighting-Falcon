@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {controls} from '../dist/inputs.js';
+import {controls,flightBindings} from '../dist/inputs.js';
+import {holdEject} from '../dist/rescue.js';
+import {menuPresses,moveMenu} from '../dist/pad-menu.js';
+import {toggleStrikeView} from '../dist/strike-optics.js';
+import {attach} from '../dist/payload.js';
+import {missions,sortie,tick} from '../dist/missions.js';
 import {drawHud} from '../dist/hud.js';
 import {Flight} from '../dist/flight.js';
 import {PerspectiveCamera} from '../dist/three.module.js';
 
 const noop=()=>{};
-function handset(t,api={}){
+function handset(t,api={},bindings){
   for(const key of ['window','document','innerWidth','innerHeight']){
     const previous=Object.getOwnPropertyDescriptor(globalThis,key);
     t.after(()=>{if(previous)Object.defineProperty(globalThis,key,previous);else delete globalThis[key]});
@@ -26,8 +31,8 @@ function handset(t,api={}){
     return map.get(id);
   }
   const throttle=get('[data-act=burner]'),brake=get('[data-act=brake]'),gear=get('[data-tap=gear]');
-  const held=[throttle,brake,get('chuteBrake'),get('cutChute')];
-  held.forEach((b,i)=>b.dataset={act:['burner','brake','chuteBrake','cutChute'][i]});
+  const held=[throttle,brake,get('chuteBrake'),get('cutChute'),get('eject')];
+  held.forEach((b,i)=>b.dataset={act:['burner','brake','chuteBrake','cutChute','eject'][i]});
   globalThis.document={getElementById:get,querySelector:get,
     querySelectorAll:s=>held.filter(b=>s==='[data-act]'||b.classList.contains('active'))};
   globalThis.window=Object.assign(new EventTarget(),{setTimeout,clearTimeout,DeviceOrientationEvent:{}});
@@ -42,11 +47,23 @@ function handset(t,api={}){
   get('pause').parentElement={getBoundingClientRect:()=>({width:209,height:42})};
   const stick=get('stick');
   stick.getBoundingClientRect=()=>({left:70,top:200,width:120,height:120});
-  const input=controls({toast:noop,...api},{touch:true,invert:true});
+  const input=controls({toast:noop,...api},{touch:true,invert:true,bindings});
   input.set(true);
   const finger=(pointerId,clientX,clientY)=>({pointerType:'touch',pointerId,currentTarget:stick,clientX,clientY,preventDefault:noop});
   return {get,input,gear,throttle,brake,stick,finger,reads:()=>reads};
 }
+
+test('flight shortcuts support digits and letters while reserving safety and chat keys',t=>{
+  const bindings=flightBindings({Q:'1',C:'V',N:'T',J:'E'});
+  assert.equal(bindings.N,'N');assert.equal(bindings.J,'J');
+  assert.deepEqual(flightBindings({G:'C'}),flightBindings());
+  let cycle=0,weapon=0;
+  handset(t,{cycle:()=>cycle++,weapon:()=>weapon++},bindings);
+  for(const code of ['Digit1','KeyV','KeyC','KeyQ']){
+    for(const type of ['keydown','keyup'])window.dispatchEvent(Object.assign(new Event(type),{code}));
+  }
+  assert.deepEqual([weapon,cycle],[1,1]);
+});
 
 test('a fresh hold after opening is required to cut, and normal flight keeps its bindings',t=>{
   let sensors=0;
@@ -112,6 +129,74 @@ test('canopy holds work alongside the stick, cancel on lost capture, and release
   assert.ok(!input.poll(r).cutChute&&get('canopyControls').hidden);
   assert.equal(input.poll().roll,0);
   assert.equal(input.poll().bounds.columns,172);
+});
+
+test('touch and pad ejection use the flight timer, cancel on release and require fresh input',t=>{
+  const original=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  const pad={connected:true,mapping:'standard',axes:[],buttons:Array.from({length:16},()=>({pressed:false}))};
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{getGamepads:()=>[pad]}});
+  t.after(()=>Object.defineProperty(globalThis,'navigator',original));
+  let weapons=0;
+  const {input,get,finger}=handset(t,{weapon:()=>weapons++});
+  const ground=()=>35,m={},f=new Flight({pos:[400,485,2200],speed:205,throttle:.55},ground,noop);
+  const step=dt=>holdEject(f,m,input.poll(),dt,ground);
+  const eject=get('eject');
+  eject.onpointerdown(finger(3));step(.625);assert.equal(m.ejectProgress,.5);
+  eject.onpointercancel(finger(3));step(.7);assert.equal(m.ejectProgress,0);
+  eject.onpointerdown(finger(4));eject.onlostpointercapture(finger(4));assert.ok(!input.poll().ejectHeld);
+  pad.buttons[14].pressed=true;input.poll();input.poll();assert.equal(weapons,1);
+  pad.buttons[4].pressed=true;step(2);assert.equal(m.ejectProgress,0);
+  pad.buttons[5].pressed=true;step(.3);assert.ok(m.ejectProgress>0);
+  window.dispatchEvent(new Event('blur'));step(2);assert.equal(m.ejectProgress,0);
+  pad.buttons[4].pressed=pad.buttons[5].pressed=false;step(.1);
+  pad.buttons[4].pressed=pad.buttons[5].pressed=true;step(.6);
+  pad.connected=false;step(.1);pad.connected=true;step(2);
+  assert.equal(m.ejectProgress,0);
+  eject.onpointerdown(finger(5));assert.equal(step(1.25).status,'descending');
+  assert.ok(!input.poll(m.rescue).ejectHeld);
+  m.rescue.deploy=1;
+  assert.ok(!input.poll(m.rescue).cutChute);
+});
+
+test('D-pad left cycles mixed stores and toggles optics once per press',t=>{
+  const original=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  const pad={connected:true,mapping:'standard',axes:[],buttons:[]};
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{getGamepads:()=>[pad]}});
+  t.after(()=>Object.defineProperty(globalThis,'navigator',original));
+  const ground=()=>-180,f=new Flight(missions[0].start,ground,noop),m=sortie(0,{});
+  attach(f,m,{outer:'bombLaser'});
+  tick(f,m,0,noop,noop,ground);
+  const {input}=handset(t,{weapon:()=>{if(!toggleStrikeView(m))m.chooseWeapon=true}});
+  const press=()=>{
+    pad.buttons[14]={pressed:false};input.poll();
+    pad.buttons[14].pressed=true;input.poll();input.poll();
+  };
+  press();tick(f,m,1/60,noop,noop,ground);assert.ok(m.freeAim&&m.air);
+  press();tick(f,m,1/60,noop,noop,ground);assert.ok(m.freeAim&&!m.air);
+  m.strike={optics:true};
+  press();assert.equal(m.strike.pilotView,true);
+  press();assert.equal(m.strike.pilotView,false);
+});
+
+test('gamepad menus move, adjust, activate and back once per press',t=>{
+  handset(t);
+  const events=[],press=menuPresses(),pad={buttons:[]};
+  const item=id=>({id,dataset:{},closest:()=>null,getClientRects:()=>[{}],scrollIntoView:noop,
+    focus(){document.activeElement=this},click(){events.push(id)}});
+  const items=[item('settings'),item('fly'),Object.assign(item('view'),{tagName:'SELECT',selectedIndex:0,
+    options:[{},{disabled:true},{}],dispatchEvent:e=>events.push(e.type)})];
+  const root={querySelectorAll:()=>items};
+  const old=globalThis.getComputedStyle;
+  globalThis.getComputedStyle=()=>({visibility:'visible'});
+  t.after(()=>{if(old)globalThis.getComputedStyle=old;else delete globalThis.getComputedStyle});
+  for(const i of [13,0,13,15,1]){
+    pad.buttons[i]={pressed:true};
+    moveMenu(root,press(pad),()=>events.push('back'));
+    assert.equal(press(pad),undefined);
+    pad.buttons[i].pressed=false;press(pad);
+  }
+  assert.equal(items[2].selectedIndex,2);
+  assert.deepEqual(events,['fly','input','change','back']);
 });
 
 test('the controller gear button must be released before cutting and after recovery',t=>{

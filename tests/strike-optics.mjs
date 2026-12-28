@@ -186,3 +186,27 @@ test('the distant sensor grid is resident, registered to the target and invisibl
     assert.deepEqual(land.position,position(0,0,0));
   }
 });
+
+test('all pod lessons show a prominent countdown before green, with a distinct first-lesson queue',()=>{
+  const {f,m,s}=run();
+  m.inset={x:100,y:20,size:240};
+  s.frame={point:position(),range:3000,span:120};
+  m.aim=1;
+  const labels=[];
+  const ctx=new Proxy({fillText:t=>labels.push(t)},{get:(obj,k)=>obj[k]??(()=>{})});
+  function banner(){
+    labels.length=0;
+    drawStrikeOptics(ctx,440,320,f,m,{},true);
+    return labels.find(t=>t.includes('  ·  '));
+  }
+  for(const [id,window] of [[9,.35],[10,1.45],[11,.64]]){
+    m.id=id;s.window=window;s.releaseIn=window+3.5;
+    assert.equal(banner(),'GET READY  ·  3.5 s');
+    assert.ok(!labels.includes('RELEASE NOW'));
+  }
+  m.id=9;s.window=.35;s.releaseIn=.65;s.canQueue=true;
+  assert.equal(banner(),'QUEUE NOW  ·  0.3 s');
+  assert.ok(labels.includes('Tap Release'));
+  s.queued=true;
+  assert.equal(banner(),'QUEUED  ·  KEEP CENTERED');
+});

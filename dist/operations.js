@@ -4,14 +4,15 @@
 import {contact,droneImpact} from './contact.js';
 import {damageReporter} from './ga-damage.js';
 import {difficultyTier,pilotSkill} from './difficulty.js';
-import {survey,weaponRail,missileSpec,spreadRocket} from './payload.js';
+import {advanceLock} from './seeker.js';
+import {survey,weaponRail,weaponSide,missileSpec,spreadRocket} from './payload.js';
 import {spendWeapon} from './reload.js';
 import {weaponReleased,weaponResolved} from './ga-combat.js';
-import {releaseCue,separate,flyBomb,sail} from './drops.js';
-import {splash,waterContact} from './impact-surface.js';
+import {releaseCue,separate,flyBomb,sail,laserCue} from './drops.js';
+import {splash,waterContact,traceObstacle} from './impact-surface.js';
 import {along,direction,length,navigate,bendAhead,nearest} from './pass.js';
 import * as T from './three.module.js';
-import {clamp,position,FT,NM,RAD} from './flight.js';
+import {clamp,position,FT,NM,rangeLabel,RAD} from './flight.js';
 const {sin,cos,atan2,round,min,max,hypot}=Math;
 const ray=position(),sample=position(),dir=position(),ahead=position(),zAxis=position(0,0,-1);
 const rot=new T.Euler(0,0,0,'YXZ'),axis=position(1,0,0),q=new T.Quaternion();
@@ -33,7 +34,7 @@ function climbLine(station,preview=false){
 // sides of the ridge. Follow the navigable channel through both receivers.
 const reconRoute=[[-13900,98,-9700],[-10100,104,-11650],[-6600,460,-12000],
   [-4900,312,-13100],[-3570,135,-17150],[-1520,135,-19940],[-970,135,-22200]];
-const nm=d=>(d/NM).toFixed(1)+' NM';
+const nm=rangeLabel;
 const remaining=(t,d)=>Math.max(0,d-t).toFixed(1)+' s';
 export function prepareOperation(m){
   Object.assign(m,{rotation:new T.Quaternion(),shots:0,rockets:[],blast:null,blastAge:Infinity,exposure:0,
@@ -83,9 +84,9 @@ function radar(f,m,dt,ceiling,play){
   m.code=exposed?'RADAR '+round(m.exposure*100)+'%':'MASKED';
   return !exposed;
 }
-export function aimAt(f,m,dt,ok,duration,play){
+export function aimAt(f,m,dt,ok,duration,play,loss){
   const before=m.aim;
-  m.aim=clamp(m.aim+dt*(ok?1/duration:-1.22));
+  m.aim=advanceLock(before,dt,ok,duration,loss);
   m.ready=ok&&m.aim>=1;
   if(before<1&&m.ready)play('locked');
 }
@@ -101,11 +102,12 @@ const launchAssist=[
 export function launch(f,m,air,play){
   const key=air?'missiles':'bombs',left=m.loadout?.[key]??((m.id===5?4:2)-m.shots);
   if(left<=0)return;
-  const side=left%2?-1:1;
   const rail=m.loadout?weaponRail(m.loadout,air):!air||m.id===5&&left<=2?'outer':'tip';
+  const side=m.loadout?weaponSide(m.loadout,rail):left%2?-1:1;
   const outer=rail==='outer';
   const store=m.loadout?.[rail]??(air?'missile':'bomb');
-  const offset=!air||store==='rocketPod'?[3.51,-.533,1.241]:outer?[3.51,-.374,1.13]:[4.901,.028,1.13];
+  const offset=rail==='inner'?[2.158,air?-.416:-.581,.128]:
+    !air||store==='rocketPod'?[3.51,-.533,1.241]:outer?[3.51,-.374,1.13]:[4.901,.028,1.13];
   const rot=q.setFromAxisAngle(axis,f.aoa).premultiply(f.rot);
   const pos=position(side*offset[0],offset[1],offset[2]).applyQuaternion(rot).add(f.pos);
   const shot={pos,rot:rot.clone(),age:0,origin:pos.clone(),side,store,serial:m.shots+1};
@@ -124,11 +126,12 @@ export function launch(f,m,air,play){
   }
   if(m.loadout)spendWeapon(m.loadout,key,f.time);
   weaponReleased(m,shot);
+  if(air){m.code='AWAY';m.aim=0}
   m.shots++;m.ready=false;m.button='';play(air?'missile':'storeRelease');
 }
 // Game projectiles get one pass. Resolve contact between consecutive
 // positions so the same crossing counts at 30, 60 and 240 Hz.
-const drift=position(),goal=position(),sweep=position(),steer=position();
+const drift=position(),goal=position(),sweep=position(),steer=position(),segmentStart=position();
 export function flyMissile(f,m,dt,ground){
   const shot=m.rockets[0];
   if(shot.result||dt<=0)return shot.result;
@@ -136,7 +139,7 @@ export function flyMissile(f,m,dt,ground){
   const first=shot.age===0;
   shot.age+=dt;
   const spec=missileSpec(shot.store);
-  const speed=shot.launchSpeed+spec.boost*clamp(shot.age*1.61);
+  const speed=shot.launchSpeed+spec.boost*clamp(shot.age*(spec.ramp??1.61));
   const step=dt*speed;
   drift.subVectors(m.target,previous);
   ray.subVectors(previous,pos);
@@ -169,10 +172,15 @@ export function flyMissile(f,m,dt,ground){
   const fraction=clamp(-ray.dot(sweep)/max(1e-10,sweep.lengthSq()));
   const separation=ray.addScaledVector(sweep,fraction).lengthSq();
   previous.copy(m.target);
+  segmentStart.copy(pos);
   pos.addScaledVector(dir,step);
+  const wall=m.sandbox&&traceObstacle(segmentStart,pos);
   const surface=max(0,ground(pos.x,pos.z));
   const radius=shot.store==='rocketPod'?4:m.id===5?8:7;
-  if(pos.y>surface&&separation<radius**2)shot.result='hit';
+  if(wall&&(separation>=radius**2||segmentStart.distanceToSquared(wall)<=(fraction*step)**2)){
+    pos.copy(wall);shot.object=wall.kind;shot.groundHit=true;shot.result='miss';
+    m.burst=pos.clone();m.burstTime=f.time;m.burstWater=m.bombMiss=false;m.burstGround=true;
+  }else if(pos.y>surface&&separation<radius**2)shot.result='hit';
   else if(pos.y<=surface||shot.age>spec.guidedLife||shot.arc>1.48||goal.subVectors(m.target,pos).dot(dir)<=0||
           (shot.age>.48&&goal.dot(sweep)>=0)){
     if(pos.y<=surface){pos.y=surface;shot.groundHit=true}
@@ -184,7 +192,7 @@ export function flyMissile(f,m,dt,ground){
     m.burstTime=f.time;m.burstGround=!!shot.groundHit;m.bombMiss=false;shot.result='miss';
   }
   if(shot.result)weaponResolved(m,shot,shot.result==='hit',
-    shot.result==='hit'?(m.id===5?'drone':'aircraft'):shot.groundHit?(m.burstWater?'water':'terrain'):'none');
+    shot.result==='hit'?(m.id===5?'drone':'aircraft'):shot.object||(shot.groundHit?(m.burstWater?'water':'terrain'):'none'));
   return shot.result;
 }
 export {flyBomb};
@@ -474,9 +482,13 @@ function recon(f,m,dt,play,toast,ground){
       m.text='Descend below 650 ft over water';m.ratio=.52;
       if(left<1050){
         m.target=m.path[++m.index];play('gate');
-        transmit(m,f,'Point at relay A with wings level. Upload starts automatically.',5);
+        if(!low||!overSea)transmit(m,f,'Sato · Descend over the water. Stay below 650 feet to send the photo.');
       }
       return;
+    }
+    if(m.index===4&&!m.relayBriefed&&low&&overSea){
+      m.relayBriefed=true;
+      transmit(m,f,'Point at relay A with wings level. Upload starts automatically.',5);
     }
     if(m.index===6){
       m.text=low?'Fly low to exit  ·  '+nm(left):'Exit below 650 ft';
@@ -572,7 +584,7 @@ function offshore(f,m,dt,play,toast,ground){
   const lower=second?1650:900,upper=second?2300:1600;
   if(!m.bomb){
     if(!m.armed){m.text='Press Arm  ·  '+band+' ft';m.code='SAFE';return}
-    releaseCue(f,m,play,alt>=lower&&alt<=upper?'':(alt<lower?'Climb':'Descend')+' to '+band+' ft');
+    releaseCue(f,m,play,alt>=lower&&alt<=upper?'':(alt<lower?'Climb':'Descend')+' to '+band+' ft',dt);
     m.ratio=base+.14+.14*m.aim;
     if(!m.announced&&m.drop.aligned&&m.drop.seconds<10&&m.drop.seconds>4){
       m.announced=true;
@@ -588,13 +600,14 @@ function offshore(f,m,dt,play,toast,ground){
     m.ratio=base+.28+.22*clamp(b.age/b.time);
     m.text=b.blind?'Guidance lost':b.lost>.3?'Turn back to restore guidance':
       (b.time-b.age<2?'Bomb away':'Keep ship ahead')+'  ·  '+remaining(b.age,b.time);
+    laserCue(m,b);
     if(result==='miss'){
       m.failedDrop=(b.blind?'Guidance lost. ':'Missed the ship. ')+'Keep the marked ship ahead until impact.';
       m.bomb=null;m.sensor=m.burst;m.code='MISS';m.text='Missed the ship';
     }else if(result==='hit'){
       const ship=m.ships[m.index];ship.disabled=true;ship.hitTime=f.time;
       damageReporter(m)?.('ship');
-      m.blast=b.pos.clone();m.groundBlast=true;m.blastAge=0;m.bomb=null;m.aim=0;
+      m.blastStore=b.store;m.blast=b.pos.clone();m.groundBlast=true;m.blastAge=0;m.bomb=null;m.aim=0;
       m.sensor=m.blast;m.target=m.path[++m.index]||null;
       if(m.index===1){
         m.phase=0;m.armed=false;m.announced=false;m.ratio=.5;

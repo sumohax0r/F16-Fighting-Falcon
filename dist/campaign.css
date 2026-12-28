@@ -8,12 +8,28 @@
 #shade.dispatch #content .missionScroll .sortie{min-height:clamp(35px,5.12vh,78px);padding:.27em .68em;gap:.68em;width:100%;font-size:clamp(17px,min(1.69vw,2.88vh),36px)}
 .missionScroll .sortie .icon{width:1.02em;height:1.02em}
 #shade.dispatch .roster .training{margin:.7em 0}
-#shade.dispatch .highlight{align-self:flex-end;max-width:39vw;margin-bottom:3vh}
+#shade.dispatch .highlight{
+  align-self:flex-end;max-width:39vw;max-height:100%;overflow:auto;padding:1em 1.3em;
+  background:linear-gradient(110deg,#031220e6,#061726b8);border-left:2px solid #dfecff52;
+}
+#shade.dispatch .highlight .eyebrow{margin-top:0}
+#shade.dispatch #openBrief{width:100%;gap:.5em;padding-inline:.6em}
+#shade.dispatch #content .sortie{justify-content:flex-start;text-align:left}
+#shade.dispatch #content .sortie[aria-pressed=false]:hover{color:white;background:#112d46e6}
+.sortieMeta{display:none}
+@media (max-aspect-ratio:9/10), (max-width:600px), (max-height:620px), (max-width:1024px) and (pointer:coarse) and (orientation:portrait){
+  #shade.dispatch .highlight{display:none}
+  #shade.dispatch .operationGrid{display:flex;flex:1;min-height:0;align-items:stretch}
+  #shade.dispatch .roster{width:100%;display:flex;flex-direction:column}
+  #shade.dispatch #content .missionScroll .sortie[aria-pressed=false]:not(:hover){background:#061522cc}
+  #shade.dispatch #content .missionScroll .sortie{line-height:1.14;min-height:50px;font-size:18px}
+  .sortieMeta{display:block;font:600 14px/1.16 Raj,sans-serif;text-transform:none;letter-spacing:0;margin-top:2px}
+}
 #shade.dispatch .highlight .pilotGoal{margin-bottom:1.4em}
 #shade.plan .missionPlan{list-style:none;display:grid;padding:0;margin:1em 0;gap:.65em}
 .missionPlan li{display:grid;grid-template-columns:5.6em 1fr;gap:.65em;line-height:1.32;color:#deebf5}
 .missionPlan strong{color:var(--accent);font:600 1em/1.35 Cond,sans-serif;letter-spacing:.04em;text-transform:uppercase}
-#shade.plan .flightLesson{border-left:2px solid var(--accent);padding-left:.8em}
+#shade.plan #content .sortieBrief .flightLesson{border-left:2px solid var(--accent);padding-left:.8em;font-size:1em;color:white}
 #shade.plan .flightFacts{gap:4px}
 #shade.plan .flightFacts strong{font-size:clamp(17px,1.65vw,30px)}
 #shade.plan .flightFacts>div+div{padding-left:.85em}
@@ -40,18 +56,12 @@
  #shade.plan #content .briefSetup .icon{flex:none}
 
 }
-#shade.handoff{align-items:end;justify-items:start;background:linear-gradient(90deg,#010b16bf,transparent 66%),linear-gradient(0deg,#030c17dd,transparent 54%);backdrop-filter:none;padding:0}
-#shade.handoff #panel{width:min(535px,45vw);margin:0 0 max(5vh,env(safe-area-inset-bottom)) max(var(--pad),env(safe-area-inset-left));padding:0;background:none;border:none;box-shadow:none;max-height:86%;overflow-y:auto}
-.handoff #panelHeading{position:absolute;clip-path:inset(100%)}
-.handoff #close{position:fixed;right:max(var(--pad),env(safe-area-inset-right));top:max(3vh,env(safe-area-inset-top));background:#041522bb}
-.handoff #content{margin:0}
-#readyFlight{text-shadow:0 2px 7px #0008}
-#readyFlight h3{font:700 clamp(37px,4.4vw,86px)/.95 Cond,sans-serif;margin:0;color:white;text-transform:uppercase}
-#content #readyFlight p{font:600 clamp(18px,1.5vw,28px)/1.28 Raj,sans-serif;color:white;margin:.8em 0}
-#readyFlight .entryControls{font:600 clamp(15px,1.2vw,23px)/1.25 Raj,sans-serif;color:#cdecff}
-#readyFlight .bevel{margin:1.2em 0 .4em;width:min(100%,380px)}
-#readyFlight .entryClock{font:600 1em Raj,sans-serif;color:#d8e0ec;letter-spacing:.045em}
-body:has(#shade.handoff:not([hidden])) #flight{visibility:hidden}
+#takeoffClock{
+ position:fixed;left:50%;top:30%;transform:translate(-50%,-50%);z-index:10;
+ padding:.35em .85em;border-radius:3px;background:#09192add;color:white;
+ font:700 clamp(20px,3.2vmin,36px) Cond,sans-serif;letter-spacing:.05em;
+ text-transform:uppercase;white-space:nowrap;pointer-events:none
+}
 #flight.recovering>:not(.flightbar,#touch,.battleResult,#canopyControls),#flight.recovering .flightbar button:not(#pause),
 #flight.recovering #touch>:not(#stick),#flight.imaging #touch>:not(#stick),#flight.imaging #fuelReadout{display:none!important}
 body.touchDevice #flight:is(.recovering,.imaging) #stick{display:grid!important}
@@ -95,21 +105,18 @@ body.touchDevice #canopyControls:not(.gamepad) kbd{display:none}
  #shade.dispatch .roster{width:100%;align-self:stretch}
  #shade.dispatch .operationGrid{height:100%;flex:1}
  #shade.plan .pilotGoal{order:2}
- #shade.handoff #panel{width:auto;margin:0 max(6vw,env(safe-area-inset-left)) max(5vh,env(safe-area-inset-bottom))}
- #shade.handoff{background:linear-gradient(0deg,#030b16f5 8%,#040f21cc 42%,transparent 80%)}
 }
 @media(max-height:615px) and (min-aspect-ratio:9/10){
- #shade.dispatch .roster{width:clamp(310px,57vw,590px);align-self:stretch}
+ #shade.dispatch .roster{width:100%;align-self:stretch}
  #shade.dispatch .roster h3{font-size:26px}
  #shade.dispatch .roster .pilotCareer{margin:.25em 0 .6em}
  #shade.dispatch .roster>.eyebrow{margin:3px 0}
  .missionScroll{display:grid;grid-template-columns:1fr 1fr;gap:0 6px}
- #shade.dispatch #content .missionScroll .sortie{font-size:clamp(14px,2.05vw,19px);min-height:42px;padding:.3em;gap:.3em}
+ #shade.dispatch #content .missionScroll .sortie{font-size:clamp(16px,2.05vw,19px);min-height:46px;padding:.3em;gap:.3em}
  #shade.dispatch .roster .training{margin:.3em .5em}
- #shade.handoff #panel{width:56vw;max-height:94%;margin-bottom:3vh}
- .handoff .eyebrow{margin:.5em 0}
- #content #readyFlight p{font-size:16px}
- #readyFlight .bevel{font-size:19px;min-height:40px;margin-top:.65em}
+}
+@media(max-width:550px){
+ .missionScroll{grid-template-columns:1fr}
 }
 
 #ejectHold{
@@ -125,3 +132,26 @@ body.touchDevice #canopyControls:not(.gamepad) kbd{display:none}
 #ejectHold progress::-webkit-progress-bar{background:transparent}
 #ejectHold progress::-webkit-progress-value{background:#ff995d}
 #ejectHold progress::-moz-progress-bar{background:#ff995d}
+
+/* Put the spotter above the monitor's release bar, clear of the crosshair. */
+#flight.imaging #orders.sensorCall{top:16%;bottom:auto;max-width:min(58%,44em);pointer-events:none}
+#captionSample{margin:.75em auto;padding:.55em .8em;width:fit-content;max-width:100%;font:600 16px/1.25 Raj,sans-serif;text-transform:none;letter-spacing:0;background:#081728d9}
+#captionSample b{color:#83cafa;text-transform:uppercase;margin-right:.4em}
+#warningGuide{border:0;padding:0;margin:1em 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+#warningGuide legend{padding:0 0 .6em;font:600 1.1em Cond,sans-serif;letter-spacing:.06em;text-transform:uppercase}
+#warningGuide button{min-height:54px;justify-content:flex-start;gap:10px;font:600 clamp(15px,1.2vw,24px)/1.15 Barlow,sans-serif;text-align:left;padding:.65em;border-radius:0}
+#warningGuide small{display:block;font-size:.88em;color:#b5ccde;margin-top:.3em}
+#warningGuide .icon{flex:none}
+#warningGuide button:active{border-color:var(--accent)}
+#shade #guide .keys select[data-shortcut]{min-width:70px;max-width:none;min-height:35px;padding:4px 9px;color:var(--accent);border:1px solid #fff5;background-color:#051523;justify-content:space-between}
+#guide #resetKeys{font-size:.95em;padding:8px 13px;min-height:38px;background:#132d40}
+@media(max-width:490px){#warningGuide{grid-template-columns:1fr}}
+body:is([data-readability="1"],[data-readability="2"]) :is(#captionSample,#flight #orders){background:#000;color:white;box-shadow:0 0 0 1px #b4d7eb66}
+body[data-readability="2"] #captionSample,body[data-readability="2"] #flight #orders span{font-size:clamp(16px,min(1.62vw,2.8vh),26px)}
+@media(max-height:540px),(max-width:720px){
+  body[data-readability="2"] #flight #orders span{font-size:14px;line-height:1.15}
+}
+@media(max-height:540px),(max-width:720px){
+  #flight.imaging #orders.sensorCall{top:17%;max-width:52%;padding:4px 7px;line-height:1.15}
+  #flight.imaging #orders.sensorCall span{font-size:12px}
+}

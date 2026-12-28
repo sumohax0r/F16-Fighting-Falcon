@@ -1,33 +1,68 @@
 # F-16 Fighting Falcon
 
-[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.3](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
+[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.5](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
 
-F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and WebGL 2. Chase drones through glacier canyons, fly low over the sea on strike missions, or dogfight with up to 10 players. Dynamic weather, customizable loadouts, and a detailed cockpit bring the jet to life on desktop and mobile.
+F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and WebGL 2. Protect an airlift, thread a glacial gorge, strike a moving ship at night or dogfight with up to 10 players. Dynamic weather, customizable loadouts, and a detailed cockpit bring the jet to life on desktop and mobile.
 
 [![An F-16 banking over a turquoise fjord between mountain peaks](dist/falcon-social.jpg)](https://f16.martysullens.com/)
 
 ## Pick your flight
 
-- **Free Flight** lets you launch from a carrier, practice landings, or climb above a thunderstorm. Turn on AI interceptors and ground targets when you want a fight.
-- **Missions** range from breaking the sound barrier to tracking a drone through Glacier Pass, photographing a target below radar, and striking ships offshore.
-- **Multiplayer** supports cooperative flights against AI and red-versus-blue matches. Host a public room or invite friends to a private one.
-- **Loadout** lets you trade agility for fuel and firepower. Choose a preset or fit individual stations with missiles, bombs, and external tanks.
+- **Story Mode** follows Falcon One through [The Ninth Channel](docs/THE-NINTH-CHANNEL.md). Over four days and 15 chapters, trace false radio clearances across three countries and defend the witnesses to a ferry disaster. Each first clear saves the outcome in this browser. Revisit completed chapters and scenes without changing that history.
+- **Missions** has [seven standalone sorties](docs/SORTIES.md) with separate crews and objectives. Fly the bomb run yourself in Breakwater, defend two bombers in Night Shift or intercept incoming missiles in Dead Air. Play in any order. These flights have no effect on story progress.
+- **Free Flight** includes a tropical coast, a desert canyon, a forest valley, a glacier and three cities. Start at Port Alder to fly between towers. Fast passes can shatter windows. Watch for treetops and power lines. See [collision coverage](docs/COLLISION.md).
+- **Multiplayer** supports Co-op vs AI, Red vs Blue base defense, Team Dogfight and King of the Hill. Dogfight ends at five kills. Hold the hill uncontested for 60 seconds to win. Host a public room or invite friends to a private one.
+- **Loadout** lets you trade agility for fuel and firepower. Fit missiles on all three station pairs for six rounds, or replace the inner tanks with bombs for four drops. The inner stations also accept a jammer or survey pod. Rocket pods use the outer stations. Six paint schemes change your local aircraft. Required mission equipment appears in the hangar without replacing your saved Free Flight choices.
 
-Choose **Easy**, **Medium**, **Hard** or **Certain Death** in **Settings → Flight**, Free Flight, or the Visual Contact and Glacier Pursuit briefings. The choice carries over to your next solo flight. Co-op hosts set their own difficulty before launch. Medium is the default. In Free Flight and co-op, Easy gives you a wider lock window and slower enemy reactions. Higher levels give you less time to line up a shot or dodge a launch. PvP uses the same rules for both teams.
+Choose **Easy**, **Medium**, **Hard** or **Certain Death** in **Settings → Flight**, Free Flight, or a mission briefing. The choice carries over to your next solo flight. Co-op hosts set their own difficulty before launch. Medium is the default. In Free Flight and co-op, Easy gives you a wider lock window and slower enemy reactions. Higher levels give you less time to line up a shot or dodge a launch. PvP uses the same rules for both teams.
+
+### Graphics and frame rate
+
+**Settings → Graphics** defaults to **Auto** with native resolution. On a new display setup, Auto warms up the renderer and tests a short flight on Ultra. It steps down one preset at a time until the GPU can sustain 50 FPS (20 ms per frame). A few slower frames won't drop a preset. Browsers without GPU timing support use measured frame intervals. Slower devices can fall back to a 30 FPS budget.
+
+This browser remembers successful results for up to seven days, separately for different display sizes, pixel densities and resolution settings. Auto checks for sustained slowdowns and recovery in flight. The menu never changes the saved recommendation. Use **Flight frame rate** to set a separate FPS cap.
+
+| Profile | Rendering features |
+| --- | --- |
+| Ultra Low | Reduced scenery resolution, simple shading and fewer cloud samples |
+| Low | Sharper scenery, more foliage and texture filtering |
+| Medium | Local sun shadows, light shafts, bloom and spatial edge smoothing |
+| High | Longer shadows, temporal anti-aliasing, terrain reflections on water and cockpit reflections |
+| Ultra | Three shadow cascades, more detailed clouds, close-range rock relief and the highest reflection quality |
+
+Select a profile to hold its effects fixed. Adaptive scenery and adaptive clouds can still adjust their own resolution independently. Native resolution keeps the aircraft and instruments at display resolution up to the 4K limit. Use **~** to check frame timing and, on desktop, the active profile.
+
+### City flights
+
+Choose **Port Alder**, **Summit City** or **Solana** as the Free Flight starting point. Fly out from the towers along the main roads to see suburban courts, longer country drives and working yards. Fast passes can shatter windows. Leave room for balconies and rooftop equipment.
+
+Select a weapon with **Q** and hold **Space** through release to follow the impact. Missiles can strike a facade before reaching a target behind it. A bomb can bring down several buildings. Houses, detached farm buildings and parked cars can be destroyed separately. Rewind to before the impact in replay to see the original street again.
 
 ### Fuel and return flights
 
 The fuel readout estimates remaining time at your current power. A clean jet has about 9 minutes 23 seconds at 60% throttle or 1 minute 40 seconds in continuous afterburner. Hard turns burn more. Press **J** to shed external tanks and the fuel still in them. **R** reloads weapons in Free Flight without refilling the tanks.
 
-Press **N** or tap the fuel readout to mark a refueling stop. Follow the waypoint and stop on pavement or the carrier landing strip with gear down for five seconds. In team matches Blue uses the airport and Red uses the carrier. A diversion preserves your previous map waypoint. Enemy pilots also have to return for fuel and weapons, and can be intercepted on the way back.
+For a quick introduction to air refueling, choose **Tanker rendezvous** on the Free Flight start menu. Hold **B** until you slow to about **292 kt**, then release. Approach from behind with gear up, match heading and speed, and hold steady. Formation assist closes the last gap. Watch the boom lower and the fuel counter climb. Steer away, brake, change power or press **N** to break contact. Tankers refill only the tanks still on your jet.
 
-Fly with a keyboard, mouse, gamepad, or touch controls. On supported phones, switch from the virtual stick to tilt steering.
+In Free Flight and multiplayer, press **N** or tap the fuel readout while airborne to track a passing Atlas tanker. You can also select one on the map. The navigation cue leads the moving aircraft. Press **N** again before joining for a ground stop, then once more to restore your previous waypoint. Stop on the runway or carrier landing strip with gear down for five seconds to refuel and rearm. In team matches Blue uses the airport and Red uses the carrier.
+
+Free Flight fighters and multiplayer interceptors need fuel and missiles too. The lead fighter breaks pursuit after 90 seconds or 27 km of chasing, whichever comes first. Other interceptors stagger their returns. Low fuel or an empty rack can send them home earlier. You can intercept a returning fighter before it lands, or use that time to refuel yourself.
+
+### Flight controls and warnings
+
+Fly with a keyboard, mouse, gamepad, or touch controls. On supported phones, switch from the virtual stick to tilt steering. On a standard gamepad, press **D-pad left** to change weapons and hold **LB + RB** together to eject. On touchscreens, hold **Eject**. Release early to cancel.
+
+In **Settings → Controls → Keyboard**, you can reassign gear, camera, weapon selection, HUD, reload, tank release and refueling route. **Reset keys** restores the defaults. The keyboard instructions below use the default layout.
+
+In **Settings → Audio**, preview the four warning sounds and adjust the radio independently. A rapid warble means a missile is coming for you. Two descending chirps mean an ally needs cover. For brighter backgrounds, try **Settings → Flight → HUD and captions → Large + contrast**.
 
 Use the arrow keys for pitch and bank, **A/D** for rudder and **Q** to select a weapon. Hold **L** and move to either edge of the screen to look all the way around. Each visit starts in Fair weather. Pick a different forecast on the homepage to preview it before flying.
 
 Hold **E** for 1.25 seconds in flight to eject. At altitude, steer in freefall with **←** and **→**, dive with **↑** and slow down with **↓** or **Shift**. The parachute opens automatically near the ground. Steer and brake for landing, or hold **X** for 1.25 seconds to skip recovery. In multiplayer, a safe landing gets you back in the air fastest.
 
 **Escape** pauses a solo flight. In multiplayer it opens your menu while your aircraft keeps flying. Only the current server owner can pause or resume everyone. **Reconfigure match** returns everyone to the lobby after confirmation and resets the scores.
+
+When you respawn in the air in Dogfight or King of the Hill, you have four seconds of protection. Choose **Engage** to give it up early. Protected aircraft cannot score or contest the hill.
 
 ## Run locally
 
@@ -45,6 +80,7 @@ The browser loads ES modules directly from `dist/`. The folder contains the edit
 
 Run `npm run build` before deployment. It automatically refreshes the three loading images from the live scene when the [title artwork](ARTWORK.md#updating-the-opening-frame) is stale. Recapturing the scene requires local Chrome or Chromium with WebGL 2.
 
+- The [original playtest](docs/PLAYTEST.md) covers the retired Northstar campaign. The [current campaign brief](docs/THE-NINTH-CHANNEL.md) includes flight times and consequences.
 - [Server guide](server/README.md) covers the multiplayer process, backups, accounts, and the admin portal.
 - [Analytics guide](ANALYTICS.md) explains the optional GA4 events and how to report on flights and combat.
 - [Trailer tools](tools/trailer/README.md) show how to render the game with dedicated cameras.

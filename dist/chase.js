@@ -1,5 +1,7 @@
 import {Quaternion,Vector3} from './three.module.js';
 import {clamp,damp,KTS} from './flight.js';
+import {protectCamera} from './camera-clearance.js';
+export {protectCamera};
 import {carrier,gearY,onDeck} from './airfields.js';
 
 const {abs,atan2,cos,exp,hypot,max,min,PI,sin,sqrt}=Math;
@@ -23,7 +25,9 @@ const shoulder=h=>h>=1?h:h<=-1?0:(h+1)*(h+1)*.25;
 // through the hull. A fast departure clears the bow before the jet sinks.
 export function clearDeck(camera,f){
   const lip=f.deckDeparture,eye=camera.position;
-  const swing=smooth((carrier.y+gearY-f.pos.y)/6)*
+  // Drop grows quadratically. Ease in elapsed fall time so the boom
+  // clears the lip before the lens sweep reaches the side of the hull.
+  const swing=smooth(sqrt(max(0,carrier.y+gearY-f.pos.y)/1.3))*
     (1-smooth((hypot(f.pos.x-lip.x,f.pos.z-lip.z)-10)/24));
   if(!swing)return;
   const angle=wrap(lip.angle-atan2(eye.x-f.pos.x,eye.z-f.pos.z))*swing;
@@ -89,7 +93,7 @@ export function cameraMotion(out,f,storm,enabled){
     out.bump+=impulse*(.27*sin(45*shock)+.094*cos(81*shock));
     out.side+=impulse*.14*sin(61*shock);
     out.twist+=impulse*.028*sin(38*shock);
-    out.shockPulse+=impulse*1.35*sin(16*shock);
+    // Explosion distortion is projected from its source in atmosphere.js.
   }
   return out;
 }
@@ -98,12 +102,13 @@ export function createChase(camera,ground){
   const follow=new Quaternion(),look=new Quaternion(),q=new Quaternion();
   const arm=new Vector3(),before=new Vector3(),after=new Vector3();
   let owner,priorWide,previous=-1,opening=false,bearing=0,turning=false;
-  let intro=0,yaw=0,pitch=0,angle=0,offset=0,close=0,clearance=0,load=0,raise=0,rush=0,boost=0;
+  let docking=0,intro=0,yaw=0,pitch=0,angle=0,offset=0,close=0,clearance=0,load=0,raise=0,rush=0,boost=0;
 
-  let engineLag=0,previousBurner=0,lens=0;
+  let engineLag=0,previousBurner=0,lens=0,extension=1;
   function protect(f,dt,reset){
     const eye=camera.position;
-    const floor=(x,z)=>(f.deckDeparture&&onDeck(x,z)?carrier.y:max(0,ground(x,z)))+1.55;
+    const aboard=onDeck(f.pos.x,f.pos.z)&&f.pos.y>=carrier.y;
+    const floor=(x,z)=>(aboard||onDeck(x,z)?carrier.y:max(0,ground(x,z)))+1.55;
     const required=floor(eye.x,eye.z)-eye.y;
     let demand=shoulder(required);
     // Sweep the eye along the flight path. A shelf starts lifting the
@@ -148,7 +153,7 @@ export function createChase(camera,ground){
     const {bump=0,side:sway=0,twist=0,shockPulse=0}=motion;
     const snap=cut||owner!==f||priorWide!==wide||input.seek||f.time<previous||(!dt&&f.time!==previous);
     if(snap){
-      opening=!input.replay&&f.time<.001&&m.id===0;
+      opening=!input.replay&&f.time<.001&&m.id===0&&!m.refueling;
       owner=f;priorWide=wide;
       follow.copy(f.rot);
     }
@@ -215,6 +220,17 @@ export function createChase(camera,ground){
       after.set(before.x*scale,before.y*scale,before.z).normalize();
       camera.quaternion.multiply(q.setFromUnitVectors(after,before));
     }
+    // Ease out and to port on a stabilized join so the nozzle and
+    // the receiver are both visible. Free look retains its normal range.
+    const join=m.refueling?.assist?smooth((185-m.refueling.distance)/130):0;
+    docking=ease(docking,join*forward,2.1);
+    if(docking>0){
+      camera.translateX(-docking*(wide?16:11));
+      camera.translateZ(docking*6);
+      camera.rotateY(-docking*(wide?.33:.32));
+      camera.rotateX(.18*docking);
+      camera.fov+=docking*4;
+    }
     // Let the mount flex in camera space even through rolls. Cancel
     // part of the apparent jet displacement to keep it easy to follow.
     if(sway||bump||twist){
@@ -225,6 +241,7 @@ export function createChase(camera,ground){
     }
     if(f.deckDeparture)clearDeck(camera,f);
     protect(f,dt,snap);
+    extension=protectCamera(camera,f.pos,ground,11,snap?1:min(1,extension+dt*1.8));
     return clamp(bearingYaw*2.8+abs(pitch)*2.5);
   };
 }

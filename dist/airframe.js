@@ -1,3 +1,5 @@
+import {liveries,livery} from './liveries.js';
+import {wrap} from './aircraft-paint.js';
 import {canopy,station} from './canopy.js';
 /*
  * F-16C. All dimensions in metres, local nose along -Z.
@@ -27,9 +29,9 @@ function noise(seed) {
   return () => ((seed = Math.imul(seed,1664525)+1013904223|0) >>> 0)/4294967296;
 }
 
-function canvasPaint(w,h,left,top,width,height,draw) {
-  const canvas=document.createElement('canvas');
-  canvas.width=w; canvas.height=h;
+function canvasPaint(w,h,left,top,width,height,draw,reuse) {
+  const canvas=reuse?.image??document.createElement('canvas');
+  if(!reuse){canvas.width=w; canvas.height=h}
   const ctx=canvas.getContext('2d'), random=noise(162018);
   ctx.fillStyle='#f8f9fb';
   ctx.fillRect(0,0,w,h);
@@ -96,6 +98,7 @@ function canvasPaint(w,h,left,top,width,height,draw) {
     ctx.save();ctx.scale(sx,sy);ctx.globalAlpha=alpha;
     ctx.fillStyle=ctx.createPattern(tile,'repeat');ctx.fillRect(0,0,w/sx,h/sy);ctx.restore();
   }
+  if(reuse){reuse.needsUpdate=true;return reuse}
   const t=new THREE.CanvasTexture(canvas);
   t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;
   return t;
@@ -157,6 +160,8 @@ function enamel(material) {
 // rotates in world space with the distant sky, including the warm horizon
 // facing the current sun. Keep the low-frequency IBL from the scene.
 const reflectedLandscape=`
+ uniform sampler2D localRidge;
+ uniform float localGain;
  float ridgeHash(vec2 p){
    vec3 q=fract(vec3(p.xyx)*vec3(.13,.18,.11));q+=dot(q,q.yxz+33.);
    return fract((q.x+q.y)*q.z);
@@ -173,6 +178,11 @@ const reflectedLandscape=`
    f=mix(.54,f,fade);
    float ridge=.61*ridgeNoise(vec2(2.*p.x,-2.))+.31*ridgeNoise(vec2(6.17*p.x,4.))+.08*ridgeNoise(vec2(19.23*p.x,2.));
    float ground=(ridge-.52)*.153*fade-.044;
+   vec4 local=vec4(0.);
+   if(localGain>0.){
+     local=textureLod(localRidge,vec2(.5+heading/6.2831853,.5),0.);
+     ground=mix(ground,local.r*2.-1.+(ridge-.52)*.041,localGain);
+   }
    float width=max(.004,fwidth(ray.y)*.59);
    float hue=smoothstep(ground-width,ground+width,ray.y);
    float haze=exp(-abs(ray.y-.09)*7.);
@@ -181,15 +191,19 @@ const reflectedLandscape=`
    vec3 sky=mix(vec3(.085,.187,.373),vec3(.76,.77,.79),haze);
    sky=mix(sky,mix(vec3(.3,.24,.24),vec3(2.,1.73,1.22),smoothstep(.56,.73,f)),clouds);
    vec3 cliffs=mix(vec3(.04,.055,.083),vec3(.26,.24,.21),pow(f,1.83));
+   cliffs=mix(cliffs,vec3(.035,.133,.201),local.b*localGain*.86);
+   cliffs=mix(cliffs,vec3(.52,.56,.62),local.a*localGain*.8);
+   cliffs*=1.+local.g*localGain*(.36*step(.82,fract(ray.y*32.))-.33);
    vec3 light=mix(vec3(.64,.82,1.14),vec3(2.47,1.13,.41),hot);
    return light*mix(cliffs,sky,hue);
  }
 `;
 
-function wingPaint(paint) {
+function wingPaint(paint,scheme=livery) {
   return paint(1792,1792,-5.35,-3.5,10.7,10.7,({ctx,line,patch,circle,seam,panel,label,roundel,random})=>{
     for(const s of sides) {
       ctx.save();ctx.scale(s,1);
+      wrap(scheme,'wing',ctx,patch,line);
       // Leading edge flaps and chordwise breaks
       const edge=x=>-1.09+(x-1.387)*.832;
       patch([[.8,-2.5],[4.8,.87],[4.8,1.07],[1.29,-1.21]],'rgba(24,43,69,.17)');
@@ -276,10 +290,13 @@ function wingPaint(paint) {
   });
 }
 
-function bodyPaint(paint) {
+function bodyPaint(paint,scheme=livery) {
   return paint(2560,768,-8.5,-PI,15.5,TAU,({ctx,line,seam,panel,label,circle,roundel,patch,random})=>{
     // Two-tone grey demarcation with a curved shoulder aft of the cockpit.
-    patch([[-3.44,0],[-3.31,-.5],[-2.62,-1.21],[-2.44,-1.56],[3.7,-1.76],[5.85,-2.06],[6.38,-1.7],[6.38,1.7],[5.85,2.06],[3.7,1.76],[-2.44,1.56],[-2.62,1.21],[-3.31,.5]],'#b0b7c1');
+    if(scheme.id==='stock')patch([[-3.44,0],[-3.31,-.5],[-2.62,-1.21],[-2.44,-1.56],[3.7,-1.76],[5.85,-2.06],[6.38,-1.7],[6.38,1.7],[5.85,2.06],[3.7,1.76],[-2.44,1.56],[-2.62,1.21],[-3.31,.5]],'#b0b7c1');
+    else for(const side of sides){
+      ctx.save();ctx.scale(1,side);wrap(scheme,'body',ctx,patch,line);ctx.restore();
+    }
     for (const z of [-6.36,-6.18,-5.74,-5.17,-4.61,-3.81,-3.04,-2.3,-1.91,-1.76,-1.27,-.31,.33,.99,1.68,2.28,2.75,3.24,3.36,4.25,4.97,5.23])seam([[z,-PI],[z,PI]],false,true);
     for(const s of sides){
       ctx.save();ctx.scale(1,s);
@@ -363,10 +380,11 @@ function bodyPaint(paint) {
   });
 }
 
-function tailPaint(paint) {
+function tailPaint(paint,scheme=livery) {
   return paint(2048,768,3,-3.45,9,3.375,({ctx,line,seam,panel,patch,circle,label})=>{
     for(const side of sides){
       ctx.save();if(side>0)ctx.translate(4.5,0);
+      wrap(scheme,'fin',ctx,patch,line);
       for(const y of [1.17,1.37,1.59,2.14,2.56,2.86,3.04,3.11]) seam([[3,-y],[7.4,-y]],false,true);
       for(const x of [3.04,3.24,3.57,4.58,4.793,5.36])seam([[x,-1.032],[x+2.171,-3.2]],false,true);
       line([[4.958,-1.107],[6.283,-3.117],[6.921,-3.117]],'#343c46',.024);
@@ -385,7 +403,11 @@ function tailPaint(paint) {
       ctx.restore();
       function marking(x,y,size,str,w){
         ctx.save();ctx.translate(x,y);if(side>0)ctx.scale(-1,1);
-        label(str,0,0,size,'#2d343a',w);ctx.restore();
+        if(scheme.id!=='stock'){
+          // A stencil keyline keeps serials readable across color breaks.
+          for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]])label(str,dx*.009,dy*.009,size,'#19222d',w);
+        }
+        label(str,0,0,size,scheme.id==='stock'?'#2d343a':'#f2f2e9',w);ctx.restore();
       }
       marking(5.211,-2.235,.637,'AZ',.704);
       const left=side<0?4.239:5.131;
@@ -593,15 +615,18 @@ export function createJet(compact=false) {
   const coat=enamel(paintMat('polyurethane',.19,.59));
   const metal=paintMat('machined alloy',.72,.34);
   const steel=paintMat('heat-treated nickel',.58,.49);
+  let painted=livery;
   const body=paintMat('skin',.31,.49,bodyPaint(paint));
   const wing=paintMat('lifting surfaces',.31,.48,wingPaint(paint));
   const fin=paintMat('fin',.21,.53,tailPaint(paint));
   for(const skin of [body,wing,fin]){skin.bumpMap=skin.map;skin.bumpScale=.0024;enamel(skin)}
   const glass=paintMat('canopy coating',.58,.094,null,{transparent:true,opacity:.24,depthWrite:false,envMapIntensity:1.6});
   const visor=paintMat('mirrored polycarbonate visor',.61,.107,null,{envMapIntensity:1.27});
+  const reflection={localRidge:{value:null},localGain:{value:0}};
   // Specular response comes from the environment and directional lighting.
   // The canopy adds the warm grazing tint of a thin-film conductive coating.
   glass.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,reflection);
     shader.fragmentShader=reflectedLandscape+shader.fragmentShader.replace('#include <opaque_fragment>',`
       vec3 V=normalize(vViewPosition);
       float rim=pow(1.-clamp(dot(normal,V),0.,1.),2.35);
@@ -636,6 +661,7 @@ export function createJet(compact=false) {
   };
   glass.customProgramCacheKey=()=> 'coated-canopy';
   visor.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,reflection);
     shader.fragmentShader=reflectedLandscape+shader.fragmentShader.replace('#include <opaque_fragment>',`
       vec3 sight=normalize(vViewPosition);
       float fresnel=1.-clamp(dot(normal,sight),0.,1.);
@@ -715,6 +741,46 @@ export function createJet(compact=false) {
       label('NO LIFT',0,.123,.072,'#727679',.212);ctx.restore();
     }
   }));
+  const skins=new Map([[body,bodyPaint],[wing,wingPaint],[fin,tailPaint]]);
+  let rampSkins;
+  function separateParkingPaint(model){
+    // Simplified traffic reads only material and vertex colors. Keep those
+    // neutral, and share a single set of smaller stock maps across the ramp.
+    rampSkins=new Map();
+    for(const m of [...skins.keys(),casing]){
+      const neutral=enamel(m.clone());
+      neutral.color.set(0xffffff);
+      rampSkins.set(m,neutral);
+    }
+    model.traverse(o=>{if(rampSkins.has(o.material))o.material=rampSkins.get(o.material)});
+    if(painted.id!=='stock')keepStockMaps();
+  }
+  function keepStockMaps(){
+    if(!rampSkins)return;
+    for(const [material,draw] of skins){
+      const neutral=rampSkins.get(material);
+      neutral.map=neutral.bumpMap=draw((w,h,...args)=>canvasPaint(w/4,h/4,...args),liveries[0]);
+    }
+    rampSkins=null;
+  }
+  function finishLivery(){
+    // Compensate for the darker grey vertex tints under the wing paint.
+    const stock=livery.id==='stock';
+    body.color.setScalar(stock?1:1.48);
+    wing.color.setScalar(stock?1:2.62);
+    fin.color.setScalar(stock?1:1.98);
+    casing.color.set(stock?0xffffff:livery.colors[0]).lerp(new THREE.Color(0xffffff),.12);
+  }
+  finishLivery();
+  function repaint(){
+    // Preserve texture identities, including damage patches and detached parts.
+    keepStockMaps();
+    for(const [material,draw] of skins){
+      draw((...args)=>paint(...args,material.map));
+    }
+    finishLivery();
+    painted=livery;
+  }
   const radar=shellMat('radome and nose',.154,.478,paint(1024,704,0,-PI,2.1,TAU,({ctx,line,seam,patch,random})=>{
     seam([[1.454,-PI],[1.454,PI]],false,true);
     for(let j=0;j<8;j++){
@@ -2969,6 +3035,7 @@ export function createJet(compact=false) {
   const glance=(t,inward,hold,outward)=>ease(t/inward)-ease((t-inward-hold)/outward);
   function update(dt,{throttle=.6,burner=0,roll=0,pitch=0,yaw=0,gear=0,brake=0,steer=0,
     strut=0,gearFailure='',gearSide=0,time,speed=0,grounded=false,portrait=false,title=false,ias=speed*1.944,aoa=0}={}) {
+    if(painted!==livery)repaint();
     clock=time??clock+dt;
     const scan=.13*Math.sin(.658*clock+.47)+.043*Math.sin(1.7*clock+.32);
     if(title){
@@ -3044,7 +3111,7 @@ export function createJet(compact=false) {
     }
   }
   update(0);
-  return {group,update,parts,missiles,surfaces,releaseParts};
+  return {group,update,parts,missiles,surfaces,releaseParts,separateParkingPaint,reflection};
 }
 
 function glowTexture(){

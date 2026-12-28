@@ -2,6 +2,7 @@
 // server resolves obstruction, damage, inventory and victory.
 import {carrier,airport,onDeck} from './airfields.js';
 import {fieldSurface,fixtures,infield} from './field.js';
+import {cities} from './skyline-plan.js';
 
 export const maxHp=60,pointLimit=40,bombDamage=4,missileDamage=1,basePoints=2;
 export const baseFor=team=>team==='red'?carrier:airport;
@@ -46,10 +47,14 @@ export function planeTime(path,y){
 export function baseCue(f,team,kind){
   const base=baseFor(team),p=f.pos;
   const path=baseTrajectory(p,f.forward,f.speed,kind);
-  const range=Math.hypot(base.x-p.x,base.z-p.z);
-  const inRange=range<=baseRange(kind)&&f.speed>=55&&p.y>=base.y+12&&(f.gear??0)<=.05;
-  const t=planeTime(path,base.y),time=Math.min(t,path.limit);
+  // A city sortie uses the same release constraints and magazine. A
+  // flight inside the original base envelope always keeps its base cue.
+  const limit=baseRange(kind),distance=q=>Math.hypot(q.x-p.x,q.z-p.z);
+  const city=distance(base)>limit&&cities.find(c=>distance(c)<=limit);
+  const target=city||base,range=distance(target);
+  const inRange=range<=limit&&f.speed>=55&&p.y>=target.y+12&&(f.gear??0)<=.05;
+  const t=planeTime(path,target.y),time=Math.min(t,path.limit);
   const out=basePoint(path,time);
-  const hit=inRange&&t<=path.limit&&baseContains(team,out.x,out.z);
-  return {...out,time,range,inRange,hit};
+  const hit=!city&&inRange&&t<=path.limit&&baseContains(team,out.x,out.z);
+  return {...out,time,range,inRange,hit,...(city&&{city})};
 }

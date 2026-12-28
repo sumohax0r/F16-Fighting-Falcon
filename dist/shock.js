@@ -3,6 +3,12 @@ import * as T from './three.module.js';
 const clamp=x=>Math.min(1,Math.max(0,x));
 const smooth=(a,b,x)=>{const q=clamp((x-a)/(b-a));return q*q*(3-2*q)};
 
+// The nose is local -Z. A positive offset is ahead of the wing roots.
+// Share the same moving world-space apex with the lens distortion pass.
+export const machOffset=age=>4.45-age*(8.7+11.4*age);
+const fronts=new WeakMap();
+export const machFront=f=>fronts.get(f);
+
 // Integrate in planes perpendicular to the sight line. An oblique view
 // never grazes the sample planes and each slice still depth-tests against
 // the wings, tail and exhaust of the aircraft.
@@ -17,8 +23,8 @@ function shells(){
 const shared=`
 precision highp sampler3D;
 uniform sampler3D volume;
-uniform vec3 eye,sun,sky,key;
-uniform float drift,span,lengthZ,breakup,power,opening,formation,layers;
+uniform vec3 eye,sun,sky,key,drift;
+uniform float span,lengthZ,breakup,power,opening,formation,layers;
 varying vec3 localPos;
 varying float stepLength;
 `;
@@ -40,6 +46,7 @@ void main(){
 const fragmentShader=shared+`
 void main(){
   vec3 toEye=eye-localPos;
+  if(dot(toEye,toEye)<.64)discard;
   vec3 view=normalize(toEye);
   float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
   // As the front sweeps past the lens the distance between slices can
@@ -51,16 +58,23 @@ void main(){
   // Skip the empty volume in front of the sloping pressure surface
   // before the noise lookups, especially as it passes the chase camera.
   if(r>1.16||z<.62*r-.1-.23*breakup||z>1.22||r<.05)discard;
-  vec3 uv=vec3(transverse*.58,z*.53-drift*.69);
-  vec4 swirl=texture(volume,uv);
-  vec4 eddies=texture(volume,uv*vec3(3.11,3.11,1.97)+.133*swirl.gbr-vec3(0.,0.,drift*.36));
-  float filament=texture(volume,uv*vec3(9.8,9.8,3.74)+eddies.bra*.19).g;
-  float moisture=dot(swirl.rg-.5,vec2(.73,.54))+.39*(eddies.r-.5)+.3*(eddies.a-.5)+.24*(filament-.5);
-  float radius=r+moisture*(.048+.222*breakup);
+  // The broad billows, rolling edge and ribbons of spray all travel
+  // toward the tail at different rates. Warp the small scales by the
+  // wake of the larger ones. Each layer wraps its own 3D clock.
+  vec4 swirl=textureLod(volume,vec3(transverse*.68,z*.56-drift.x),0.);
+  vec3 curl=swirl.gbr-vec3(.5,.36,.5);
+  vec4 eddies=textureLod(volume,vec3(transverse*1.83,z*1.17-drift.y)+.23*curl,0.);
+  vec3 shear=eddies.brg-vec3(.36,.5,.5);
+  vec4 strands=textureLod(volume,vec3(transverse*4.42,z*1.56-drift.z)+.19*shear+.24*curl,0.);
+  float billow=dot(swirl.rg-.5,vec2(.89,.57));
+  float roll=dot(eddies.rg-.5,vec2(.69,.58))+.19*shear.x;
+  float fine=dot(strands.rg-.5,vec2(.61,.66));
+  float moisture=billow+.72*roll+.4*fine;
+  float radius=r+(.092+.195*breakup)*moisture+.078*roll;
   // Rapid condensation along a pressure front. The downstream face
   // evaporates almost normal to the fuselage and frays into streamers.
-  float front=.015+.73*radius+.138*radius*radius;
-  float back=.708+.172*radius+.13*moisture;
+  float front=.015+.73*radius+.138*radius*radius+.059*roll-.069*billow;
+  float back=.692+.172*radius+.29*billow+.24*roll+.12*fine;
   float hollow=.11+.18*smoothstep(.39,1.,opening)+.31*breakup;
   float rim=smoothstep(hollow,hollow+.204,radius)
     *(1.-smoothstep(.68,.99,radius));
@@ -69,24 +83,29 @@ void main(){
   // The cold leading edge condenses first and catches a hard line of
   // sunlight. Let it disappear as the trailing veil tears into wisps.
   float lip=opening*(1.-breakup)*rim*(1.-smoothstep(.019,.098,abs(z-front)));
-  float body=(face*rim+.47*lip)*tail;
-  float streak=face*rim*smoothstep(.04,.34,moisture)*.38*(1.-smoothstep(.66,1.22,z));
-  float density=(body+streak)*clamp(.83+moisture*1.17,.08,1.42);
+  lip*=.58+.91*smoothstep(-.21,.21,roll+.81*fine);
+  float core=face*rim*tail;
+  // Moisture pulses locally. The broad skirt breathes while narrow,
+  // bright shreds independently peel off the rear pressure surface.
+  float ragged=smoothstep(-.17,.24,moisture+.36*fine);
+  float streak=face*rim*smoothstep(-.05,.32,roll+fine+.34*billow)
+    *smoothstep(back-.23,back+.04,z)*(1.-smoothstep(.84,1.22,z));
+  float density=core*(.3+1.09*ragged)+.59*lip*tail+.74*streak;
   // Wisps form above the wing roots first. As compression rises, the
   // patches spread up over the spine and meet under the fuselage.
   float dy=abs(transverse.y-.11-.17*moisture);
   float wings=1.-smoothstep(.075+.35*formation,.26+.56*formation,dy);
-  float patches=.4+1.1*smoothstep(-.16,.18,moisture);
+  float patches=.25+1.22*smoothstep(-.16,.18,moisture);
   density*=mix(wings*patches,1.,formation*formation);
-  density*=mix(1.,smoothstep(-.082,.145,moisture),breakup);
+  density*=mix(1.,smoothstep(-.104,.178,moisture+.31*fine),breakup);
   if(density<.004)discard;
   vec3 radial=vec3(normalize(transverse),0.);
-  vec3 N=normalize(radial-vec3(0.,0.,span/lengthZ));
+  vec3 N=normalize(radial+.37*curl+.22*shear-vec3(0.,0.,span/lengthZ));
   float sunward=dot(N,sun);
   float silver=pow(max(0.,dot(-view,sun)),7.);
   float shade=clamp(.38+.61*sunward+.27*moisture+.15*radial.y,0.,1.);
   vec3 light=sky*(.73+.12*radial.y)+key*(.089+.46*shade+.151*silver)+vec3(.108,.119,.133);
-  light+=lip*(.11*sky+.19*key*(shade+.28*silver));
+  light+=lip*(.11*sky+.22*key*(shade+.28*silver))+.072*streak*key;
   // Broadside rays cross both sides of the collar. Reduce extinction
   // there so the inner shear and the wing beneath remain legible.
   float extinction=.32+.30*smoothstep(.19,.85,abs(view.z));
@@ -97,9 +116,9 @@ void main(){
 
 export function sonic(scene,volume){
   const u={volume:{value:volume}};
-  for(const n of ['eye','sun'])u[n]={value:new T.Vector3()};
+  for(const n of ['eye','sun','drift'])u[n]={value:new T.Vector3()};
   for(const n of ['sky','key'])u[n]={value:new T.Color()};
-  for(const n of ['drift','span','lengthZ','breakup','power','opening','formation','layers'])u[n]={value:0};
+  for(const n of ['span','lengthZ','breakup','power','opening','formation','layers'])u[n]={value:0};
   const material=new T.ShaderMaterial({
     vertexShader,fragmentShader,uniforms:u,transparent:true,side:T.DoubleSide,
     depthTest:true,depthWrite:false,forceSinglePass:true,toneMapped:false
@@ -110,24 +129,39 @@ export function sonic(scene,volume){
   scene.add(veil);
   const inverse=new T.Quaternion(),crossing=new T.Quaternion();
   const direction=new T.Vector3(),start=new T.Vector3(),shift=new T.Vector3();
-  let owner=null,previous=Infinity;
+  const front={origin:veil.position,direction};
+  let owner=null,previous=Infinity,lastTime=0;
   return (jet,f,w,camera)=>{
     const age=f.boomAge??Infinity;
-    const pulse=age>=0&&age<1.16;
+    const pulse=age>=0&&age<1.32;
     const build=pulse?1:clamp(f.sonicBuild||0);
-    veil.visible=!f.crashed&&!f.grounded&&build>.005;
-    if(!veil.visible){owner=null;previous=Infinity;return}
-    const clock=f.time;
+    const active=!f.crashed&&!f.grounded&&build>.005;
+    veil.visible=active&&(!pulse||age<1.16);
+    if(owner&&(!active||!pulse||owner!==f))fronts.delete(owner);
+    if(!active){owner=null;previous=Infinity;return}
+    const clock=f.time??0,dt=clock-lastTime;
     const t=pulse?age:0;
-    // Hold the initial direction while the aircraft banks away from the
-    // released front. Use world-space displacements only for this short lag.
-    if(!pulse||f!==owner||age<previous){
+    // Capture the velocity frame, excluding visual angle of attack and
+    // rudder animation. The departing ring cannot pivot with a later roll.
+    const seek=f!==owner||dt<0||dt>.25;
+    if(!pulse||f!==owner||dt<0||age<previous){
       crossing.copy(f.rot||jet.quaternion);
       direction.set(0,0,-1).applyQuaternion(crossing);
       start.copy(jet.position);
     }
-    previous=age;owner=f;
-    const release=smooth(.125,.85,t),open=smooth(0,.24,t);
+    previous=age;owner=f;lastTime=clock;
+    const release=smooth(.095,.58,t),open=smooth(0,.24,t);
+    veil.quaternion.copy(crossing);
+    veil.position.copy(jet.position);
+    if(pulse){
+      shift.subVectors(jet.position,start);
+      shift.addScaledVector(direction,-shift.dot(direction));
+      veil.position.addScaledVector(shift,-release);
+      fronts.set(f,front);
+    }
+    veil.position.addScaledVector(direction,machOffset(t));
+    // Keep tracking the final pressure ripple after the vapour has gone.
+    if(!veil.visible)return;
     const fade=1-smooth(.42,1.16,t);
     const wet=clamp((w.wet||0)*.53+(w.mist||0)*.46+(w.storm||0)*.21);
     // Match the last frame of compression exactly at release. For the
@@ -140,7 +174,16 @@ export function sonic(scene,volume){
     u.breakup.value=smooth(.23,1.06,t);
     u.formation.value=smooth(.088,.915,build);
     u.opening.value=.38*build+.62*open;
-    u.drift.value=clock*.3+t*.46;
+    // The texture has four dominant cells per axis. Limit the finest
+    // field to a quarter-cell per frame on slow displays. Accumulate
+    // simulated time only, so pausing or changing cadence cannot pop it.
+    const flow=u.drift.value;
+    if(seek)flow.set((clock*.91)%1,(clock*2.63)%1,(clock*4.93)%1);
+    else{
+      flow.x=(flow.x+Math.min(.039,dt*(.72+.27*spread)))%1;
+      flow.y=(flow.y+Math.min(.049,dt*(1.7+1.09*spread+.31*open)))%1;
+      flow.z=(flow.z+Math.min(.0625,dt*(3.1+2.21*spread+.74*open)))%1;
+    }
     u.span.value=2.95+2.28*spread+open*(3.22-.71*u.breakup.value)+t*t*5.9;
     u.lengthZ.value=3.95+1.41*spread+.97*open+.71*release;
     // Spend the full slice budget only on the opaque collar. Integrating
@@ -148,14 +191,6 @@ export function sonic(scene,volume){
     // Round only at submission so the interior samples slide continuously.
     u.layers.value=slices-16*(1-build)-18*smooth(.31,.93,t);
     veil.geometry.instanceCount=Math.round(u.layers.value);
-    veil.quaternion.copy(jet.quaternion).slerp(crossing,.44+.56*release);
-    veil.position.copy(jet.position);
-    if(pulse){
-      shift.subVectors(jet.position,start);
-      shift.addScaledVector(direction,-shift.dot(direction)).clampLength(0,4.5);
-      veil.position.addScaledVector(shift,-.62*release);
-    }
-    veil.position.addScaledVector(direction,1.92-t*1.43-14.4*t*t*t);
     inverse.copy(veil.quaternion).invert();
     u.eye.value.subVectors(camera.position,veil.position).applyQuaternion(inverse);
     u.sun.value.copy(w.sun).applyQuaternion(inverse);

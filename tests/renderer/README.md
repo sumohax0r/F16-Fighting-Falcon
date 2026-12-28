@@ -6,7 +6,11 @@ Target custom WebGPU for future geometry and lighting work. Keep Three.js r180 w
 
 The original tests observed a 60 Hz requestAnimationFrame limit. Later measurements showed callback intervals as short as 8.3 ms. The 3D menu is capped at 120 FPS, including during orbit. Flight follows the display by default, with optional 60, 120 and 240 FPS limits. The benchmarks below used the 60 FPS setting. No budget laptop, Android device or iPhone was measured. Shader compilers, power state, GPU clock rate, thermal limits and browser overhead all affect these numbers. Figures below describe this build and machine.
 
-## Isolated flight measurements
+## Five-profile comparison
+
+Start `python3 tests/renderer/serve.py` and open the [1080p flight test](http://127.0.0.1:8442/tests/scenes.html?profile=1&width=1920&tier=4&motion=1&pace&gate&frames=1200). Choose Traverse, then Perf. Repeat with `tier=0` through `tier=4` for Ultra Low through Ultra at the same output size. The report names the preset and logs the actual scenery width. The benchmark holds effects fixed so it measures each preset in isolation. It leaves adaptive scenery and cloud resolution enabled unless you add `&fixed&adaptive=0`. The older quality parameter still accepts 0, 1 and 2 for Low, Medium and High.
+
+## Historical three-profile measurements
 
 Run one tab and one renderer at a time. Verify no game or engine previews are running in another browser. Start `python3 tests/renderer/serve.py`, then choose Traverse and Perf on the [Balanced](http://127.0.0.1:8442/tests/scenes.html?profile=1&width=1780&quality=1&motion=1&pace&gate&frames=1200) or [High](http://127.0.0.1:8442/tests/scenes.html?profile=1&width=2560&quality=2&motion=1&pace&gate&frames=1200) test. Reload between presets. The HUD, target sensor, mission tracking and changing bank are active. The path follows Glacier Pursuit for 20 simulation seconds, using a scripted pilot and the production renderer. Audio, real input, the full simulation and HTML overlays are excluded. GPU timers are asynchronous and include this WebGL context only.
 

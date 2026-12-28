@@ -1,3 +1,4 @@
+import {solidHit} from '../dist/solids.js';
 import test,{before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../dist/three.module.js';
@@ -119,4 +120,32 @@ test('parked aircraft use a separate wreck model and remain reversible on the fl
   resetWorld();show(10);
   assert.equal(down(284,-694).kind,'parked jet');
   assert.ok(!wreck.visible);
+});
+
+test('swept solids include small runway fixtures but preserve approach corridors and open bays',()=>{
+  assert.equal(solidHit(v(0,2,-1800),v(0,2,1800),6),Infinity);
+  assert.equal(solidHit(v(116,2,-1422),v(116,2,1422),6),Infinity);
+  assert.ok(solidHit(v(48,1,-1250),v(48,1,-1150))<1);
+  assert.equal(solidHit(v(-227,44,364),v(-227,49,364)),Infinity);
+  assert.ok(solidHit(v(-238,44,364),v(-238,49,364))===0);
+  assert.ok(solidHit(v(184,12,-670),v(184,12,-630))<1);
+  assert.equal(solidHit(v(351,5,-508),v(373,5,-508),.35),Infinity);
+  assert.ok(solidHit(v(351,5,-613),v(373,5,-613),.35)<1);
+  assert.ok(solidHit(v(351,5,-508),v(390,5,-508),.35)<1);
+});
+
+test('collision heights follow the falling roof, aircraft wreck and restored parts',()=>{
+  const roof=()=>solidHit(v(398,11,-613),v(402,11,-613));
+  const jet=()=>solidHit(v(284,2.9,-716),v(284,2.9,-683));
+  assert.equal(roof(),0);
+  assert.ok(jet()<1);
+  strikeWorld(down(400,-613),4,3,'missile');
+  strikeWorld(down(284,-694),1,3,'missile');
+  show(6);
+  assert.equal(roof(),Infinity);
+  assert.equal(jet(),Infinity);
+  assert.ok(solidHit(v(400,5,-613),v(400,0,-613))<1);
+  show(1);
+  assert.equal(roof(),0);
+  assert.ok(jet()<1);
 });

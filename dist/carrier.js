@@ -1,6 +1,8 @@
 import * as T from './three.module.js';
 import {carrier,catapults} from './airfields.js';
 import {addTractors,tractorPositions} from './carrier-tractors.js';
+import {carrierDamage} from './carrier-damage.js';
+import {surfaceClimate,surfaceContactGLSL} from './surface-climate.js';
 
 // Deck coordinates in metres. The bow points down -Z and the waterline is -20.
 // All fittings are static. Batch by finish, including the lamps and deck paint.
@@ -12,8 +14,8 @@ function batch(shared) {
   // Close fittings share the same vertex pool. Their indices go after
   // the permanent silhouette so changing LOD never uploads geometry.
   const {positions=[],colors=[]}=shared||{};
-  const indices=[],tone=new T.Color();
-  function face(a,b,c,d,color) {
+  const indices=[],tone=new T.Color(),highlight=new T.Color();
+  function face(a,b,c,d,color,topColor) {
     const n=positions.length/3;
     tone.setHex(color);
     positions.push(...a,...b,...c);
@@ -22,7 +24,11 @@ function batch(shared) {
       positions.push(...d);
       indices.push(n,n+2,n+3);
     }
-    for(let i=0;i<(d?4:3);i++) colors.push(tone.r,tone.g,tone.b);
+    if(topColor!==undefined) highlight.setHex(topColor);
+    for(let i=0;i<(d?4:3);i++) {
+      const t=topColor!==undefined && (i===1||i===2)?highlight:tone;
+      colors.push(t.r,t.g,t.b);
+    }
   }
   function rect(x,z,w,d,color,y=0) {
     const l=x-w/2,r=x+w/2,a=z-d/2,b=z+d/2;
@@ -84,7 +90,7 @@ function batch(shared) {
   return {face,rect,line,skin,cap,box,post,mesh,positions,colors,indices};
 }
 
-function buildHull(b,lights) {
+function buildHull(b,lights,detail) {
   // Loft the flared hull from station widths. The fine bow recedes below
   // the foredeck, while the near-vertical transom has a recessed boat bay.
   const stations=[[-158,.45,1.3],[-149,5,6],[-130,11,7],[-100,17,4],[-77,19],[96,19],[124,18],[152,15.5]];
@@ -114,7 +120,17 @@ function buildHull(b,lights) {
     b.skin(window,roof,glass);
     b.skin(roof,cabin(.78,2.28,-1.3,1.86),white);
     b.cap(cabin(.78,2.28,-1.3,1.86),light);
+    // Split the raked windshield. A bright rescue panel and a recessed
+    // escape hatch are visible on the cabin top beneath the falls.
+    detail.face(P(-.05,1.46,-1.74),P(.05,1.46,-1.74),
+      P(.05,2.12,-1.25),P(-.05,2.12,-1.25),light);
+    detail.cap(cabin(.69,2.3,-1.19,.37),red);
+    detail.cap(cabin(.51,2.3,.55,1.63),dark);
+    detail.cap(cabin(.45,2.33,.61,1.57),steel);
     for(const sign of sides){
+      const x=sign*.76;
+      detail.face(P(x,1.46,-.61),P(x,1.46,-.52),P(x,2.12,-.52),P(x,2.12,-.61),light);
+      detail.face(P(x,1.93,-1.33),P(x,1.93,1.73),P(x,2.1,1.73),P(x,2.1,-1.2),0x3e6574);
       b.face(P(sign*.755,1.45,.48),P(sign*.755,1.45,.61),P(sign*.74,2.13,.61),P(sign*.74,2.13,.48),light);
       const a=sign*2.32;
       b.face(P(-1,0,a),P(1,0,a),P(.94,.72,a),P(-.94,.72,a),steel);
@@ -154,18 +170,39 @@ function buildHull(b,lights) {
       const v=s*x,l=z-d/2,r=z+d/2;
       mesh.face([v,y,l],[v,y,r],[v,y+h,r],[v,y+h,l],c);
     };
+    // Continuous stringers pass through the transverse knees. Only
+    // the two ends need caps, and the inner edge is buried in the shell.
+    function shelf(x,y,w,h,color) {
+      const a=s*(x-w),v=s*x;
+      b.rect(s*(x-w/2),10,w,179,color,y+h);
+      b.rect(s*(x-w/2),10,-w,179,dark,y);
+      side(x,y,10,h,179,color);
+      for(const t of sides) {
+        const q=10+t*89.5;
+        b.face([a,y,q],[v,y,q],[v,y+h,q],[a,y+h,q],hull);
+      }
+    }
+    shelf(24.6,-8.375,5.8,.55,steel);
+    shelf(23.6,-4.25,4,.5,hull);
     for(let i=0;i<6;i++) {
       const z=-65+30*i,boat=i===(s>0?1:0)||i===(s>0?5:4);
       side(21.32,-8,z,4.1,30,soot);
-      b.box(s*21.7,-8.1,z,5.8,.55,29,steel);
-      b.box(s*21.6,-4,z,4,.5,29,hull);
       side(24.65,-8.3,z,.32,28.8,lip);
       for(const sign of sides) {
         const q=z+sign*13.5;
         b.face([s*21,-7.9,q],[s*24.55,-7.9,q],[s*23.5,-4.13,q],[s*21,-4.13,q],dark);
         side(21.45,-7.84,z+sign*10,3.28,6,hull);
         side(21.52,-7.18,z+sign*10,2.06,5.55,dark);
-        for(let t=0;t<4;t++) side(21.57,-7.03+t*.47,z+sign*10,.23,5.41,steel);
+        // The intake vanes kick out from the grille to shed spray.
+        const u=z+sign*10;
+        for(let t=0;t<4;t++) {
+          const y=-7.09+t*.47;
+          b.face([s*21.91,y,u-2.7],[s*21.53,y+.32,u-2.7],
+            [s*21.53,y+.32,u+2.7],[s*21.91,y,u+2.7],lip,hull);
+        }
+        detail.face([s*21.5,-7.18,u],[s*21.93,-7.18,u],
+          [s*21.93,-5.12,u],[s*21.5,-5.12,u],dark);
+        side(21.93,-7.18,u,2.06,.11,steel,detail);
         side(23.32,-4.37,z+sign*7.8,.16,1.18,0xffdd9d,lights);
       }
       if(boat) {
@@ -197,9 +234,14 @@ function buildHull(b,lights) {
     for(let i=0;i<18;i++) {
       const z=-74+i*9.7,low=-10.99-3.9*Math.sin(51*i+s)**2;
       const slot=(a,y0,y1,d,c,k)=>b.face(wall(y0,a-d,k),wall(y0,a+d,k),wall(y1,a+d,k),wall(y1,a-d,k),c);
-      b.face(wall(-10,z-.26),wall(-10,z+.23),wall(low,z+.12),wall(low-.4,z-.04),0x526573);
+      b.face(wall(low-.4,z-.04),wall(-10,z-.26),wall(-10,z+.23),null,hull,0x394e5b);
       slot(z,-10.17,-9.63,.97,lip,.067);
       slot(z,-10.09,-9.72,.86,soot,.09);
+      // Turn the lower sill out into a short discharge chute, with
+      // triangular cheek plates tying it back to the opening.
+      const sill=t=>wall(-10.09,z+t*.86,.09),edge=t=>wall(-10.24,z+t*.76,.43);
+      detail.face(sill(-1),edge(-1),edge(1),sill(1),steel,lip);
+      for(const t of sides) detail.face(sill(t),edge(t),wall(-9.8,z+t*.86,.09),null,hull);
       if(i===1||i===16) for(let j=0;j<7;j++)
         slot(z+1.9,-15.98+.55*j,-15.85+.55*j,j%2?.22:.37,light,.085);
     }
@@ -215,8 +257,9 @@ function buildHull(b,lights) {
   b.box(0,-4.9,154.1,32,.6,6.6,hull);
   b.box(0,-3.1,154,30,3.2,2,steel);
   for(let i=-8;i<=8;i++) {
-    aft(i*1.7,-3.62,155.09,1.44,1.03,glass);
-    aft(i*1.7,-2.76,155.15,1.44,.17,0x436678);
+    const x=i*1.7;
+    b.face([x-.72,-3.62,155.09],[x-.72,-2.59,155.09],
+      [x+.72,-2.59,155.09],[x+.72,-3.62,155.09],glass,0x436678);
   }
   b.box(0,-2.5,155.38,30,.18,.86,dark);
   for(let i=-5;i<=5;i++) aft(i*2.75,-4.71,157.34,.1,.87,lip);
@@ -226,6 +269,16 @@ function buildHull(b,lights) {
     b.box(12*s,-8.7,154.5,2.2,7,5.9,steel);
     for(let j=0;j<6;j++) aft(12*s,-11.68+j*1.1,157.51,1.98,.41,white);
     b.box(10.5*s,-8.7,157,.6,7,.53,dark);
+    // A deployed boarding ladder hangs from the outer platform edge.
+    // Its stand-offs return to the sill above the top tread.
+    for(const x of [10.21,10.79]) {
+      aft(s*x,-19.98,158.14,.083,8.85,steel,detail);
+      detail.rect(s*x,157.99,.083,.39,lip,-12.32);
+    }
+    for(let j=0;j<20;j++) aft(s*10.5,-19.82+j*.39,158.16,.64,.066,j>16?gold:lip,detail);
+    // Rubber fender wraps the platform edge, broken at the ladder.
+    aft(s*5,-12.81,157.96,9.94,.4,dark,detail);
+    aft(s*10.5,-12.83,157.96,1.01,.44,gold,detail);
     b.box(s*2.32,-5.88,154.62,.65,.38,5.3,lip);
     aft(s*2.32,-11.38,155.76,.076,5.33,light);
     aft(s*2.32,-6.46,155.8,.48,.54,gold);
@@ -351,6 +404,16 @@ function buildDeck(b,p,l,close) {
         p.rect(rail+1.13*edge,start+z,z===0?.52:.28,.12,z===0?white:lip);
       span(.32*edge,start+2.15,start+3.65,.56,soot);
       span(.32*edge,start+3.65,start+4.17,.56,steel);
+      // Holdback socket jaws and stop shoulders sit just outside the
+      // recessed slot. Leave the middle clear for the release bar.
+      const jaw=rail+.77*edge;
+      close.p.rect(jaw,start+2.96,.29,1.58,dark);
+      close.p.rect(jaw+.19*edge,start+2.96,.09,1.58,lip);
+      for(const dz of [2.36,3.52]){
+        close.p.rect(jaw+.37*edge,start+dz,.24,.34,steel);
+        close.p.rect(jaw+.55*edge,start+dz,.12,.18,soot);
+      }
+      close.p.rect(rail+.48*edge,start+4.38,.87,.16,gold);
     }
     // Flush jet blast deflector leaves with discoloured heat shields,
     // hinges and a dashed safety boundary aft of each launch station.
@@ -438,6 +501,7 @@ function deckFittings(b,p,l) {
       const at=(u,y,w)=>[s*(a[col]+(d[col]-a[col])*u+w),y,a[0]+length*u];
       const strip=(y,w,h,k,c)=>b.face(at(0,y,w),at(1,y,w),at(1,h,k),at(0,h,k),c);
       strip(-.84,0,-.92,1.05,0x3a454c);
+      strip(-.89,.91,-.891,.99,steel);
       strip(-.92,1.05,-.77,1.05,steel);
       strip(-.51,1.08,-.47,1.08,hull);
       strip(-.18,1.12,-.12,1.12,lip);
@@ -446,6 +510,9 @@ function deckFittings(b,p,l) {
         const t=j/n,r=t+.075/length;
         b.face(at(t,-.85,1.05),at(t,-.12,1.12),at(r,-.12,1.12),at(r,-.85,1.05),steel);
         b.face(at(t,-.87,1.01),at(t,-1.56,0),at(t,-.85,0),null,hull);
+        // Drain slots between the bracket feet, with a polished nosing.
+        const left=t+.12/n,right=t+.84/n;
+        b.face(at(left,-.84,.26),at(right,-.84,.26),at(right,-.89,.91),at(left,-.89,.91),soot);
         if(j%3===0){
           const c=t+.25/n,e=t+.69/n;
           b.face(at(c,-.64,0),at(c,-.21,0),at(c,-.21,.23),at(c,-.64,.23),dark);
@@ -482,7 +549,11 @@ function deckFittings(b,p,l) {
         const next=(k+1)%8;
         p.face(ring(k,.19),well[k],well[next],ring(next,.19),k<4?steel:dark);
       }
-      p.cap(well,soot);
+      // Tile the socket around a square drive plug. The four corner
+      // pockets and plug reuse the six triangles of the flat cover.
+      for(let k=0;k<8;k+=2)
+        p.face(well[k],well[(k+7)%8],well[k+1],null,soot);
+      p.face(well[1],well[7],well[5],well[3],dark,steel);
       for(const edge of sides)p.rect(s*23.31+.18*edge,z+.28,.135,.066,lip);
     }
 
@@ -522,7 +593,7 @@ function deckFittings(b,p,l) {
   }
 }
 
-function buildIsland(b,p,l) {
+function buildIsland(b,p,l,detail) {
   // Split each sloping window band into real panes. All edges are shared
   // with their frames, including the four bevels, so the mullions remain
   // solid at grazing angles without an extra transparent batch.
@@ -535,13 +606,41 @@ function buildIsland(b,p,l) {
       const j=(i+1)%8;
       const len=Math.hypot(high[i][0]-high[j][0],high[i][2]-high[j][2]);
       const n=Math.max(1,Math.round(len/1.84)),frame=.115/len;
-      const strip=(a,d,c)=>b.face(between(low[i],low[j],a),between(high[i],high[j],a),
-                                   between(high[i],high[j],d),between(low[i],low[j],d),c);
+      const strip=(a,d,c,top)=>b.face(between(low[i],low[j],a),between(high[i],high[j],a),
+                                   between(high[i],high[j],d),between(low[i],low[j],d),c,top);
       let start=0;
       for(let k=0;k<n;k++){
         const left=k/n+.5*frame,right=(k+1)/n-.5*frame;
         strip(start,left,lip);
-        strip(left,right,panes[(k*3+i+Math.floor(k/3))%panes.length]);
+        strip(left,right,k%4?0x112431:0x192e38,panes[(k*3+i+Math.floor(k/3))%panes.length]);
+        // Rubber channels, upper glare strip and stainless sill. Offset
+        // along each facet's outward normal, including the corner panes.
+        const point=(u,v)=>{
+          const pt=between(between(low[i],low[j],u),between(high[i],high[j],u),v);
+          pt[0]+=.028*(high[j][2]-high[i][2])/len;
+          pt[2]-=.028*(high[j][0]-high[i][0])/len;
+          return pt;
+        };
+        const edge=(a,d,y,h,c)=>detail.face(point(a,y),point(a,h),point(d,h),point(d,y),c);
+        edge(left,right,.89,1,0x14252c);
+        edge(left,right,0,.046,0x71838b);
+        edge(left,left+.35*frame,.046,.89,soot);
+        edge(right-.35*frame,right,.046,.89,soot);
+        // Parked wipers hang from the header of the forward windows.
+        // The arm meets the rubber blade at its centre on the raked glass.
+        if(i===0){
+          const wiper=(f,v,depth)=>{
+            const pt=point(left+(right-left)*f,v);
+            pt[2]-=depth;
+            return pt;
+          };
+          const bar=(a,y,b,h,width,depth,c)=>detail.face(
+            wiper(a-width,y,depth),wiper(b-width,h,depth),
+            wiper(b+width,h,depth),wiper(a+width,y,depth),c);
+          bar(.76,.12,.76,.81,.021,.012,soot);
+          bar(.76,.465,.46,.94,.018,.022,dark);
+          bar(.46,.91,.46,.98,.052,.032,steel);
+        }
         start=right;
       }
       strip(start,1,lip);
@@ -563,6 +662,16 @@ function buildIsland(b,p,l) {
   function panel(P,u,y,w,h,c,mesh=b) {
     mesh.face(P(u-w/2,y-h/2),P(u-w/2,y+h/2),P(u+w/2,y+h/2),P(u+w/2,y-h/2),c);
   }
+  function railing(P,start,end,y,join=false){
+    const n=Math.ceil((end-start)/2.1);
+    for(const h of [.48,.97]) panel(P,(start+end)/2,y+h,end-start,.058,h>.5?lip:steel,detail);
+    if(join)return;
+    for(let j=0;j<=n;j++){
+      const u=start+j*(end-start)/n;
+      panel(P,u,y+.225,.074,.45,steel,detail);
+      panel(P,u,y+.725,.074,.43,steel,detail);
+    }
+  }
   function number(P){
     for(const y of [3.25,4.9,6.55]) panel(P,1.77,y,2.8,.52,white);
     panel(P,2.91,5.72,.52,1.18,white);
@@ -572,6 +681,21 @@ function buildIsland(b,p,l) {
   }
   house(34.6,-2,[[0,6,23],[.7,6,23,dark],[2.5,5.8,22,hull],[7.7,5.6,21,steel],[8,5.6,21,lip]]);
   house(34.7,-5.55,[[8,5,17.35],[12.2,4.9,16.25,steel],[12.45,5.2,16.55,dark]]);
+  // Guard wires enclose the narrow signal platform behind the gallery.
+  railing((u,v)=>[34.6+u,v,18.86],-4.55,4.55,8);
+  for(const s of sides){
+    railing((u,v)=>[34.6+4.55*s+.93*s*u,v,18.86-.95*u],0,1,8,true);
+    railing((u,v)=>[34.6+5.48*s,v,u],12.06,17.91,8);
+    // Weatherproof signal lockers with hinged lids and twin dogs.
+    const x=34.6+s*2.16;
+    detail.box(x,8.37,13.14,3.67,.74,1.21,hull);
+    detail.box(x,8.79,13.14,3.8,.1,1.33,lip);
+    for(const t of sides){
+      const door=(u,v)=>[x+t*.9+u,v,13.77];
+      panel(door,0,8.38,1.72,.62,steel,detail);
+      panel((u,v)=>[x+t*.9+u,v,13.79],0,8.58,.31,.11,dark,detail);
+    }
+  }
   for(const [y,z,d,w] of [[12.45,-5.9,17.7,6.5],[16.7,-11,11,5.9]]) {
     house(34.7,z,[[y,w,d],[y+.4,w,d,lip],[y+.84,w-1,d-1,hull],
         [y+2.8,w-.4,d-.4,glass],[y+3,w,d,soot],[y+3.27,w,d,lip],
@@ -581,10 +705,19 @@ function buildIsland(b,p,l) {
       const x=34.7+s*(w-.08),a=z-d+1.2,r=z+d-1.2;
       const rail=(u,v)=>[x,y+v,u];
       panel(rail,z,1.27,r-a,.065,light);
-      for(let i=0;i<=8;i++) panel(rail,a+(r-a)*i/8,.81875,.065,.8375,steel);
+      const spans=Math.ceil((r-a)/2.1);
+      for(let i=0;i<=spans;i++) panel(rail,a+(r-a)*i/spans,.81875,.065,.8375,steel);
+      panel((u,v)=>[x+s*.016,y+v,u],z,.83,r-a,.047,steel,detail);
       for(const v of [a,r]) {
         b.face([x,y+1.3,v],[x,y+1.23,v],[x-.83*s,y+1.23,v],[x-.82*s,y+1.3,v],lip);
         l.box(x,y+.2,v,.3,.22,.5,s===port?0xff4830:0x4fffa3);
+      }
+    }
+    for(const s of sides){
+      const end=(u,v)=>[34.7+u,v,z+s*(d-.1)];
+      railing(end,1-w,w-1,y+.4);
+      for(const t of sides){
+        railing((u,v)=>[34.7+t*(w-1+.92*u),v,z+s*(d-.1-1.1*u)],0,1,y+.4,true);
       }
     }
   }
@@ -605,6 +738,22 @@ function buildIsland(b,p,l) {
       }
     }
     b.box(34.6+5.8*s,7.6,-2,.74,.33,40,lip);
+    // The maintenance walk has a dark toe board on its outer lip.
+    const walk=(u,v)=>[34.6+6.12*s,v,u];
+    panel(walk,-2,7.88,39.92,.23,hull,detail);
+    railing(walk,-21.96,17.96,8);
+    for(const z of [-8,-5,-2,1]){
+      const frame=(u,v)=>{
+        const pt=wall(z+u,v);
+        pt[0]+=.034*s;
+        return pt;
+      };
+      for(const t of sides){
+        panel(frame,.52*t,5.75,.96,.95,glass,detail);
+        panel(frame,1.14*t,5.75,.06,1.23,lip,detail);
+      }
+      panel(frame,0,6.46,2.4,.15,steel,detail);
+    }
     // Gallery knees run into the dark underside of the overhang.
     for(let i=0;i<9;i++){
       const u=-20+i*3.35;
@@ -619,31 +768,93 @@ function buildIsland(b,p,l) {
       panel(hatch,0,2.03,.52,.46,glass);
       panel(hatch,.38,1.15,.28,.09,light);
       panel(hatch,0,.26,1.27,.1,gold);
+      for(const y of [.6,1.42,2.22]){
+        detail.box(34.6+s*6.18,y,u-.58,.105,.19,.095,lip);
+        panel(hatch,.52,y,.13,.073,dark,detail);
+      }
+      panel(hatch,0,1.64,.52,.1,white,detail);
+      panel(hatch,0,1.5,.38,.07,lip,detail);
+    }
+    // Fire-main reels are recessed in painted cases at deck level.
+    for(const u of [-12.16,4.18,13.78]){
+      const x=34.6+s*6.18;
+      detail.box(x-s*.21,1.28,u,.42,1.57,1.72,0x823e35);
+      const front=(a,v)=>[x+s*.02,v,u+a];
+      panel(front,0,1.19,1.48,1.14,soot,detail);
+      panel(front,0,1.91,.81,.13,white,detail);
+      const reel=(j,r,o)=>[x+s*o,1.19+r*Math.cos(j*Math.PI/6),u+r*Math.sin(j*Math.PI/6)];
+      for(let j=0;j<12;j++){
+        detail.face(reel(j,.51,.04),reel(j+1,.51,.04),reel(j+1,.27,.1),reel(j,.27,.1),0xb04b36);
+        detail.face(reel(j,.27,.1),reel(j+1,.27,.1),reel(j+1,.17,.12),reel(j,.17,.12),steel);
+      }
+      detail.box(x+s*.085,1.19,u,.17,.16,.16,lip);
     }
     const end=(u,v)=>[34.7+u,v,-5.55+s*(17.4-(v-8)*1.1/4.2)];
     for(let j=-1;j<=1;j++) panel(end,2.5*j,10.42,2.3,1.08,glass);
     panel(end,0,11.63,1.13,.13,0xffd396,l);
   }
   const intake=(u,v)=>[34.6+u,v,-24.04+(v-2.5)/5.2];
-  for(const x of [-2.3,2.3])for(let i=0;i<8;i++) panel(intake,x,3.48+.44*i,3.85,.25,dark);
+  for(const x of [-2.3,2.3]){
+    // Rain hoods with turned-down drip edges and three vertical stays.
+    const hood=(u,v,d)=>[34.6+x+u,v,intake(0,v)[2]-d];
+    for(let i=0;i<8;i++){
+      const y=3.48+.44*i;
+      panel(intake,x,y,3.85,.25,dark);
+      const span=(a,d,b,e,c)=>detail.face(hood(-1.925,a,d),hood(1.925,a,d),
+        hood(1.925,b,e),hood(-1.925,b,e),c);
+      span(y+.125,-.045,y+.01,.28,steel);
+      span(y+.01,.28,y-.055,.28,lip);
+    }
+    for(const u of [-1.89,0,1.89])
+      panel((a,v)=>hood(a,v,.292),u,5.04,.09,3.36,hull,detail);
+  }
   // Aft-facing island number and the separated exhaust uptake.
   b.box(34.65,4.9,19.78,8.7,5.15,2,hull);
   number((u,v)=>[34.65+u,v,20.83]);
   house(35,6,[[16.7,3.75,4.25],[22,3.28,3.5,hull],[23.8,3.4,3.5,dark]]);
   for(const s of sides) {
-    b.post(35+s*1.62,23.8,6,1.3,1,soot);
-    b.post(35+s*1.62,24.8,6,1.36,.13,0x10171e);
+    // Rolled uptake lips with a recessed throat. The deck under the
+    // pipes is the bottom of the opening, hidden by the black baffle.
+    const pipe=(y,r)=>Array.from({length:16},(_,k)=>
+      [35+s*1.62+r*Math.cos(k*Math.PI/8),y,6+r*Math.sin(k*Math.PI/8)]);
+    b.skin(pipe(23.8,1.26),pipe(24.66,1.3),soot);
+    b.skin(pipe(24.66,1.3),pipe(24.86,1.36),0x39424a);
+    b.skin(pipe(24.86,1.36),pipe(24.93,1.17),0x525754);
+    b.skin(pipe(24.93,1.17),pipe(23.88,1.08),0x151b20);
+    b.cap(pipe(23.88,1.08),0x090e12);
+    // Recessed spark screen. Trim each bar to the circular throat.
+    for(const axis of sides)for(const k of [-2,-1,0,1,2]){
+      const offset=.36*k,span=2*Math.sqrt(1.16**2-offset**2);
+      detail.rect(35+s*1.62+(axis>0?offset:0),6+(axis<0?offset:0),
+        axis>0?.065:span,axis>0?span:.065,0x384047,24.52+.017*axis);
+    }
     // Uptake heat shields, with individual louvres on the flat sides.
     const vent=(u,v)=>[35+s*(3.8-(v-16.7)*.47/5.3),v,6+u];
     for(let j=0;j<7;j++) panel(vent,0,18.35+j*.43,4.65,.24,dark);
     const aft=(u,v)=>[35+u,v,10.3-(v-16.7)*.75/5.3];
     panel(aft,1.57*s,19.61,2.37,3.4,0x455361);
+    for(let j=0;j<9;j++) {
+      const v=18.17+.35*j;
+      const slot=(u,y)=>[35+u,y,10.34-(y-16.7)*.75/5.3];
+      panel(slot,1.57*s,v,2.2,.18,dark,detail);
+      detail.face(slot(1.57*s-1.1,v+.09),slot(1.57*s+1.1,v+.09),
+        [35+1.57*s+1.1,v,slot(0,v)[2]+.15],[35+1.57*s-1.1,v,slot(0,v)[2]+.15],steel);
+    }
     // Forward optical director. A narrow lip shades the objective lens.
     const eye=34.7+s*1.98;
     b.post(eye,20.95,-19.13,.29,.76,hull,.33,6);
     b.box(eye,21.89,-19.13,.81,.73,.91,lip);
     panel((u,v)=>[eye+u,v,-19.62],0,21.87,.58,.52,soot);
     b.rect(eye,-19.71,.81,.34,steel,22.23);
+    // Projecting lens barrel, machined bevel and inset blue objective.
+    const lens=(z,r)=>Array.from({length:8},(_,i)=>
+      [eye+r*Math.cos(i*Math.PI/4),21.87+r*Math.sin(i*Math.PI/4),z]);
+    const rim=lens(-19.76,.24),opening=lens(-19.735,.175);
+    detail.skin(lens(-19.58,.24),rim,dark);
+    detail.skin(rim,opening,lip);
+    detail.cap(opening,0x28617a);
+    detail.face([eye-.13,21.9,-19.74],[eye-.08,22,-19.74],
+      [eye+.08,22,-19.74],[eye+.13,21.9,-19.74],0x6297ab);
   }
   house(35,-12,[[20.95,3.3,4.5],[27.6,2.45,3.35,steel],[28,2.6,3.5,lip]]);
   for(const s of sides) {
@@ -654,16 +865,44 @@ function buildIsland(b,p,l) {
       (u,v,t=0)=>[35+s*(3.35+t-(v-20.95)*.85/6.65),v,-12+u]
     ]){
       panel(P,0,24.6,4.1,3.88,dark);
-      for(const u of sides)for(const v of sides)
+      for(const u of sides)for(const v of sides){
         panel((x,y)=>P(x,y,.03),u*.94,24.6+v*.88,1.83,1.71,u===v?0x485966:0x40515b);
+        for(let j=-1;j<=1;j++)
+          panel((x,y)=>P(x,y,.056),u*.94+.58*j,24.6+v*.88,.54,1.59,
+            j===0?0x657581:u===v?0x596d7b:0x526470,detail);
+        panel((x,y)=>P(x,y,.025),u*1.964,24.6+v*.88,.079,1.72,lip,detail);
+      }
     }
     const x=34.7+s*3.62;
-    b.post(x,20.9,-4.1,1.04,1.55,hull);
-    b.post(x,22.45,-4.1,1.04,.22,dark,1.37,10);
-    b.post(x,22.67,-4.1,1.37,.9,lip,1.56,10);
-    b.post(x,23.57,-4.1,1.56,.92,light,1.22,10);
-    b.post(x,24.49,-4.1,1.22,.51,light,.38,10);
+    // Separate bearing collar, equatorial seam and curved radome shell.
+    const shell=(y,r)=>Array.from({length:16},(_,k)=>
+      [x+r*Math.cos(k*Math.PI/8),y,-4.1+r*Math.sin(k*Math.PI/8)]);
+    let prev=shell(20.95,1.04);
+    for(const [h,r,c] of [[22.38,1.04,hull],[22.57,1.37,dark],[22.72,1.37,steel],
+      [23.12,1.51,lip],[23.45,1.56,light],[23.51,1.56,lip],[24,1.46,light],
+      [24.46,1.19,light],[24.82,.77,light],[25,.28,light]]){
+      const row=shell(h,r);
+      b.skin(prev,row,c);
+      prev=row;
+    }
+    b.cap(prev,light);
     b.post(x,20.9,-18.5,.12,8,lip,.06,5);
+    // Halyards descend from the forward spreaders to paired cleats.
+    detail.box(x,27.36,-18.5,.14,.13,2,lip);
+    detail.box(x,21.68,-18.5,.28,.14,.55,hull);
+    for(const t of sides){
+      const P=(u,v)=>[x,v,-18.5+t*(.13+(v-21.74)*.14)+u];
+      panel(P,0,24.52,.036,5.56,dark,detail);
+    }
+  }
+  // A compact surface search set between the forward directors.
+  b.post(34.7,20.95,-17.58,.64,.85,hull,.47);
+  b.post(34.7,21.8,-17.58,.53,.32,light);
+  b.box(34.7,22.37,-17.58,5.34,.5,.61,lip);
+  for(const s of sides){
+    panel((u,v)=>[34.7+u,v,-17.58+s*.32],0,22.37,5.14,.31,0x394d58,detail);
+    for(let i=-6;i<=6;i++)
+      panel((u,v)=>[34.7+u,v,-17.58+s*.34],i*.39,22.37,.34,.24,steel,detail);
   }
   // Open truss. Each leg folds over the corner between two faces.
   // Cross braces support the radar antenna on the aft face.
@@ -683,6 +922,15 @@ function buildIsland(b,p,l) {
       panel((u,v)=>P(u,v,.045),0,y+2.92,2*(r-.36),.16,steel);
     }
   }
+  // A fixed ladder follows the forward legs, with a bundle of coaxial
+  // feeders secured to one side and short drops to the three yardarms.
+  const mast=(u,v)=>[35+u,v,-13.92+.12*(v-28)];
+  for(const s of sides) panel(mast,s*.295,34,.066,12,lip,detail);
+  for(let i=1;i<36;i++) panel(mast,0,28+i/3,.53,.047,steel,detail);
+  for(const x of [.44,.56,.68]) panel(mast,x,32.8,.069,9.6,soot,detail);
+  for(let i=0;i<7;i++) panel((u,v)=>[35+u,v,-13.95+.12*(v-28)],.49,28.23+1.5*i,.57,.091,steel,detail);
+  for(const y of [30.94,33.94,36.94,39.94])
+    detail.box(35,y,mast(0,y)[2]+.06,.68,.08,.21,hull);
   for(const [y,w] of [[29,11],[34,8.8],[38.4,5]]) {
     b.box(35,y,-12,w,.32,.65,steel);
     for(const s of sides) {
@@ -691,6 +939,13 @@ function buildIsland(b,p,l) {
       b.face(lead(1.82-(y-29)*.12,y-1),lead(w*.43,y-.16),
              lead(w*.34,y-.16),lead(1.82-(y-29)*.12,y-.82),hull);
       b.post(x,y+.16,-12,.12,y>38?1.4:2.6,light,.07,5);
+      detail.post(x,y+.16,-12,.21,.27,dark,.19,6);
+      detail.post(x,y+.43,-12,.19,.11,lip,.16,6);
+      for(const j of sides){
+        const r=1.82-(y+1.3-28)*.12;
+        const a=[35+s*w*.44,y+.16,-12+j*.19],d=[35+s*(r-.08),y+1.3,-12+j*r];
+        detail.face(a,d,[d[0]+s*.082,d[1],d[2]],[a[0]+s*.082,a[1],a[2]],steel);
+      }
     }
   }
   // A standoff carries the array clear of the lattice. Tilt the array
@@ -716,7 +971,7 @@ function buildIsland(b,p,l) {
   }
 }
 
-function outfitting(b,p,l,extra) {
+function outfitting(b,p,l,extra,begin) {
   // Edge lifts, striped safety boxes and deck tugs.
   for(const [x,z] of [[-30,-29],[-29,68],[32.4,-59],[32.2,54]]) {
     const w=x>0?11:6;
@@ -727,26 +982,42 @@ function outfitting(b,p,l,extra) {
     }
     for(let j=0;j<11;j++) p.line(x-w/2+.12,z-10+j*2,x-w/2+.84,z-11+j*2,.4,gold);
   }
-  addTractors(b,l,extra);
+  addTractors(b,l,extra,begin);
+  const lightsDone=begin('lights');
   // Optical landing lights in a port-side recess. The amber lens and
   // green datum lights are fixed references, not a live glide-slope signal.
   b.box(-28.8,.18,120,2.2,.36,1.22,hull);
   b.box(-28.8,1.25,120,.55,2.5,.54,steel);
   b.box(-28.8,2.55,120,5.5,.8,.66,soot);
   b.box(-28.8,2.55,120,.87,1.94,.79,dark);
+  // Recess each datum and ball lens inside a flared metallic bezel.
+  // Shading vanes run from the housing to the edge of each sun hood.
+  function lens(x,y,w,h,back,depth,width,roof,color){
+    const frame=(u,v,z)=>[[x-u,y-v,z],[x+u,y-v,z],[x+u,y+v,z],[x-u,y+v,z]];
+    const glass=frame(w,h,back+.025);
+    l.face(...glass,color);
+    const rim=frame(width,h+.015,back);
+    extra.b.skin(rim,glass,steel);
+    for(const s of sides){
+      const edge=x+s*width;
+      extra.b.face([edge,y-h-.015,back],[edge,roof,back],
+        [edge,roof,depth],[edge,y-h*.6,depth-.09],dark,hull);
+    }
+  }
   for(const s of sides){
     b.face([-28.8+s*.22,.74,120],[-28.8+s*2.4,2.15,120],[-28.8+s*2.03,2.15,120],[-28.8+s*.22,1,120],steel);
     for(let i=0;i<3;i++){
       const x=-28.8+s*(.91+i*.69);
-      l.face([x-.25,2.39,120.36],[x+.25,2.39,120.36],[x+.25,2.74,120.36],[x-.25,2.74,120.36],0x3dff83);
+      lens(x,2.565,.25,.175,120.33,120.655,.3,2.84,0x3dff83);
       b.rect(x,120.49,.6,.33,hull,2.84);
     }
   }
   for(let i=0;i<5;i++){
     const y=1.84+.31*i;
-    l.face([-29.07,y,120.42],[-28.53,y,120.42],[-28.53,y+.24,120.42],[-29.07,y+.24,120.42],0xffb526);
+    lens(-28.8,y+.12,.27,.12,120.395,120.715,.36,y+.29,0xffb526);
     b.rect(-28.8,120.54,.72,.35,hull,y+.29);
   }
+  lightsDone();
   // Rows of raft lockers hang in steel saddles below the flight deck.
   for(const s of sides) for(let j=0;j<5;j++){
     const x=s<0?-34.86:40.86,z=-46+j*19;
@@ -754,10 +1025,19 @@ function outfitting(b,p,l,extra) {
     b.box(x-s*1.24,-2.09,z,1,.74,11.95,dark);
     for(let i=-2;i<=2;i++){
       const q=z+i*2.32;
-      b.box(x-s*.37,-1.97,q,.84,.63,2.14,lip);
+      // Seat each canister on the saddle and terminate at the backing
+      // plate. Both mating surfaces are hidden, so leave those open.
+      const back=x-s*.74,front=x+s*.05,top=-1.655,base=-2.305;
+      b.rect((back+front)/2,q,.79,2.14,lip,top);
+      b.face([front,base,q-1.07],[front,top,q-1.07],
+        [front,top,q+1.07],[front,base,q+1.07],steel,lip);
       for(const t of sides) {
-        const a=q+t*.74;
-        b.face([x+s*.075,-2.34,a],[x+s*.075,-2.34,a+.13],[x+s*.075,-1.62,a+.13],[x+s*.075,-1.62,a],hull);
+        const end=q+t*1.07,a=q+t*.74-.065;
+        b.face([front,base,end],[front,top,end],[back,top,end],[back,base,end],steel);
+        const band=front+s*.025;
+        b.face([band,base,a],[band,base,a+.13],[band,-1.62,a+.13],[band,-1.62,a],hull);
+        // The tie-down tapers to its anchor on the inboard plate.
+        extra.b.face([band,-1.62,a],[band,-1.62,a+.13],[back,top,a+.065],null,hull);
       }
     }
   }
@@ -785,9 +1065,10 @@ function deckGrain(){
   return texture;
 }
 
-function deckFinish(material,grain,paint){
-  material.customProgramCacheKey=()=>'carrier surface 1';
+function deckFinish(material,grain,paint,uniforms){
+  material.customProgramCacheKey=()=>'carrier surface 4';
   material.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,uniforms);
     shader.uniforms.deckGrain={value:grain};
     shader.uniforms.deckPaint={value:paint};
     shader.uniforms.tractorCenters={value:tractorPositions.map(([x,z])=>new T.Vector2(x,z))};
@@ -807,12 +1088,47 @@ function deckFinish(material,grain,paint){
       #include <common>
       uniform sampler2D deckGrain;
       uniform bool deckPaint;
+      uniform float surfaceTier,surfaceWet,surfaceRain,surfaceClock,islandHeight;
+      uniform vec3 surfaceHaze,surfaceZenith;
+      ${surfaceContactGLSL}
       uniform vec2 tractorCenters[${tractorPositions.length}];
       varying vec3 vDeck;
       varying vec3 vDeckRight;
       varying vec3 vPlate;
       vec4 aggregate(vec2 p,vec2 dx,vec2 dy,vec2 scale){
         return textureGrad(deckGrain,p*scale,dx*scale,dy*scale)-.5;
+      }
+      // Water follows the flight deck under the paint and grippy coating.
+      // One reflected ray into the local island envelope keeps a nearby
+      // silhouette in puddles even when the bridge leaves the screen.
+      vec3 deckMirror(vec2 p,vec3 ray,float rough){
+        vec3 sky=mix(surfaceHaze,surfaceZenith,smoothstep(.02,.78,ray.y));
+        vec2 travel=mix(vec2(-1.),vec2(1.),step(vec2(0.),ray.xz))/max(vec2(.0001),abs(ray.xz));
+        vec2 front=(vec2(28.8,-24.)-p)*travel;
+        vec2 back=(vec2(40.4,19.)-p)*travel;
+        vec2 nearWall=min(front,back),farWall=max(front,back);
+        float enter=max(nearWall.x,nearWall.y),leave=min(farWall.x,farWall.y);
+        if(enter>0. && leave>enter){
+          float h=ray.y*enter;
+          float blur=.17+rough*rough*enter*.47;
+          float limit=islandHeight*(1.-.56*smoothstep(8.,20.,abs(p.y+enter*ray.z+5.)));
+          float hull=(1.-smoothstep(limit-blur,limit+blur,h))*smoothstep(0.,blur,leave-enter);
+          float bridge=1.-smoothstep(.53,.95+blur,abs(h-14.15));
+          sky*=mix(vec3(1.),vec3(.24,.28,.34)*(1.-.53*bridge),hull);
+        }
+        return sky;
+      }
+      // A droplet dies before leaving its randomly offset cell. Fade by
+      // the physical pixel footprint to avoid distant sparkling.
+      vec2 rainSlope(vec2 p,float pixel){
+        vec2 uv=p*2.7;
+        vec4 seed=textureLod(deckGrain,(floor(uv)+.5)/256.,0.);
+        vec2 q=fract(uv)-.5+(seed.rg-.5)*.49;
+        float age=fract(surfaceClock*(1.28+seed.b)+seed.a);
+        float r=length(q);
+        float wave=(r-age*.21)*62.;
+        float rim=sin(wave)*(1.-smoothstep(0.,3.14,abs(wave)));
+        return q/max(.01,r)*rim*age*(1.-age)*.33*(1.-smoothstep(.004,.036,pixel));
       }
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
@@ -822,7 +1138,21 @@ function deckFinish(material,grain,paint){
       vec2 plateWidth=abs(px)+abs(py);
       vec2 span=abs(ddxDeck)+abs(ddyDeck);
       float pixel=max(span.x,span.y);
-      if(vDeck.z>.999 && pixel<2.){
+      float deckGloss=0.;
+      if(vDeck.z>.999){
+        // Preserve the broad rain value even across the close-detail
+        // cutoff. Ultra Low does no per-pixel deck noise sampling.
+        float damp=surfaceWet;
+        if(surfaceTier>.5 && surfaceTier<1.5 && pixel<2.){
+          vec4 grime=aggregate(deckPos,ddxDeck,ddyDeck,vec2(.007,.004));
+          float weight=1.-smoothstep(.55,2.,pixel);
+          diffuseColor.rgb*=1.+grime.g*.28*weight;
+          damp*=1.+grime.r*.55*weight;
+        }
+        diffuseColor.rgb*=1.-(deckPaint ? .13 : .27)*damp;
+        roughnessFactor=mix(roughnessFactor,.49,clamp(damp,0.,1.));
+      }
+      if(surfaceTier>=2. && vDeck.z>.999 && pixel<2.){
         // Break up rolled strips and paint with independently oriented
         // oxidisation, scuff, brush and aggregate scales. The derivatives
         // are from continuous local coordinates, even at a cable seam.
@@ -844,12 +1174,59 @@ function deckFinish(material,grain,paint){
           tone=mix(tone,vec3(.066,.074,.082),bright*chips*.81);
           float track=abs(abs(deckPos.x)-8.22);
           float rail=1.-smoothstep(.10,.24,abs(track-.19)+.4*pixel);
-          if(deckPos.y> -148. && deckPos.y<(deckPos.x<0.?4.:-14.)){
+          float stationZ=deckPos.y-(deckPos.x<0.?2.:-16.);
+          if(deckPos.y> -148. && stationZ<2.){
             smoothness=rail*.88;
             tone+=vec3(.10,.11,.12)*rail;
           }
-          if(abs(deckPos.x)<16.5 && deckPos.y>63.4 && deckPos.y<100.4)
-            smoothness=max(smoothness,1.-smoothstep(.04,.12,abs(mod(deckPos.y-58.,12.)-6.)+pixel));
+          // Flush fittings stay inside the existing paint footprints.
+          // Fade sub-pixel metalwork before its highlights can shimmer.
+          float detail=1.-smoothstep(.025,.14,pixel);
+          float aa=max(.003,pixel*.5);
+          if(detail>0. && track<.13 && abs(stationZ)<.7){
+            // Forked launch shuttle, socket and transverse pin.
+            float throat=1.-smoothstep(.055-aa,.055+aa,track);
+            float pin=1.-smoothstep(.056-aa,.056+aa,abs(stationZ-.19));
+            tone=mix(tone,vec3(.012,.017,.022),detail*throat*step(-.34,stationZ));
+            tone=mix(tone,vec3(.33,.36,.37),detail*pin);
+            smoothness=max(smoothness,detail*max(pin,1.-throat));
+          }
+          if(detail>0. && track<5.52 && abs(stationZ-16.77)<1.97){
+            // Each deflector leaf has six cooling channels, paired
+            // retaining strips and a row of countersunk fasteners.
+            vec2 leaf=vec2(mod(track,1.84)-.92,stationZ-16.77);
+            float channel=mod(leaf.x+.90,.30)-.15;
+            float rib=1.-smoothstep(.008-aa,.008+aa,abs(channel));
+            float strip=1.-smoothstep(.064-aa,.064+aa,abs(abs(leaf.y)-1.81));
+            float bolt=1.-smoothstep(.035-aa,.035+aa,length(vec2(channel,abs(leaf.y)-1.81)));
+            float heat=(1.-smoothstep(.6,5.4,track))*(.6+stain.r*.55);
+            tone*=mix(vec3(1.),vec3(.87,.68,.56),heat*detail);
+            tone*=1.-.55*rib*detail;
+            tone=mix(tone,vec3(.19,.21,.22),strip*detail);
+            tone*=1.-.88*bolt*detail;
+            smoothness=max(smoothness,strip*detail);
+          }
+          if(deckPos.y>63.4 && deckPos.y<100.4){
+            float cable=mod(deckPos.y-58.,12.)-6.;
+            if(abs(deckPos.x)<16.5){
+              smoothness=max(smoothness,1.-smoothstep(.04,.12,abs(cable)+pixel));
+              if(detail>0. && abs(cable)<.08){
+                // Twisted wire rope with a rounded, burnished crown.
+                float twist=sin(39.*deckPos.x+26.*cable)*(1.-smoothstep(.02,.08,pixel));
+                float crown=1.-smoothstep(.012,.08,abs(cable));
+                tone*=1.+detail*(.27*twist+.84*crown-.52);
+                bump.y+=detail*(cable*5.+.09*twist);
+              }
+            }else if(detail>0. && abs(abs(deckPos.x)-17.1)<.265 && abs(cable)<.43){
+              // Guide roller, grooved waist and dark bearing collars.
+              float across=(abs(deckPos.x)-17.1)/.265;
+              float collar=smoothstep(.29,.34,abs(cable));
+              float groove=1.-smoothstep(.047,.088,abs(cable));
+              tone*=1.+detail*(.38-.72*across*across-.75*collar-.67*groove);
+              smoothness=detail*(1.-collar);
+              bump.x+=.55*detail*across*sign(deckPos.x);
+            }
+          }
           wear*=.52;
           bump*=.42;
         }else{
@@ -907,13 +1284,44 @@ function deckFinish(material,grain,paint){
           }
           tone*=.24+.76*smoothstep(.02,.91,sqrt(shadow));
         }
+        float fresh=tireMark(deckPos);
+        tone*=1.-fresh*.36;
+        smoothness=max(smoothness,.39*fresh);
+        if(surfaceTier>=3.){
+          // Heat-stained catapult runs and long, narrow hook scars
+          // follow the real shuttle and arresting-wire positions.
+          float launch=deckPos.y-(deckPos.x<0.?2.:-16.);
+          float railEdge=abs(abs(deckPos.x)-8.22);
+          float exhaust=(1.-smoothstep(.48,2.4,railEdge+.35*stain.a))
+                        *smoothstep(-154.,-90.,launch)*(1.-smoothstep(9.,19.,launch));
+          tone*=mix(vec3(1.),vec3(.86,.81,.76),exhaust*(.72+.51*scuff.b));
+          float hook=1.-smoothstep(.02,.055+.5*pixel,abs(deckPos.x+.044*stain.r));
+          hook*=smoothstep(20.,64.,deckPos.y)*(1.-smoothstep(98.,112.,deckPos.y))
+                *(1.-smoothstep(.025,.15,pixel))*smoothstep(-.46,.1,brush.g+stain.b);
+          tone+=vec3(.076,.083,.089)*hook;
+          smoothness=max(smoothness,.67*hook);
+        }
         tone*=clamp(1.+wear,.45,1.55);
-        diffuseColor.rgb=mix(diffuseColor.rgb,tone,resolve);
         float rough=clamp((deckPaint ? .70 : .86)-smoothness*.4+brush.a*.1,.26,.95);
+        if(surfaceWet>.001){
+          // Vary film depth over broad, skewed hollows. Reuse the
+          // same stain samples on both batches to avoid decal seams.
+          float hollow=.58*stain.b+.31*scuff.a+.11*brush.r;
+          float pool=smoothstep(.31,.55,hollow+surfaceWet*.41)*surfaceWet;
+          pool*=1.-.65*fresh;
+          tone*=1.-pool*(deckPaint ? .09 : .19);
+          float film=surfaceWet*(deckPaint ? .54 : .39)+pool*.55;
+          rough=mix(rough,.17+.09*surfaceRain,min(1.,film));
+          bump*=1.-.9*pool;
+          if(surfaceTier>=3.)deckGloss=pool*resolve;
+          if(surfaceTier>=4. && pixel<.036 && surfaceRain>.001)
+            bump+=transpose(skew)*rainSlope(skew*deckPos,pixel)*surfaceRain*pool;
+        }
+        diffuseColor.rgb=mix(diffuseColor.rgb,tone,resolve);
         roughnessFactor=mix(roughnessFactor,rough,resolve);
         metalnessFactor=mix(metalnessFactor,smoothness*.57,resolve);
         normal=normalize(normal+resolve*(vDeckRight*bump.x+cross(vDeckRight,normal)*bump.y));
-      }else if(vDeck.z<.001 && !deckPaint && max(plateWidth.x,plateWidth.y)<.54){
+      }else if(surfaceTier>=2. && vDeck.z<.001 && !deckPaint && max(plateWidth.x,plateWidth.y)<.54){
         // The same field supplies salt streaks on the ship's vertical
         // plating. Use the dominant wall axis to keep the runs upright.
         vec4 salt=aggregate(vPlate.xy,px,py,vec2(.035,.008));
@@ -938,31 +1346,80 @@ function deckFinish(material,grain,paint){
             vec3 clearances=vec3(8.,12.45,16.7)-vPlate.z;
             vec3 shade=step(vec3(0.),clearances)*(1.-smoothstep(vec3(0.),vec3(1.25),clearances));
             enamel*=1.-.34*max(shade.x,max(shade.y,shade.z));
+            // Oxide collects below the welds, while the glass picks up
+            // the brighter horizon at the foot of each raked window.
+            float runoff=smoothstep(.07,.39,salt.b+grit.g*.28);
+            float drip=1.-smoothstep(.03,.64,mod(-vPlate.z,2.31));
+            enamel*=mix(vec3(1.),vec3(.94,.78,.65),drip*runoff*(1.-glassPane));
+            vec2 panes=abs(vec2(13.75,18.)-vPlate.z);
+            float horizon=1.-smoothstep(.02,.46,min(panes.x,panes.y));
+            enamel+=vec3(.019,.039,.048)*horizon*glassPane;
+          }else{
+            // Breaking waves leave a patchy chalk line above the boot top.
+            float wash=1.-smoothstep(-18.7,-15.8,vPlate.z+salt.g*1.1);
+            enamel+=vec3(.035,.045,.049)*wash*(.51+grit.b);
           }
         }
+        // Salt spray leaves a damp band below the scuppers even when
+        // clear. Darker rivulets run farther down the hull in rain.
+        float splash=1.-smoothstep(-19.2,-16.,vPlate.z+salt.r*1.2);
+        float drip=smoothstep(-.29,.18,salt.r+grit.g*.38);
+        float moisture=max(splash,surfaceWet*(.39+.56*drip));
+        enamel*=1.-.22*moisture*(1.-glassPane);
         diffuseColor.rgb=mix(diffuseColor.rgb,enamel,distanceFade);
-        roughnessFactor=mix(roughnessFactor,clamp(.68+grit.a*.18-.33*glassPane,.26,.91),distanceFade);
+        roughnessFactor=mix(roughnessFactor,clamp(.68+grit.a*.18-.33*glassPane-.26*moisture,.19,.91),distanceFade);
       }
+    `).replace('#include <opaque_fragment>',`
+      if(deckGloss>.002){
+        vec3 viewDir=normalize(vViewPosition);
+        float edge=1.-clamp(dot(viewDir,normal),0.,1.);
+        vec3 reflected=inverseTransformDirection(reflect(-viewDir,normal),viewMatrix);
+        float fresnel=.033+.34*edge*edge*edge*edge;
+        outgoingLight=mix(outgoingLight,deckMirror(deckPos,reflected,roughnessFactor),deckGloss*fresnel);
+      }
+      #include <opaque_fragment>
     `);
   };
 }
 
 // All three batches use local metre coordinates and no network assets.
-export function makeCarrier() {
+export function makeCarrier(noiseTexture) {
   const b=batch(), p=batch(), l=batch(), group=new T.Group();
   const close={b:batch(b),p:batch(p),l:batch(l)};
+  // The close and permanent batches write to the same vertex pools.
+  // Paint stays on the deck when the fittings above it are crushed.
+  const spans=new Map();
+  function begin(key){
+    const start=b.positions.length,lamps=l.positions.length;
+    return ()=>spans.set(key,[[start,b.positions.length],[lamps,l.positions.length]]);
+  }
   group.name='Carrier 72';
-  buildHull(b,l);
+  buildHull(b,l,close.b);
   buildDeck(b,p,l,close);
-  buildIsland(b,p,l);
-  outfitting(b,p,l,close);
+  const islandDone=begin('island');
+  buildIsland(b,p,l,close.b);
+  islandDone();
+  outfitting(b,p,l,close,begin);
   const surface={vertexColors:true,side:T.DoubleSide};
   const decal={...surface,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2};
   group.add(b.mesh('Hull and island',new T.MeshStandardMaterial({...surface,roughness:.73,metalness:.14}),close.b),
     p.mesh('Flight deck markings',new T.MeshStandardMaterial({...decal,roughness:.68,metalness:.08}),close.p),
     l.mesh('Approach lights',new T.MeshBasicMaterial({...decal,toneMapped:false}),close.l));
   const grain=deckGrain();
-  deckFinish(group.children[0].material,grain,false);
-  deckFinish(group.children[1].material,grain,true);
+  const climate=surfaceClimate(carrier,noiseTexture);
+  // Sample one original mast vertex to follow its actual collapse and
+  // reversal on replay. No mesh scan, extra cameras or copies each frame.
+  const [start,end]=spans.get('island')[0],positions=group.children[0].geometry.attributes.position.array;
+  let mast=start+1;
+  for(let i=mast+3;i<end;i+=3)if(positions[i]>positions[mast])mast=i;
+  const intact=positions[mast];
+  climate.uniforms.islandHeight={value:20.95};
+  group.userData.updateSurface=(time,weather,tier,f)=>{
+    climate.update(time,weather,tier,f);
+    climate.uniforms.islandHeight.value=20.95*positions[mast]/intact;
+  };
+  deckFinish(group.children[0].material,grain,false,climate.uniforms);
+  deckFinish(group.children[1].material,grain,true,climate.uniforms);
+  group.userData.updateDamage=carrierDamage(group.children[0].geometry,group.children[2].geometry,spans);
   return group;
 }

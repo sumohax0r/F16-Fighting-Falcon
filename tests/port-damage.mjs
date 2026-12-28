@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {PerspectiveCamera,Scene,Vector3} from '../dist/three.module.js';
+import {weather} from '../dist/atmosphere.js';
+import {createTerrain} from '../dist/terrain.js';
+import {traceBuildings,damageScenery,resetScenery} from '../dist/settlements.js';
+import {solidHit} from '../dist/solids.js';
+
+test('quay stacks, terminal sheds and service buildings break independently and restore on seek',async()=>{
+  const scene=new Scene(),cam=new PerspectiveCamera(),sky=weather(0);
+  const original=globalThis.fetch;
+  globalThis.fetch=async url=>new Response(await readFile(url));
+  let terrain;
+  try{terrain=createTerrain(scene);await terrain.ready}finally{globalThis.fetch=original}
+  cam.position.set(1000,80,1200);
+  const render=t=>terrain.update(cam,t,sky);
+  render(1);
+  const g=scene.getObjectByName('Port and warehouses').geometry;
+  const intact=g.index.array.slice();
+  const drop=(x,z)=>traceBuildings(new Vector3(x,150,z),new Vector3(x,0,z));
+  const blocked=p=>solidHit(p,p)===0;
+  assert.equal(drop(919,1093),null,'open gap between neighbouring stacks');
+  assert.equal(drop(1021,1150)?.kind,'warehouse','projecting loading hood');
+  const hits=[];
+  for(const [x,z,kind] of [[919,1091.635,'cargo'],[1041,1150,'warehouse'],[1305,735,'warehouse']]){
+    const p=drop(x,z);
+    assert.equal(p?.kind,kind);
+    const inside=p.clone();inside.y-=.2;
+    assert.ok(blocked(inside));
+    assert.equal(damageScenery(p,.1,3,k=>hits.push(k)),1);
+    assert.equal(damageScenery(p,.1,3),0);
+    assert.equal(drop(x,z),null);
+    assert.ok(!blocked(inside));
+  }
+  assert.deepEqual(hits,['cargo','warehouse','warehouse']);
+  assert.equal(drop(919,1094.365)?.kind,'cargo');
+  assert.equal(drop(1041,1310)?.kind,'warehouse');
+  assert.ok(blocked(new Vector3(919,3,1091.635)),'pier still supports the rubble');
+  render(3.3);
+  assert.ok(scene.getObjectByName('Failing walls and roof'));
+  const cargo=scene.getObjectByName('Scorched lots').geometry.attributes.position.array;
+  assert.ok(cargo.every(Number.isFinite));
+  const tumbling=cargo.slice();
+  const broken=g.index.array.slice();
+  assert.ok(broken.some((n,i)=>n!==intact[i]));
+  render(2);
+  assert.deepEqual(g.index.array,intact);
+  assert.equal(drop(919,1091.635)?.kind,'cargo');
+  assert.ok(blocked(new Vector3(1041,12,1150)));
+  render(9);
+  assert.deepEqual(g.index.array,broken);
+  assert.equal(drop(1041,1150),null);
+  assert.ok(cargo.some((v,i)=>v!==tumbling[i]),'cargo doors settle');
+  render(3.3);
+  assert.deepEqual(cargo,tumbling);
+  resetScenery();
+  assert.deepEqual(g.index.array,intact);
+  assert.equal(drop(1305,735)?.kind,'warehouse');
+  assert.ok(blocked(new Vector3(919,5,1091.635)));
+});

@@ -272,7 +272,7 @@ for(const hz of [30,60,240])test('mountain strike at '+hz+' Hz backs away before
   assert.ok(returned&&watch.impactPoint===null&&watch.impactScale===0);
 });
 
-for(const kind of ['bomb','missile'])test('a multiplayer base '+kind+' follows only its own round and impact',()=>{
+for(const kind of ['bomb','missile'])for(const city of [false,true])test('a multiplayer '+(city?'city ':'base ')+kind+' follows only its own round and impact',()=>{
   const {m,camera,watch,step}=setup();
   m.playerId='pilot';
   const old={id:101,from:'pilot',kind,pos:[500,190,-100],rot:[0,0,0,1]};
@@ -289,7 +289,7 @@ for(const kind of ['bomb','missile'])test('a multiplayer base '+kind+' follows o
   step(true,noop);
   assert.equal(watch.phase,'flight');
   const at=[0,7,-511];
-  frame.events.push({from:'pilot',type:kind==='bomb'?'baseHit':'baseMiss',roundId:105,pos:at});
+  frame.events.push({from:'pilot',type:city?'baseCity':kind==='bomb'?'baseHit':'baseMiss',roundId:105,pos:at});
   step(true,noop);
   assert.equal(watch.phase,'impact');
   assert.deepEqual(watch.impactPoint.toArray(),at);

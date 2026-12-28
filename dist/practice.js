@@ -2,16 +2,14 @@
 // T hands the sight back to the practice contacts. A released round stays
 // on its own flight path when the pilot changes modes or switches cameras.
 import {position,clamp} from './flight.js';
-import {weaponCode,weaponRail,missileSpec,spreadRocket,damageScale} from './payload.js';
+import {catalog,weaponCode,weaponRail,weaponSide,missileSpec,spreadRocket,damageScale} from './payload.js';
 import {spendWeapon} from './reload.js';
 import {weaponReleased,weaponResolved} from './ga-combat.js';
 import {freeStore,freeBomb,ballistic} from './drops.js';
-import {traceScenery} from './settlements.js';
 import {baseContact,strikeVessels} from './vessels.js';
 import {disableBase} from './practice-bases.js';
-import {traceWorld} from './worldDamage.js';
 import {blastSite} from './pressure.js';
-import {splash,waterContact} from './impact-surface.js';
+import {splash,waterContact,traceObstacle} from './impact-surface.js';
 import {damageReporter} from './ga-damage.js';
 const nose=position(0,0,-1),up=position(1,0,0),start=position(),point=position(),step=position(),gap=position();
 const keys=['missiles','bombs'];
@@ -37,16 +35,12 @@ function switchStores(f,m,play,toast){
 function shoot(f,m,play,toast){
   const kit=m.loadout,key=m.air?'missiles':'bombs',number=kit[key];
   if(number<=0||f.grounded||f.crashed){toast(f.grounded?'Take off first':'Station empty');return}
-  const side=number%2?-1:1;
   const rail=weaponRail(kit,m.air);
-  const b=freeStore(f,side,kit[rail]);
+  const side=weaponSide(kit,rail);
+  const b=freeStore(f,side,kit[rail],rail);
   b.kind=m.air?'missile':'bomb';
   b.serial=++m.shots;
   if(m.air){
-    const outer=rail==='outer';
-    const pod=b.store==='rocketPod';
-    b.pos.set(side*(outer?3.51:4.901),pod?-.533:outer?-.374:.028,pod?1.241:1.13).applyQuaternion(b.rot).add(f.pos);
-    b.origin.copy(b.pos);
     b.dir=nose.clone().applyQuaternion(b.rot);
     spreadRocket(b);
     b.speed=f.speed;
@@ -61,8 +55,8 @@ function shoot(f,m,play,toast){
 function missile(b,dt,ground){
   b.age+=dt;
   const old=b.speed;
-  const ratio=missileSpec(b.store).boost/585;
-  b.speed=Math.min(832*ratio,old+dt*328*ratio);
+  const spec=missileSpec(b.store),ratio=spec.boost/585;
+  b.speed=Math.min(832*ratio,old+dt*328*ratio*((spec.ramp??1.61)/1.61));
   const d=dt*.5*(old+b.speed),n=Math.max(1,Math.ceil(d/10));
   for(let i=0;i<n;i++){
     const p=b.pos;
@@ -92,7 +86,7 @@ export function registerImpact(f,m,b,ground,toast){
   if(sea)p.y=Math.max(0,ground(p.x,p.z));
   const kind=b.object||'';
   const radius=isBomb?43:16;
-  const count=kind==='air'?0:blastSite(p,radius,f.time,b.store,m,sea);
+  const count=kind==='air'?0:blastSite(p,radius,f.time,b.store,b.hostile?null:m,sea);
   // A strike on a neighbouring fixture can still collapse the designated
   // hangar. Match the airfield's blast radius without changing the actual
   // impact point, object type, or its destruction report.
@@ -105,7 +99,7 @@ export function registerImpact(f,m,b,ground,toast){
   if(kind==='shop'||kind==='apartment'||kind==='ship')scale*=1.26;
   if(kind==='air')scale=.36;
   scale*=damageScale(b.store);
-  const entry={pos:p,time:f.time,sea,scale,kind,serial:b.serial};
+  const entry={pos:p,time:f.time,sea,scale,kind,store:b.store,serial:b.serial};
   (m.impacts??=[]).push(entry);
   return entry;
 }
@@ -115,7 +109,7 @@ function advance(f,m,dt,ground,toast){
     const b=shots[i];
     start.copy(b.pos);
     let hit=b.kind==='bomb'?freeBomb(f,b,dt,ground):missile(b,dt,ground);
-    const wall=traceWorld(start,b.pos,traceScenery(start,b.pos));
+    const wall=traceObstacle(start,b.pos);
     if(wall){b.pos.copy(wall);b.object=wall.kind;hit=true}
     const jet=m.foe&&intercept(start,b.pos,m.foe.pos,9);
     const blast=!jet&&hit&&b.kind==='bomb'?20*damageScale(b.store):0;
@@ -141,14 +135,15 @@ function advance(f,m,dt,ground,toast){
 }
 const roofMark={};
 function bombMark(f,m,ground){
-  const mark=ballistic(f,ground,m.prediction||{}),site=m.site;
+  const rail=weaponRail(m.loadout,false);
+  const mark=ballistic(f,ground,m.prediction||{},rail,true),site=m.site;
   if(m.online||!site?.base||site.disabled||site.friendly)return mark;
   const height=site.pos.y+(site.bounds?.[2]??0);
   if(mark.point.y>=height||f.pos.y<=height)return mark;
   // Test the descending crossing of the actual deck or roof plane. Sampling
   // a raised terrain patch would catch a bomb passing *under* the carrier
   // rim, or skip an edge entirely between terrain probes at high speed.
-  ballistic(f,()=>height,roofMark);
+  ballistic(f,()=>height,roofMark,rail);
   if(roofMark.time>=0&&roofMark.time<mark.time&&baseContact(site,roofMark.point,roofMark.point)<=1){
     mark.point.copy(roofMark.point);
     mark.time=roofMark.time;
@@ -168,6 +163,8 @@ export function updateFree(f,m,dt,play,toast,ground){
   m.code=m.air?'VIS':'CCIP';
   m.button=f.grounded||!left?'':m.air?'Fire':'Release';
   m.text=f.grounded?'Take off to begin':!left?'Station empty  ·  Reload or switch weapon':m.air?'Nose sight  ·  No lock required':'Impact point  ·  Release at will';
+  if(!m.air&&left&&!f.grounded&&catalog[m.loadout[weaponRail(m.loadout,false)]]?.laser)
+    m.text=m.targets?'Unguided  ·  Switch to target tracking for laser':'Unguided  ·  Enable targets for laser';
   m.ready=false;
   if(!left||f.grounded){m.prediction=null;return}
   if(m.air){

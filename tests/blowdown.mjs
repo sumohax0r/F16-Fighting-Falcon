@@ -1,6 +1,8 @@
+import {Flight} from '../dist/flight.js';
 import test,{before,afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import {solidHit} from '../dist/solids.js';
 import {Scene,PerspectiveCamera,Vector3} from '../dist/three.module.js';
 import {createTerrain,ground,damageTerrain,resetTerrain} from '../dist/terrain.js';
 import {traceScenery,damageScenery,resetScenery} from '../dist/settlements.js';
@@ -109,4 +111,36 @@ test('a single house strike fells garden trees and throws roof slabs that replay
   look(p,2.5);assert.deepEqual(pos.array,airborne);
   look(p,20);const settled=pos.version;
   look(p,40);assert.equal(pos.version,settled);
+});
+
+test('sweeps share the standing, broken and rewound forest with the renderer',()=>{
+  const p=root(3168,864);
+  look(p,0);
+  const [x,y,z,h]=stand(p,18).sort((a,b)=>b[3]-a[3])[0];
+  const crown=new Vector3(x,y+h*.56,z);
+  const a=crown.clone().setY(y+65),b=crown.clone().setY(y+4);
+  const hit=solidHit(a,b);
+  assert.ok(hit>0&&hit<1);
+  assert.ok(solidHit(a,b,1)<hit);
+  assert.equal(solidHit(crown,crown),0);
+  damageScenery(p,43,2);
+  look(p,10);
+  assert.equal(solidHit(a,b),Infinity);
+  const stump=new Vector3(x,ground(x,z)+.03,z);
+  assert.equal(solidHit(stump,stump,.1),0);
+  look(p,1);
+  assert.equal(solidHit(a,b),hit);
+});
+
+test('a fast dive into a rendered treetop stops above the ground across frame rates',()=>{
+  const p=root(3168,864);
+  look(p,0);
+  const [x,y,z,h]=stand(p,28).sort((a,b)=>b[3]-a[3])[0];
+  for(const rate of [30,120,240]){
+    const f=new Flight({pos:[x,y+h+30,z],pitch:-90,speed:510,throttle:.89},ground,()=>{});
+    for(let i=0;i<rate&&!f.crashed;i++)f.step(1/rate,{},false);
+    assert.ok(f.crashed);
+    assert.match(f.failure,/tree/);
+    assert.ok(f.pos.y>y+h*.83);
+  }
 });

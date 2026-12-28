@@ -35,6 +35,22 @@ function setup(){
   return {me,ally,red,other,frame,net,sent,fire,messages,sounds,start,...start()};
 }
 
+test('returning pilots can choose to engage and protected contacts yield to eligible targets',()=>{
+  const {me,red,other,m,advance,fire,frame}=setup();
+  frame.contest={mode:'hill',center:[0,1000,0],inside:[],hold:{A:11}};
+  me.grace=4;
+  advance();
+  assert.equal(m.hillCue,'No capture');assert.equal(m.holdSeconds,11);
+  assert.equal(m.button,'Engage');assert.match(m.text,/Protected 4 s/);
+  m.action=true;advance();
+  assert.deepEqual(fire,['contest:engage']);
+  delete me.grace;red.grace=2;
+  advance();assert.equal(m.targetId,other.id);
+  other.alive=false;m.action=true;advance();
+  assert.equal(m.button,'');assert.equal(m.ready,false);assert.match(m.text,/Protected 2 s/);
+  assert.deepEqual(fire,['contest:engage']);
+});
+
 test('designation persists through crossings and the next-target command skips teammates and wrecks',()=>{
   const {m,advance,net,frame,me,red,other,sent,fire}=setup();
   net.frame=null;
@@ -181,4 +197,27 @@ test('a real room simulation drives a missile through launch, camera tracking an
   for(let i=0;i<25;i++)draw(true);
   assert.equal(camera.phase,'impact');assert.equal(m.kills,1);
   assert.ok(m.blast?.isVector3);assert.equal(m.rockets.length,0);
+});
+
+test('Hill marks the center without replacing the air target, reloads aloft and reports a loss',async()=>{
+  const {waypoint}=await import('../dist/navigation.js');
+  const {m,f,frame,me,red,advance,sounds,messages}=setup();
+  frame.contest={mode:'hill',center:[0,1200,-4000],control:'neutral',inside:[],limit:60};
+  me.ammo=0;me.cooldown=8;
+  advance();
+  assert.equal(m.targetId,red.id);
+  assert.equal(m.hillCue,'000° 4.0 km');
+  assert.deepEqual(waypoint(f).toArray(),frame.contest.center);
+  assert.match(m.text,/Missile reload.*8 s/);
+  me.ammo=4;me.cooldown=0;
+  frame.contest.inside=[me.id];frame.contest.control='blue';f.pos.z=-3200;
+  advance();
+  assert.equal(m.hillCue,'In 0.8 km');
+  assert.equal(m.loadout.missiles,4);
+  frame.won=true;frame.contest.winner='red';frame.scores.red=60;
+  advance();
+  assert.equal(m.code,'LOST');
+  assert.ok(m.formationWon);
+  assert.equal(sounds.at(-1),'alert');
+  assert.ok(!messages.some(message=>message.includes('Victory')));
 });

@@ -3,11 +3,15 @@ import {difficultyNames,difficultyTier} from './difficulty.js';
 import {roomChat} from './room-chat.js';
 import {track} from './analytics.js';
 import {roomEvents} from './room-events.js';
-import {battleBrief,battleResult} from './battle-hud.js';
+import {modes,limits} from './air-contest.js';
+import {contestBrief,battleBrief,battleResult} from './battle-hud.js';
 
 const $=id=>document.getElementById(id);
 const escapeHtml=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-const modes={coop:'Co-op vs AI',teams:'Red vs Blue'};
+function rules(mode,all=false){
+  return (all||mode==='teams'?battleBrief(mode==='teams'):'')+
+    Object.keys(limits).filter(key=>all||key===mode).map(key=>contestBrief(key,key===mode)).join('');
+}
 const modeLabel=r=>r.mode==='coop'?modes.coop+' · '+difficultyNames[difficultyTier(r.difficulty)]:modes[r.mode];
 const vacant=r=>r.phase==='lobby'&&r.count===0;
 const button=(action,label,primary=false)=>'<button type="button" data-mp="'+action+'" class="'+(primary?'mpPrimary':'')+'">'+label+'</button>';
@@ -36,7 +40,7 @@ function aiRule({aiCount=defaultAI.aiCount,aiRespawn=defaultAI.aiRespawn,difficu
     ' '+aiBehavior[difficultyTier(difficulty)];
 }
 function aiOptions(room,disabled=false){
-  return '<div class="mpAI" id="coopOptions"'+(room.mode==='teams'?' hidden':'')+'>'+
+  return '<div class="mpAI" id="coopOptions"'+(room.mode&&room.mode!=='coop'?' hidden':'')+'>'+
     options('aiCount','AI opponents',aiCounts,room.aiCount??defaultAI.aiCount,disabled)+
     options('aiRespawn','AI respawn',aiDelays,room.aiRespawn??defaultAI.aiRespawn,disabled)+
     options('difficulty','AI difficulty',difficultyNames,difficultyTier(room.difficulty),disabled)+
@@ -70,9 +74,10 @@ export function createLobby({updates,modal,hide,launch,returnToMenu,matchState=(
   let outcome=null;
   function frame(snapshot){
     events.frame(snapshot);
-    if(snapshot.battle?.winner){
+    const result=snapshot.battle||snapshot.contest;
+    if(result?.winner){
       const player=snapshot.actors.find(a=>a.id===net.id);
-      outcome=battleResult(snapshot.battle,snapshot.scores,player?.team);
+      outcome=battleResult(result,snapshot.scores,player?.team);
     }
   }
   const net=createMultiplayer({updates,onRoom:roomChanged,onFrame:frame,onExit:events.exit,
@@ -115,7 +120,8 @@ export function createLobby({updates,modal,hide,launch,returnToMenu,matchState=(
       if(!k)return;
       if(page==='create'){
         if(k==='mode'){
-          $('coopOptions').hidden=event.target.value==='teams';
+          $('coopOptions').hidden=event.target.value!=='coop';
+          for(const mode of Object.keys(limits))$(mode+'Rules').hidden=event.target.value!==mode;
           $('battleRules').hidden=event.target.value!=='teams';
         }
         if(k==='aiCount'||k==='aiRespawn'||k==='difficulty')$('coopHint').textContent=aiRule(selectedSettings());
@@ -212,13 +218,13 @@ export function createLobby({updates,modal,hide,launch,returnToMenu,matchState=(
     screen('join',takeover?'Take over server':'Join server','<form><h3>'+escapeHtml(r.title)+'</h3><p>'+
       (r.mode?modeLabel(r)+' · '+scenarios[r.scenario]+' · '+r.separation/1000+' km':'Invite · '+escapeHtml(r.code))+
       '</p>'+(r.mode==='coop'&&r.aiCount!=null&&r.aiRespawn!=null?'<p>'+aiRule(r)+'</p>':'')+
-      (r.mode==='teams'?battleBrief():'')+
+      rules(r.mode)+
       (takeover?'<p>The first pilot to join this empty server becomes its admin.</p>':'')+
       identify()+(r.private?input('Four-digit code','roomPin',pin,4,'type="password" inputmode="numeric" pattern="[0-9]{4}"'):'')+
       moderation+'<button class="mpPrimary">'+(takeover?'Take over':'Join server')+'</button></form>');
   }
   function create(){
-    screen('create','Create server','<form>'+identify()+input('Server name','roomName',draft.title||'',32)+settings(draft)+aiOptions(draft)+battleBrief(draft.mode==='teams')+
+    screen('create','Create server','<form>'+identify()+input('Server name','roomName',draft.title||'',32)+settings(draft)+aiOptions(draft)+rules(draft.mode,true)+
       radio('Private server','roomPrivate',draft.private)+'<p>Private servers stay listed. Pilots need your four-digit code or invite link to join.</p>'+moderation+'<button class="mpPrimary">Create server</button></form>');
   }
   function saveDraft(){
@@ -347,11 +353,12 @@ export function createLobby({updates,modal,hide,launch,returnToMenu,matchState=(
       return;
     }
     if(playing){playing=false;returnToMenu();updates?.check()}
-    const admin=net.id===room.admin,teams=room.mode==='teams',n=room.players.length;
+    const admin=net.id===room.admin,teams=room.mode!=='coop',n=room.players.length;
     const side=team=>{
       const pilots=room.players.filter(p=>p.team===team);
       return '<section class="mpSquad '+team+'" data-team="'+team+'"><h3>'+
-        (teams?(team==='blue'?'Blue team · North Coast':'Red team · Carrier'):'Allied pilots')+' · '+pilots.length+'</h3>'+
+        (teams?(team==='blue'?'Blue team':'Red team')+
+          (room.mode==='teams'?(team==='blue'?' · North Coast':' · Carrier'):''):'Allied pilots')+' · '+pilots.length+'</h3>'+
         (pilots.map(p=>'<div class="mpPilot" data-id="'+escapeHtml(p.id)+'" draggable="'+(admin&&teams)+'"><strong>'+escapeHtml(p.name)+'</strong>'+
            (p.id===net.id?'<i>You</i>':'')+(p.id===room.admin?'<i>Admin</i>':'')+
            (admin&&teams?button('move',team==='red'?'Move to blue':'Move to red'):'')+'</div>').join('')||
@@ -363,7 +370,7 @@ export function createLobby({updates,modal,hide,launch,returnToMenu,matchState=(
       (room.private?'<span class="mpPin">'+(admin?'PIN · '+escapeHtml(net.pin):'Private')+'</span>':'<span>Public</span>')+
       (admin?button('invite','Copy invite link'):'')+'</div>'+
       (teams&&outcome?'<div class="lastBattle" role="status"><b>'+outcome.title+'</b> '+escapeHtml(outcome.detail)+' · '+escapeHtml(outcome.score)+'</div>':'')+
-      settings(room,!admin)+(teams?battleBrief():'')+
+      settings(room,!admin)+rules(room.mode)+
       '<div class="mpTeams">'+side('blue')+(teams?side('red'):'<section class="mpSquad red"><h3>AI interceptors · '+(Number(room.aiCount)||n)+'</h3>'+aiOptions(room,!admin)+'</section>')+'</div>'+
       '<div class="mpFooter">'+button('leave','Leave server')+'<p>'+
       (admin?(teams?'Drag pilots or use Move. Each team needs a pilot.':'Share an invite or start a solo sortie.'):'Waiting for the admin to launch.')+'</p>'+

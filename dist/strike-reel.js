@@ -30,7 +30,7 @@ export function strikeReel(tape,f,m,ground){
   // delayed fuse. For the other stores stretch the last moments of the fall.
   const lead=drone?.35:fuse?1.45:.75,wide=fuse?1.09:.14;
   if(time-lead<tape.start||time+1.9>tape.end)return null;
-  const scale=drone?1:damageScale(end.op.loadout?.outer);
+  const scale=drone?1:damageScale(end.op.blastStore??end.op.loadout?.outer);
   const axis=position(0,0,-1).applyQuaternion(end.op.rotation).setY(0).normalize();
   const hull=end.op.ships?.find(s=>s.disabled&&Math.abs(s.hitTime-time)<.2);
   const azimuth=drone?Math.atan2(-axis.x,-axis.z):ship?PI/2-(hull?.hdg??0):.78;

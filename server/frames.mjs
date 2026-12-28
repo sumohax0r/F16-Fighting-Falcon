@@ -1,12 +1,13 @@
 // compact-1 is a complete, independently decodable snapshot. References
 // are indexes within this frame, so dropped frames and reconnects need
 // no replay. Preserve IDs in events for players who have since departed.
-export function packFrame({match,time,scores,actors,shots,events,won,battle}){
+export function packFrame({match,time,scores,actors,shots,events,won,battle,contest,cityDamage}){
   const slots=new Map();
   for(let i=0;i<actors.length;i++)slots.set(actors[i].id,i);
   const ref=id=>slots.get(id)??id;
   const frame=[match,time,scores.blue,scores.red,
-    actors.map(a=>[a.id,a.name,(a.team==='red'?1:0)|(a.npc?2:0)|(a.alive?4:0)|(a.relaunch?8:0),
+    // Upper bits carry remaining whole seconds of airborne protection.
+    actors.map(a=>[a.id,a.name,(a.team==='red'?1:0)|(a.npc?2:0)|(a.alive?4:0)|(a.relaunch?8:0)|((a.grace||0)<<4),
       a.pos,a.rot,a.speed,a.burner,a.gear,a.life,a.respawn,ref(a.target),a.lock,a.cooldown,a.kills,a.deaths,
       ...(a.ammo==null?[]:[a.ammo,a.service,a.refills]),
       ...(a.rescue?[[a.rescue.status,a.rescue.pos,a.rescue.heading,a.rescue.bank,a.rescue.deploy,
@@ -16,9 +17,11 @@ export function packFrame({match,time,scores,actors,shots,events,won,battle}){
       // servicing aircraft, leaving existing field positions intact.
       ...(a.servicePhase?[null,null,null,null,a.servicePhase]:[])]),
     shots.map(s=>[s.id,ref(s.from),ref(s.to),s.pos,s.rot]),
-    events.map(e=>[e.id,e.time,e.type,ref(e.from),ref(e.to),e.pos,...(e.roundId?[e.kind,e.roundId]:[])])];
-  if(battle)frame.push(!!won,battle);
+    events.map(e=>[e.id,e.time,e.type,ref(e.from),ref(e.to),e.pos,...(e.roundId?[e.kind,e.roundId]:[]),...(e.properties?[e.properties]:[])])];
+  if(contest)frame.push(!!won,null,contest);
+  else if(battle)frame.push(!!won,battle);
   else if(won)frame.push(true);
+  if(cityDamage)frame[10]=cityDamage;
   return frame;
 }
 

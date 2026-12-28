@@ -7,7 +7,7 @@ const totals=new Map();
 const types=new Map();
 for(const [category,kinds] of Object.entries({
   building:['apartment','barn','boathouse','commercial','hangar','house','office','shop',
-    'silo','station','terminal','tower','warehouse','workshop'],
+    'silo','station','terminal','tower','lighthouse','warehouse','workshop'],
   vehicle:['car','cart','tractor','truck'],
   airfield_fixture:['gate','mast','sign','windsock'],
   tree:['tree'],boat:['ship'],train_car:['train'],parked_aircraft:['parked jet'],

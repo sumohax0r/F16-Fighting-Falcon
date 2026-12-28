@@ -1,3 +1,5 @@
+import {registerSolids,boxHit} from './solids.js';
+
 // Distances in metres relative to the centre of runway 36.
 // Shared by the concrete texture, taxi physics and approach obstruction checks.
 // The crosswind strip runs east-southeast. Distances along the strip
@@ -142,3 +144,23 @@ export function airportContact(f){
   }
   return false;
 }
+
+// Flight-only simulations have no rendered batches. Use the shared
+// fixture list until the corresponding scenery is attached.
+const active=new Map();
+export function attachFieldParts(name,hit){
+  active.set(name,hit);
+  return ()=>{if(active.get(name)===hit)active.delete(name)};
+}
+registerSolids('airfield structure',(a,b,r,jet)=>{
+  if(boxHit(a,b,r,680,34,-1800,3320,115,1800)===Infinity)return Infinity;
+  const buildings=active.get('station'),stands=active.get('parking');
+  let best=buildings?buildings(a,b,r,jet):Infinity;
+  if(stands)best=Math.min(best,stands(a,b,r,jet));
+  if(!buildings||!stands)for(const f of fixtures){
+    const [x,z,w,d,h]=f;
+    if((x===284?stands:buildings)||disabledFixtures.has(f))continue;
+    best=Math.min(best,boxHit(a,b,r,2000+x-w/2,35,z-d/2,2000+x+w/2,35+h,z+d/2));
+  }
+  return best;
+},'field');

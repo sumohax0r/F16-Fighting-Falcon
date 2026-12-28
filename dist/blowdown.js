@@ -1,6 +1,9 @@
 // The two forest LODs use different scatter grids. Keep sparse replacements
 // for affected tiles, independent of the viewport, quality and camera cache.
 import * as T from './three.module.js';
+import {forestCeiling} from './biomes.js';
+import {fractureTalus} from './rock-fracture.js';
+import {registerSolids,boxHit} from './solids.js';
 const {min,max,abs,sqrt,floor,cos,sin}=Math;
 let forest;
 export function damageTrees(p,radius,time,ground){
@@ -20,68 +23,137 @@ function entry(x,y,z,dx,dy,dz,r,h){
   const disc=b*b-c*(dx*dx+dy*dy+dz*dz);
   return disc<0?Infinity:c/(sqrt(disc)-b);
 }
-function trace(a,b,span,read){
-  const lo=min(a.y,b.y),hi=max(a.y,b.y);
-  if(lo>1140||hi<0)return null;
+// The near tile also owns the river talus. Undo the horizontal rotation
+// and approximate the bedding shear of talusVertex before clipping against
+// the slab and its four bevels. No GPU buffer or camera visibility needed.
+const start=new T.Vector3(),end=new T.Vector3();
+function slabHit(a,b,r,data,n){
+  const x=data[n],y=data[n+1],z=data[n+2],w=data[n+3],h=data[n+4],d=data[n+5];
+  const c=cos(data[n+6]),s=sin(data[n+6]),gx=.45*data[n+8],gz=.45*data[n+9];
+  const ax=a.x-x,az=a.z-z,bx=b.x-x,bz=b.z-z;
+  start.set(c*ax+s*az,a.y-y-gx*ax-gz*az,c*az-s*ax);
+  end.set(c*bx+s*bz,b.y-y-gx*bx-gz*bz,c*bz-s*bx);
+  const t=boxHit(start,end,r,-w,-1.85*h,-d,w,.86*h,d);
+  if(t===Infinity)return t;
+  const exit=1-boxHit(end,start,r,-w,-1.85*h,-d,w,.86*h,d);
+  const u=start.x/w,v=start.z/d,q=end.x/w,k=end.z/d;
+  const limit=1.55+r*Math.hypot(1/w,1/d);
+  // Clip the diagonal planes within the slab's entry and exit times.
+  start.set(u+v,0,u-v);
+  end.set(q+k,1,q-k);
+  return boxHit(start,end,0,-limit,t,-limit,limit,exit,limit);
+}
+
+function treeHit(a,b,pad,data,n){
+  // Palm fronds only occupy the upper portion of the sprite.
+  const u=a.x-data[n],v=a.y-data[n+1],s=a.z-data[n+2],h=data[n+3],w=data[n+4];
+  const palm=data[n+5]>=8,stem=(palm?.38:.28)*h;
   const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
-  if(!Number.isFinite(dx+dy+dz))return null;
-  const x0=min(a.x,b.x)-16,z0=min(a.z,b.z)-16,x1=max(a.x,b.x)+16,z1=max(a.z,b.z)+16;
+  return min(entry(u,v-(palm?.72:.56)*h,s,dx,dy,dz,(palm?.39:.305)*w+pad,(palm?.21:.405)*h+pad),
+    entry(u,v-stem,s,dx,dy,dz,min(.36,(palm?.06:.025)*w)+pad,stem+pad));
+}
+
+function trace(a,b,span,read,pad,stone=false,candidates){
+  const lo=min(a.y,b.y)-pad,hi=max(a.y,b.y)+pad;
+  if(lo>forestCeiling||hi<0)return Infinity;
+  const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
+  if(!Number.isFinite(dx+dy+dz+pad))return Infinity;
+  // Scattered fragments may cross the boundary of their source tile.
+  const margin=(stone?42:16)+pad;
+  const x0=min(a.x,b.x)-margin,z0=min(a.z,b.z)-margin,x1=max(a.x,b.x)+margin,z1=max(a.z,b.z)+margin;
   let nearest=Infinity;
   for(let i=floor(x0/span);i<=floor(x1/span);i++)for(let j=floor(z0/span);j<=floor(z1/span);j++){
-    const {data,box}=read(i,j);
+    if(boxHit(a,b,margin,i*span,0,j*span,(i+1)*span,forestCeiling,(j+1)*span)>=(candidates?Infinity:nearest))continue;
+    const {data,rocks,box}=read(i,j);
     if(lo>box.max.y||hi<box.min.y)continue;
+    if(stone){
+      for(let n=0;n<rocks.length;n+=10){
+        const x=rocks[n],y=rocks[n+1],z=rocks[n+2],w=rocks[n+3]*1.5;
+        if(y-w>hi||y+w<lo||x<x0||x>x1||z<z0||z>z1)continue;
+        nearest=min(nearest,slabHit(a,b,pad,rocks,n));
+      }
+      continue;
+    }
     for(let n=0;n<data.length;n+=10){
       const x=data[n],y=data[n+1],z=data[n+2],h=data[n+3],w=data[n+4];
       if(y>hi||y+h<lo||x<x0||x>x1||z<z0||z>z1)continue;
-      // Leave open space below the crown except for the narrow trunk.
-      const u=a.x-x,v=a.y-y,s=a.z-z;
-      nearest=min(nearest,entry(u,v-.56*h,s,dx,dy,dz,.305*w,.405*h),
-        entry(u,v-.28*h,s,dx,dy,dz,min(.36,.025*w),.28*h));
+      if(candidates){
+        const d=16-.39*w;
+        if(x<x0+d||x>x1-d||z<z0+d||z>z1-d)continue;
+        candidates.push(data,n);
+      }
+      nearest=min(nearest,treeHit(a,b,pad,data,n));
     }
   }
-  if(nearest>1)return null;
-  const point=new T.Vector3().lerpVectors(a,b,nearest);
-  point.kind='tree';
-  return point;
+  return nearest<=1?nearest:Infinity;
+}
+
+// Use the fracture shader's frame so a toppled tree leaves a short
+// stump and a rotating log instead of an invisible standing obstacle.
+function timberHit(a,b,r,mesh,elapsed){
+  const {center:p,radius:d}=mesh.geometry.boundingSphere;
+  if(boxHit(a,b,r,p.x-d,p.y-d,p.z-d,p.x+d,p.y+d,p.z+d)===Infinity)return Infinity;
+  const {footing,fallen,fracture}=mesh.geometry.attributes;
+  let nearest=Infinity;
+  for(let i=0;i<footing.count;i++){
+    const seed=fallen.getW(i),dx=fallen.getX(i),dy=fallen.getY(i),dz=fallen.getZ(i);
+    const span=Math.hypot(dx,dz),length=Math.hypot(span,dy);
+    const t=min(1,max(0,(elapsed-.19*seed)/(.85+.94*seed)));
+    const angle=Math.atan2(span,dy)*(fracture.getX(i)?1:t*t*(2-t));
+    const c=cos(angle),s=sin(angle),u=dx/span,v=dz/span,drift=fracture.getZ(i)*t;
+    const x=footing.getX(i)+u*drift,z=footing.getZ(i)+v*drift;
+    const y=footing.getY(i)+(1-t)*(fracture.getY(i)+drift*1.9);
+    const ax=a.x-x,az=a.z-z,ay=a.y-y,bx=b.x-x,bz=b.z-z,by=b.y-y;
+    const da=u*ax+v*az,db=u*bx+v*bz,w=footing.getW(i);
+    start.set(u*az-v*ax,c*ay+s*da,c*da-s*ay);
+    end.set(u*bz-v*bx,c*by+s*db,c*db-s*by);
+    nearest=min(nearest,boxHit(start,end,r,-w,0,-w,w,length,w));
+  }
+  return nearest;
 }
 
 export function connectForestDamage(scene,uniforms,common,baseGround,span,prepare,readTile){
   resetTrees();
+  forest?.disconnect();
   const near=new Map(),far=new Map(),events=[];
-  let head=0;
+  let head=0,clock=0;
   const read=(i,j)=>readTile(i,j,false,near);
   function apply(event,on){
     for(const swap of event.swaps)swap.map.set(swap.id,on?swap.after:swap.before);
-    event.mesh.visible=on;
+    if(event.mesh)event.mesh.visible=on;
   }
   function seek(time,eye){
+    clock=time;
     // Reverse in impact order so overlapping blasts restore the survivor
     // list from immediately before each strike, including a replay seek.
     while(head>0&&events[head-1].time>time+.0001)apply(events[--head],false);
     while(head<events.length&&events[head].time<=time+.0001)apply(events[head++],true);
     for(let i=0;i<head;i++){
       const event=events[i],mesh=event.mesh;
+      if(!mesh)continue;
       mesh.visible=mesh.geometry.boundingSphere.distanceToPoint(eye)<1900;
       if(mesh.visible)mesh.material.uniforms.elapsed.value=max(0,time-event.time);
     }
   }
   function reset(){
     for(const {mesh} of events){
+      if(!mesh)continue;
       scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();
     }
     events.length=head=0;near.clear();far.clear();
   }
   function strike(p,radius,time,ground=baseGround){
-    if(!uniforms.relief.value||p.y-radius>1140||p.y+radius<0||radius<0||
+    if(!uniforms.relief.value||p.y-radius>forestCeiling||p.y+radius<0||radius<0||
        !Number.isFinite(p.x+p.y+p.z+radius+time))return 0;
     prepare();
     const swaps=[],fallen=[];
     function clear(map,distant){
-      const side=distant?span*3:span,pad=radius+(distant?42:16);
+      const side=distant?span*3:span,pad=radius+(distant||p.x+radius>=10145?42:16);
       for(let i=floor((p.x-pad)/side);i<=floor((p.x+pad)/side);i++)
         for(let j=floor((p.z-pad)/side);j<=floor((p.z+pad)/side);j++){
           const tile=readTile(i,j,distant,map),src=tile.data;
-          if(!src.length||tile.box.distanceToPoint(p)>radius)continue;
+          if(tile.box.distanceToPoint(p)>radius)continue;
+          const broken=!distant&&tile.rocks.length&&fractureTalus(tile,p,radius,ground,slabHit);
           let survivors,write=0;
           for(let n=0;n<src.length;n+=10){
             const dx=src[n]-p.x,dz=src[n+2]-p.z,dy=p.y-src[n+1],h=src[n+3],w=src[n+4];
@@ -98,23 +170,102 @@ export function connectForestDamage(scene,uniforms,common,baseGround,span,prepar
             if(survivors)survivors.copyWithin(write,n,n+10);
             write+=10;
           }
-          if(survivors)swaps.push({map,id:i*65536+j,before:tile,after:{...tile,data:survivors.subarray(0,write)}});
+          if(survivors||broken)swaps.push({map,id:i*65536+j,before:tile,
+            after:{...tile,...broken,data:survivors?survivors.subarray(0,write):src}});
         }
     }
     clear(near,false);
-    if(!fallen.length)return 0;
-    clear(far,true);
-    const mesh=timber(p,radius,fallen,ground,uniforms,common);
-    scene.add(mesh);
+    if(!swaps.length)return 0;
+    if(fallen.length)clear(far,true);
+    const mesh=fallen.length?timber(p,radius,fallen,ground,uniforms,common):null;
+    if(mesh)scene.add(mesh);
     const event={mesh,swaps,time};
     events.push(event);apply(event,true);head++;
     return fallen.length;
   }
-  forest={strike,reset,trace(a,b){
-    if(!uniforms.relief.value||min(a.y,b.y)>1140)return null;
-    prepare();return trace(a,b,span,read);
+  function standing(a,b,r,candidates){
+    if(!uniforms.relief.value||min(a.y,b.y)>forestCeiling+r)return Infinity;
+    prepare();
+    return trace(a,b,span,read,r,false,candidates);
+  }
+  // One tile scan per flight step. The nose, wings and tail sweep only
+  // trees inside the padded path. Camera and weapon queries are independent.
+  const candidates=[];
+  const removeTrees=registerSolids('tree',(a,b,r,jet,broad)=>{
+    let nearest=Infinity;
+    if(broad){
+      candidates.length=0;
+      nearest=standing(a,b,r,candidates);
+    }else if(jet){
+      for(let n=0;n<candidates.length;n+=2)
+        nearest=min(nearest,treeHit(a,b,r,candidates[n],candidates[n+1]));
+    }else nearest=standing(a,b,r);
+    for(let i=0;i<head;i++){
+      const {mesh,time}=events[i];
+      if(!mesh)continue;
+      nearest=min(nearest,timberHit(a,b,r,mesh,clock-time));
+    }
+    return nearest;
+  });
+  const removeRocks=registerSolids('rock',(a,b,r)=>{
+    const river=uniforms.runoff?.value?.image;
+    if(!river||!uniforms.relief.value||min(a.y,b.y)>300+r||max(a.x,b.x)<10145-r||
+       min(a.x,b.x)>10255+river.width*25+r||max(a.z,b.z)<-18455-r||
+       min(a.z,b.z)>-18345+river.height*25+r)return Infinity;
+    prepare();
+    return trace(a,b,span,read,r,true);
+  });
+  forest={strike,reset,disconnect(){removeTrees();removeRocks()},trace(a,b){
+    const t=standing(a,b,0);
+    if(t===Infinity)return null;
+    const point=new T.Vector3().lerpVectors(a,b,t);
+    point.kind='tree';
+    return point;
   }};
   return {near,far,seek};
+}
+
+// Ring heights run from butt to crown. Fracture offsets are in radii so
+// the same torn fibres fit a short stump and a long, slender trunk.
+function timberShape(geometry){
+  const positions=[],normals=[],grain=[],index=[];
+  const split=[.68,-.16,.27,-.32,.84,.03,.45,-.21];
+  function ring(level,radius,tear,face,shade){
+    const base=positions.length/3;
+    for(let i=0;i<8;i++){
+      const u=cos(i*Math.PI/4),v=sin(i*Math.PI/4);
+      const ridge=i%2?1:.87;
+      positions.push(u*radius*ridge,level,v*radius*ridge);
+      if(face)normals.push(0,face,0);
+      else normals.push(u,0,v);
+      grain.push(tear*split[i],shade*(face?1:ridge*ridge));
+    }
+    return base;
+  }
+  function band(a,b){
+    for(let i=0;i<8;i++){
+      const j=(i+1)%8;
+      index.push(a+i,b+i,b+j,a+i,b+j,a+j);
+    }
+  }
+  const butt=ring(0,1,1,0,.65),shaft=ring(.28,.81,0,0,1.14),tip=ring(1,.57,1,0,.84);
+  band(butt,shaft);band(shaft,tip);
+  for(const side of [-1,1]){
+    const y=side>0?1:0,r=side>0?.57:1;
+    const lip=ring(y,r,1,side,.52),sap=ring(y,.74*r,.17,side,1.32);
+    if(side>0)band(lip,sap);else band(sap,lip);
+    const core=positions.length/3;
+    positions.push(.08*r,y,-.06*r);normals.push(0,side,0);grain.push(-.1*side,.46);
+    for(let i=0;i<8;i++){
+      const j=(i+1)%8;
+      if(side>0)index.push(core,sap+j,sap+i);
+      else index.push(core,sap+i,sap+j);
+    }
+  }
+  geometry.setIndex(index);
+  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
+  geometry.setAttribute('grain',new T.Float32BufferAttribute(grain,2));
 }
 
 // One instanced draw per clearing. Trunks break above their rooted stumps,
@@ -133,7 +284,17 @@ function timber(p,radius,fallen,ground,uniforms,common){
     const r=min(.42,.09+width*.032),y=ground(x,z);
     const stump=min(2.6,(.47+height*.08)*(.78+.67*seed)*(1-.67*force));
     piece(x,y-.35,z,r*1.18,.18*cos(angle),stump+.35,.18*sin(angle),seed,1,0,0);
-    if(height<3.6||force>.82)continue;
+    if(height<3.6)continue;
+    if(force>.82){
+      // At the blast centre only a split billet survives. Use the same
+      // ballistic arc and swept solid as the longer, hinged outer trunks.
+      const bearing=angle+(seed-.5)*1.6,u=cos(bearing),v=sin(bearing);
+      const drift=force*(3+4*seed),length=min(2.4,height*.23),w=r*.53;
+      const foot=ground(x+u*drift,z+v*drift)+w;
+      const end=ground(x+u*(drift+length),z+v*(drift+length))+w*.65;
+      piece(x,foot,z,w,u*length,end-foot,v,seed,0,y+stump-foot,drift);
+      continue;
+    }
     const length=height*(.42+.39*seed)*(1-.53*force);
     const drift=force*(1+seed*3);
     const u=cos(angle)*length,v=sin(angle)*length;
@@ -142,10 +303,7 @@ function timber(p,radius,fallen,ground,uniforms,common){
     piece(x,foot,z,r,u,end-foot,v,seed,0,y+stump-foot,drift);
   }
   const geometry=new T.InstancedBufferGeometry();
-  const log=new T.CylinderGeometry(.55,1,1,5);
-  geometry.setIndex(log.index);
-  geometry.setAttribute('position',log.attributes.position);
-  geometry.setAttribute('normal',log.attributes.normal);
+  timberShape(geometry);
   geometry.setAttribute('footing',new T.InstancedBufferAttribute(new Float32Array(feet),4));
   geometry.setAttribute('fallen',new T.InstancedBufferAttribute(new Float32Array(ends),4));
   geometry.setAttribute('fracture',new T.InstancedBufferAttribute(new Float32Array(motion),3));
@@ -157,6 +315,7 @@ function timber(p,radius,fallen,ground,uniforms,common){
       uniform float elapsed;
       attribute vec4 footing,fallen;
       attribute vec3 fracture;
+      attribute vec2 grain;
       varying vec3 tint;
       void main(){
         float t=clamp((elapsed-.19*fallen.w)/(.85+.94*fallen.w),0.,1.);
@@ -169,13 +328,16 @@ function timber(p,radius,fallen,ground,uniforms,common){
         vec3 center=footing.xyz;
         center.xz+=dir*fracture.z*t;
         center.y+=(1.-t)*(fracture.y+fracture.z*1.9*t);
-        vec3 v=center+up*((position.y+.5)*length(fallen.xyz))
-          +footing.w*(position.x*across+position.z*forward);
+        float height=length(fallen.xyz);
+        float tear=min(height*.24,footing.w*(.68+.46*fallen.w));
+        float flare=1.+fracture.x*position.y*.42;
+        vec3 v=center+up*(position.y*height+grain.x*tear)
+          +footing.w*flare*(position.x*across+position.z*forward);
         vec3 n=normal.x*across+normal.y*up+normal.z*forward;
         vec3 wood=mix(vec3(.038,.025,.019),vec3(.14,.083,.042),fallen.w);
         wood=mix(wood,vec3(.35,.21,.115),abs(normal.y)*.83);
-        tint=wood*(ambient+sunlight*max(0.,dot(n,sun)));
-        tint+=vec3(.64,.084,.009)*abs(normal.y)*(1.-smoothstep(.6,5.,elapsed));
+        tint=wood*grain.y*(ambient+sunlight*max(0.,dot(n,sun)));
+        tint+=vec3(.64,.084,.009)*grain.y*abs(normal.y)*(1.-smoothstep(.6,5.,elapsed));
         tint=atmosphere(tint,v);
         gl_Position=projectionMatrix*viewMatrix*vec4(v,1.);
       }`,

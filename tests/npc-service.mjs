@@ -21,6 +21,44 @@ test('idle, cruise and combat consume finite fuel using the same flow as the pla
   assert.ok(fight.fuel<coreFuel-10*fuelFlow(1,1));
 });
 
+test('pursuit counts time or path length across changes of target, excluding idle and paused ticks',()=>{
+  for(const [speed,seconds,reason] of [[180,90,'time'],[450,60,'distance']]){
+    for(const hz of [30,60,240]){
+      const a=jet({speed,ammo:2}),dt=1/hz;
+      for(let i=0;i<seconds*hz-1;i++){
+        const target=i<30*hz?scenarios.low:scenarios.sea;
+        assert.equal(stepNpcService(a,dt,terrain,target),false);
+        if(i===20*hz){
+          const [t,d]=[a.engagementTime,a.engagementDistance];
+          for(let n=0;n<hz;n++)stepNpcService(a,dt,terrain,null);
+          stepNpcService(a,0,terrain,target);
+          assert.deepEqual([a.engagementTime,a.engagementDistance],[t,d]);
+        }
+      }
+      assert.equal(stepNpcService(a,dt,terrain,scenarios.low),true);
+      assert.equal(a.servicePhase,'return');
+      assert.equal(a.serviceReason,reason);
+      assert.equal(a.ammo,2);
+      assert.ok(a.fuel>900,'diverts even with fuel above the low fuel warning');
+      assert.ok(Math.abs(a.engagementTime-seconds)<1e-7);
+      assert.ok(Math.abs(a.engagementDistance-speed*seconds)<1e-5);
+    }
+  }
+});
+
+test('a full squadron staggers its returns even if ordered to pursue at the same instant',()=>{
+  const times=new Set();
+  for(let slot=0;slot<25;slot++){
+    const a=jet({slot});
+    for(let i=0;i<1150&&!a.servicePhase;i++)stepNpcService(a,.1,terrain,scenarios.low);
+    assert.equal(a.serviceReason,'time');
+    times.add(Math.round(a.engagementTime));
+  }
+  assert.equal(times.size,25);
+  assert.equal(Math.min(...times),90);
+  assert.equal(Math.max(...times),114);
+});
+
 function sortie(a,target,field,dt){
   const phases=[],p=a.pos,initialAmmo=a.ammo;
   let wait=0,prior=xyz(p),fuel=a.fuel;

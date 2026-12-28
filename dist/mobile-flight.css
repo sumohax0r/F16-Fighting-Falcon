@@ -205,10 +205,9 @@
   stroke-linejoin:round;
   fill:none;
 }
-.touchDevice #flight .systems [data-tap=gear] {
-  height:calc(2 * var(--key) + var(--gap));
-  gap:5px;
-}
+.touchDevice #flight .systems [data-tap=gear] svg {display:none}
+.touchDevice #flight .systems [data-act=eject] {color:#ffbf95;border-color:#ffac767a}
+.touchDevice #flight .systems [data-act=eject].active {background:#803522}
 .touchDevice #flight [data-tap=gear] span {
   font:700 var(--label)/1 Cond,sans-serif;
   background:#07101666;

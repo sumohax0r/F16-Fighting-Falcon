@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Campaign capture</title>
+<style>body{margin:0}canvas{width:100%}</style>
+<canvas></canvas><aside id="telemetry" hidden><pre id="perfData"></pre></aside>
+<script>
+const post=(name,body)=>fetch('/capture/'+name,{method:'POST',body,headers:{'X-Capture':location.hash.slice(1)}});
+const fail=problem=>post('error',String(problem).slice(0,750)).catch(()=>{});
+addEventListener('error',e=>fail(e.message));
+addEventListener('unhandledrejection',e=>fail(e.reason?.stack||e.reason));
+console.error=(...args)=>fail(args.join(' '));
+</script>
+<script type="module">
+import {makeGraphics} from '../dist/visuals.js';
+import {outputSize} from '../dist/instrumentation.js';
+import {preloadMissionLight} from '../dist/mission-light.js';
+import {compose} from './story-shots.js';
+const p=new URLSearchParams(location.search),canvas=document.querySelector('canvas');
+const width=Number(p.get('width')),height=width*9/16,proof=width<1280;
+const settings={quality:2,nativeResolution:true,weather:0,shake:false,adaptiveClouds:false,adaptiveScenery:false,motionBlur:0};
+const [g]=await Promise.all([makeGraphics(canvas,settings),preloadMissionLight()]);
+const pixels=proof?width:3840,rows=pixels*9/16;
+g.resize(pixels/outputSize(pixels,rows,devicePixelRatio||1,2,true)[0],pixels,rows);
+if(canvas.width!==pixels||canvas.height!==rows)throw Error('Unexpected native render size');
+const output=document.createElement('canvas');
+output.width=width;output.height=height;
+const c=output.getContext('2d',{alpha:false});
+c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
+for(const shot of p.get('frames').split(',')){
+  const {f,m,input,w,flash}=compose(shot,g,settings);
+  g.camera.userData.hideGlass=true;
+  for(let n=0;n<5;n++)g.draw(f,m,input,n===0?0:1/60,0,w,flash);
+  if(canvas.getContext('webgl2').isContextLost())throw Error('Lost renderer at '+shot);
+  c.drawImage(canvas,0,0,width,height);
+  const image=await new Promise(r=>output.toBlob(r,'image/webp',proof?.90:.91));
+  if(!image||!(await post(shot+'.webp',image)).ok)throw Error('Could not export '+shot);
+}
+</script>

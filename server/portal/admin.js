@@ -18,7 +18,7 @@ function button(label,run,cls=''){
 const stamp=new Intl.DateTimeFormat('en-GB',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'UTC'});
 const date=t=>t?stamp.format(t):'—';
 const number=n=>(n??0).toLocaleString();
-const modes={coop:'Co-op vs AI',teams:'Red vs Blue'};
+const modes={coop:'Co-op vs AI',teams:'Red vs Blue',dogfight:'Team Dogfight',hill:'King of the Hill'};
 const restrictions={
   user:['User ID',128,'Block this pilot identity across servers.'],
   ip:['IP address',64,'A shared address may affect several pilots.'],

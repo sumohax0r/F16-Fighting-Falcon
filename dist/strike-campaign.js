@@ -1,7 +1,9 @@
 // Three fictional range exercises. The route, navigation cues, sensor and
 // debrief share one flight plan. Coordinates are local metres, altitude
 // orders are in feet above sea level, and all clocks use simulation time.
+import {createQuarry} from './strike-quarry.js';
 import * as T from './three.module.js';
+import {registerSolids,boxHit} from './solids.js';
 import {position,clamp,FT,NM} from './flight.js';
 import {ballistic,freeBomb,freeStore,sail} from './drops.js';
 import {spendWeapon} from './reload.js';
@@ -22,7 +24,7 @@ export const strikeMissions=[
     brief:'Find the island radar and time a free-fall bomb.',
     story:'A coastal radar keeps handing the rescue aircraft’s position to a second network. Knock out the spinning array so the crews can cross the sound unseen.',
     order:'Descend to 4,000 ft. Follow the coast to the island.',
-    detail:order+' At 4,000 ft, center the spinning antenna in the video. '+slew+' Wait for green. The B-125 falls straight off the rack with no steering. Fly to the exit marker after impact.',
+    detail:order+' At 4,000 ft, center the spinning antenna in the video. '+slew+' Wait for QUEUE NOW, press once and keep centered through green. Pressing twice before that overrides timing. The B-125 falls straight off the rack with no steering. Fly to the exit marker after impact.',
     outcome:'The crossing is clear. The last radar contact was a ship transmitting from the outer sound.',
     start:{pos:[7350,1700,22900],hdg:-43,speed:208,throttle:.58}},
   {name:'Cold Wake',call:'',icon:'target',duration:'3–5 min',
@@ -79,6 +81,7 @@ export function prepareStrike(m){
 function openSensor(f,m,play){
   const s=m.strike,p=s.plan;
   s.optics=true;s.pilotView=false;s.passes++;s.guidance=1;s.impactIn=0;
+  s.queued=s.canQueue=s.override=false;
   s.refining=false;s.targetLabel=p.label;s.tolerance=38;s.evidence=0;
   s.runIn=s.target.clone().sub(f.pos).setY(0).normalize();
   // An initial turn can project a falling store *behind* the intended
@@ -157,9 +160,14 @@ function returnControl(f,m,play,reason){
     // off-axis, with room for the turn back toward the white preview.
     m.phase=4;m.index=s.plan.gates.length-2;
     const r=s.runIn,p=m.path[m.index+1];
-    // Blind Spot returns over the sound, south of the island's high ridge.
-    m.path[m.index]=m.id===9?position(-6930,p.y,11665):
-      p.clone().addScaledVector(r,-3500).addScaledVector(position(-r.z,0,r.x),3000);
+    if(m.id===9){
+      // Stay clear of the ridge on the shorter return. Leave about
+      // 24 seconds on final for the turn, zoom and a fresh lock.
+      m.path[m.index]=position(-12500,p.y,10000);
+      m.path[m.index+1]=position(-14500,p.y,12075);
+    }else{
+      m.path[m.index]=p.clone().addScaledVector(r,-3500).addScaledVector(position(-r.z,0,r.x),3000);
+    }
     transmit(m,f,reason+' You have control. Follow both markers for another pass.',6);
   }
   m.target=m.path[m.index];play('gate');
@@ -210,10 +218,30 @@ function sight(f,m,dt,action,play,toast){
     s.releaseIn>window?'Release in '+(s.releaseIn-window).toFixed(1)+' s':'Release window closed';
   m.ratio=.43+.12*m.aim+.05*clamp(1-s.releaseIn/30);
   if(m.ready&&!ready)play('locked');
-  if(action){
+  // The first lesson accepts an early command only while tracking.
+  // Wait for a physical solution near midpoint, never steer the B-125.
+  s.canQueue=m.id===9&&marked&&m.aim>=1&&s.releaseIn>window&&s.releaseIn<=window+1.75;
+  if(!marked||m.aim<1||s.releaseIn< -window)s.queued=false;
+  if(action&&s.canQueue)s.queued=true;
+  // A single premature tap must not spend a store. A second, explicit
+  // press can override timing only before the queue or green opens.
+  const early=marked&&m.aim>=1&&!s.queued&&!s.canQueue&&!m.ready&&s.releaseIn>window&&s.releaseIn<=3;
+  if(!early)s.override=false;
+  if(action&&early&&!s.override){
+    s.override=true;
+    action=false;
+  }
+  m.button=s.override?'Override':'Release';
+  if(s.queued){
+    m.text='Release queued  ·  Keep centered';
+    if(m.ready&&s.releaseIn<=.08){
+      s.queued=false;
+      release(f,m,play);
+    }
+  }else if(action){
     if(!marked||m.aim<1)toast('Hold the sight on the '+s.targetLabel.toLowerCase());
-    else if(abs(s.releaseIn)>3)toast('Too early  ·  Wait for green');
-    else release(f,m,play);
+    else if(m.ready||s.override)release(f,m,play);
+    else toast(s.releaseIn>window?'Too early  ·  Wait for green':'Window closed  ·  Bomb retained');
   }
   if(!m.bomb&&s.releaseIn< -2)returnControl(f,m,play,'Window missed.');
 }
@@ -339,8 +367,9 @@ function relay(){
   const concrete=0x7d8281,slate=0x424a4f,black=0x1b252a,
     steel=0xbac1bf,white=0xe7e6d9,amber=0xffbc29;
   const parts=[];
+  let cooler=0;
   function box(x,y,z,w,h,d,color,turn=0){
-    parts.push({x,y,z,w,h,d,color,turn});
+    parts.push({x,y,z,w,h,d,color,turn,cooler});
   }
   // At long range the mountain uses a coarser, filtered height field.
   // Sink the concrete footing deep enough to meet even that lower mesh.
@@ -356,6 +385,14 @@ function relay(){
       box(32.9*side,3,n*7.65,.3,11.6,6.9,slate);
       box(33.1*side,8.45,n*7.65,.6,.4,6.85,steel);
       for(let i=0;i<3;i++)box(33.1*side,4.6+i,n*7.65,.5,.51,5.85,black);
+      // Intake jambs, sill and blade supports over the recessed dark slots.
+      const z=n*7.65;
+      for(const end of [-1,1]){
+        box(33.2*side,5.6,z+end*3.03,.4,3.7,.22,steel);
+        box(33.43*side,5.6,z+end*1.4,.16,3.1,.14,concrete);
+        box(33.23*side,5.6+end*1.63,z,.52,.22,6.25,steel);
+      }
+      for(let row=0;row<3;row++)box(33.32*side,4.88+row,z,.46,.15,5.9,steel);
     }
     // Segmented apron, service doors and conduits on the end walls.
     box(0,9.4,24.9*side,57,.7,.95,black);
@@ -367,10 +404,31 @@ function relay(){
         box(x,2.6,24.7*side,5.4,9.4,.55,black);
         box(x,2.3,25.1*side,4.8,8.2,.42,concrete);
         box(x,2.3,25.4*side,.16,8.2,.17,slate);
-        box(x,7.1,25.5*side,2.5,.43,.7,amber);
+        box(x,7.1,25.35*side,2.5,.43,.85,amber);
+        // Paired blast doors with hinge straps, locking bars and kick plates.
+        for(const leaf of [-1,1]){
+          const cx=x+leaf*1.22;
+          box(cx,.4,25.35*side,2.22,1.4,.13,slate);
+          box(cx,4.9,25.35*side,1.76,.78,.15,slate);
+          box(cx,4.9,25.45*side,1.46,.49,.09,black);
+          box(x+leaf*.43,2.5,25.45*side,.13,6.7,.21,steel);
+          for(const h of [.6,4.1]){
+            box(x+leaf*2,h,25.39*side,.84,.26,.21,steel);
+            box(x+leaf*2.37,h,25.51*side,.23,.68,.24,slate);
+            box(x+leaf*.43,h,25.56*side,.44,.26,.18,slate);
+          }
+        }
       }
+      cooler=side*(4+n);
       box(side*23,15.8,n*5,7,.65,4,slate);
       for(let i=0;i<4;i++)box(side*23,16.24,n*5-1.5+i,6.8,.4,.3,steel);
+      for(const edge of [-1,1]){
+        box(side*23+edge*3.4,16.23,n*5,.26,.51,4,concrete);
+        box(side*23,16.23,n*5+edge*1.9,6.6,.51,.22,concrete);
+        box(side*23+edge*1.5,16.47,n*5,.16,.14,3.92,slate);
+        box(side*27.3,15.75,n*5+edge*1.2,1.7,.42,.39,steel);
+      }
+      cooler=0;
     }
     for(const t of [-1,1]){
       box(28*side,17.5,20*t,.35,4,.35,white);
@@ -379,33 +437,72 @@ function relay(){
   }
   box(0,15.95,0,36,.9,36,slate);
   box(0,16.72,0,29,.66,29,black);
+  // Continuous bearing surface beneath the segmented lid and warning ring.
+  for(let i=0;i<40;i++){
+    const a=i*Math.PI/20;
+    box(15.5*Math.sin(a),16.67,15.5*Math.cos(a),2.53,.65,3.5,black,a);
+  }
+  box(0,17.09,0,20,.18,20,black);
   const hatch=parts.length;
   for(let i=0;i<40;i++){
     const a=i*Math.PI/20,sin=Math.sin(a),cos=Math.cos(a);
     box(15.5*sin,17.25,15.5*cos,2.1,.55,2.8,i%2?white:amber,a);
     box(11.6*sin,17.3,11.6*cos,1.83,.55,.45,steel,a);
+    box(13.33*sin,17.17,13.33*cos,.34,.34,2.95,concrete,a);
+    box(15.5*sin,17.56,15.5*cos,.47,.12,.47,slate,a);
   }
-  for(let i=-4;i<=4;i++)box(0,17.5,i*2,2*Math.sqrt(92-4*i*i),.66,1.84,i%2?steel:concrete);
+  for(let i=-4;i<=4;i++){
+    const half=Math.sqrt(92-4*i*i);
+    for(const side of [-1,1]){
+      box(side*half/2,17.5,i*2,half,.66,1.84,i%2?steel:concrete);
+      box(side*(half-.6),17.85,i*2,.62,.13,1.26,slate);
+      for(const end of [-1,1])box(side*(half-.6),17.94,i*2+end*.38,.23,.1,.23,steel);
+    }
+  }
   box(0,17.91,0,1,.18,15,black);
   box(0,17.91,0,15,.18,1,black);
   for(let i=0;i<12;i++){
     const a=i*Math.PI/6;
-    box(10.6*Math.sin(a),17.68,10.6*Math.cos(a),.73,.41,.73,white,a);
+    const sin=Math.sin(a),cos=Math.cos(a);
+    box(10.6*sin,17.28,10.6*cos,1.28,.49,1.4,concrete,a);
+    box(10.6*sin,17.68,10.6*cos,.73,.41,.73,white,a);
+    box(10.6*sin,17.91,10.6*cos,.32,.14,.32,slate,a);
   }
   const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshStandardMaterial({roughness:.84}),parts.length);
-  const o=new T.Object3D(),tint=new T.Color();
+  const o=new T.Object3D(),tint=new T.Color(),tangent=new T.Vector3();
+  const unit=new T.Box3(new T.Vector3(-.5,-.5,-.5),new T.Vector3(.5,.5,.5));
+  const bounds=parts.map(()=>new T.Box3());
+  group.userData.bounds=bounds;
   function build(damaged){
     for(const [i,a] of parts.entries()){
       o.position.set(a.x,a.y,a.z);o.scale.set(a.w,a.h,a.d);
       o.rotation.set(0,a.turn,0);
-      if(damaged&&i>=hatch){
+      let color=a.color;
+      if(damaged&&a.cooler){
+        // Buckle the inner edge of each cooling cassette about its outer mount.
+        const tilt=.08+.17*Math.cos(a.cooler)**2;
+        const dx=a.x-Math.sign(a.cooler)*26.5,dy=a.y-15.5;
+        o.rotation.z=Math.sign(a.cooler)*tilt;
+        const c=Math.cos(tilt),s=Math.sin(o.rotation.z);
+        o.position.x+=dx*(c-1)-dy*s;
+        o.position.y+=dx*s+dy*(c-1);
+        color=slate;
+      }else if(damaged&&i>=hatch){
         // The hatch caves inward. Only the outer broken rim is left.
         const r=hypot(a.x,a.z);
-        o.position.y-=max(0,15-r)*1.9+.7*Math.sin(43*i);
-        o.rotation.x=.72*Math.sin(15*i);
-        o.rotation.z=.61*Math.cos(4*i);
+        const sector=round(a.turn*20/Math.PI);
+        o.position.y-=max(0,15-r)*1.9+.28+.47*Math.sin(43*sector);
+        if(r>15){
+          // Rotate both the plate and its fastener around the plate centre.
+          o.rotation.set(.51*Math.sin(15*sector),a.turn,.39*Math.cos(4*sector),'YXZ');
+          const offset=a.y-17.25;
+          o.position.y-=offset;
+          o.position.add(tangent.set(0,offset,0).applyQuaternion(o.quaternion));
+        }
+        color=r<14?black:sector%3?slate:a.color;
       }
-      o.updateMatrix();mesh.setMatrixAt(i,o.matrix);mesh.setColorAt(i,tint.setHex(a.color));
+      o.updateMatrix();mesh.setMatrixAt(i,o.matrix);mesh.setColorAt(i,tint.setHex(color));
+      bounds[i].copy(unit).applyMatrix4(o.matrix);
     }
     mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;
   }
@@ -414,9 +511,23 @@ function relay(){
   group.add(mesh);
   return group;
 }
+let detachRelay;
 export function createStrikeSite(landscape){
+  const quarry=createQuarry(landscape);
   let building;
+  detachRelay?.();
+  detachRelay=registerSolids('relay station',(a,b,r)=>{
+    if(!building?.visible)return Infinity;
+    const {x,y,z}=building.position;
+    if(boxHit(a,b,r,x-34,y-115,z-27,x+34,y+21,z+27)>1)return Infinity;
+    let first=Infinity;
+    for(const {min:l,max:h} of building.userData.bounds){
+      first=min(first,boxHit(a,b,r,x+l.x,y+l.y,z+l.z,x+h.x,y+h.y,z+h.z));
+    }
+    return first;
+  });
   return m=>{
+    quarry(m);
     if(m.id!==11){if(building)building.visible=false;return}
     if(!building){building=relay();landscape.add(building)}
     building.visible=true;

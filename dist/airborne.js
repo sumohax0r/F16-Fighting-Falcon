@@ -1,5 +1,13 @@
 import * as T from './three.module.js';
 
+// Landscape alpha measures solid coverage when atmosphere.js restores
+// the sky. Lamps add light to RGB, never coverage to a sprite's square.
+export const lampBlend={
+  transparent:true,depthWrite:false,blending:T.CustomBlending,
+  blendSrc:T.SrcAlphaFactor,blendDst:T.OneFactor,
+  blendSrcAlpha:T.ZeroFactor,blendDstAlpha:T.OneFactor
+};
+
 // The pod still renders these ordinary transparent meshes in the scene.
 // The flight camera instead draws them once into the retired cloud history
 // after reprojection. Keep the geometry, instances and uniforms shared.

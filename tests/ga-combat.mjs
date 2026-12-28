@@ -1,7 +1,7 @@
 import test,{before,after,beforeEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {connectAnalytics} from '../dist/analytics.js';
-import {beginCombat,combat,finishCombat} from '../dist/ga-combat.js';
+import {beginCombat,combat,finishCombat,combatEvent} from '../dist/ga-combat.js';
 import {Flight,position} from '../dist/flight.js';
 import {sortie,tick} from '../dist/missions.js';
 import {attach,presets} from '../dist/payload.js';
@@ -201,4 +201,19 @@ test('a PvP missile against the local pilot counts only their flares, then one l
   assert.equal(params('dogfight_start')[0].opponent_type,'player');
   assert.equal(params('dogfight_finish')[0].outcome,'loss');
   assert.equal(params('flares_deployed')[0].flare_count,2);
+});
+
+test('confirmed city hits count the building once with no air kill or base score',()=>{
+  const {f,m}=setup();
+  m.online=true;m.playerId='local';
+  beginCombat(f,m);
+  const impact={type:'baseCity',from:'local',kind:'bomb',id:15};
+  combatEvent(m,impact,{});
+  combatEvent(m,impact,{});
+  combatEvent(m,{...impact,id:16,from:'other'},{});
+  assert.equal(count('weapon_impact'),1);
+  assert.equal(params('weapon_impact')[0].target_type,'building');
+  assert.equal(count('item_destroyed'),1);
+  assert.equal(params('item_destroyed')[0].item_type,'building');
+  finishCombat(m,'exit');
 });

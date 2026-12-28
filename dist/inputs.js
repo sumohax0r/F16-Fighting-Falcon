@@ -1,6 +1,22 @@
 import {createTilt} from './tilt.js';
+import {standardPad} from './pad-menu.js';
 import {clamp} from './flight.js';
 import {cutDelay,cutHoldSeconds} from './rescue-limits.js';
+// Only flight shortcuts can move. Keep chat, the canopy and the hold for
+// ejection on their dedicated controls, even with a stale saved profile.
+export const shortcuts=[...'CGHJNQR'];
+export const shortcutKeys=[...shortcuts,...'IKOUVZ1234567890'];
+export function flightBindings(saved){
+  const entries=shortcuts.map(key=>[key,shortcutKeys.includes(saved?.[key])?saved[key]:key]);
+  if(new Set(entries.map(([,value])=>value)).size!==entries.length)return flightBindings();
+  return Object.fromEntries(entries);
+}
+function shortcutCode(code,settings){
+  const key=code?.startsWith('Key')?code.slice(3):code?.startsWith('Digit')?code.slice(5):'';
+  if(!settings.bindings||!shortcutKeys.includes(key))return code;
+  const action=shortcuts.find(letter=>settings.bindings[letter]===key);
+  return action?'Key'+action:'';
+}
 // Suppress each axis separately so an almost vertical pull doesn't roll
 // the aircraft. The zero slope at the edge of the dead zone gives fine
 // trim control. Flight.step already damps the stick in simulation time.
@@ -17,7 +33,7 @@ export function controls(api,settings){
   const pad=$('stick'),dot=pad.firstElementChild;
   const wheels=document.querySelector('[data-tap=gear]'),burner=document.querySelector('[data-act=burner]');
   const canopy=$('canopyControls'),slow=$('chuteBrake'),cut=$('cutChute'),progress=$('cutProgress');
-  let rescue=null,open=false,padCutReady=false;
+  let rescue=null,open=false,padCutReady=false,padEjectReady=false;
   // The DOM owns the safe area. Read it only at startup and after a screen
   // change, so the canvas HUD can share its edges without a per-frame reflow.
   let bounds;
@@ -124,7 +140,7 @@ export function controls(api,settings){
   window.addEventListener('keydown',e=>{
     if(!enabled||document.activeElement?.closest?.('.flightChat'))return;
     const online=$('flight')?.classList?.contains?.('online');
-    const code=online&&e.code==='KeyY'?'KeyT':e.code;
+    const code=online&&e.code==='KeyY'?'KeyT':shortcutCode(e.code,settings);
     if(online&&e.code==='KeyT'||!keyMap.includes(code)||e.metaKey||e.altKey||e.ctrlKey&&!e.code.startsWith('Control'))return;
     e.preventDefault();
     if(e.repeat)return;
@@ -142,7 +158,7 @@ export function controls(api,settings){
   window.addEventListener('keyup',e=>{keys.delete(e.code);if(e.code==='KeyL'){keyboardLook=false;eyeEnd()}});
   function reset(){
     firingPointer=null;keyboardLook=false;eyeEnd();keys.clear();taps.clear();release();
-    padCutReady=false;
+    padCutReady=padEjectReady=false;
     document.querySelectorAll('[data-act].active').forEach(e=>e.classList.remove('active'));
   }
   function canopyMode(next){
@@ -170,6 +186,7 @@ export function controls(api,settings){
     if(progress.value!==value)progress.value=value;
   }
   window.addEventListener('blur',reset);
+  document.addEventListener?.('visibilitychange',()=>{if(document.hidden)reset()});
   window.addEventListener('focusin',e=>{if(e.target.closest?.('.flightChat'))reset()});
   function move(e){
     if(!enabled)return;
@@ -257,7 +274,7 @@ export function controls(api,settings){
     }
     button.onpointerdown=e=>{
       e.preventDefault();
-      if(!enabled||taps.has(key)||(chute?(!open||e.button>0):rescue))return;
+      if(!enabled||taps.has(key)||e.button>0||(chute?!open:rescue))return;
       button.setPointerCapture(e.pointerId);taps.set(key,e.pointerId);button.classList.add('active');
     };
     button.onlostpointercapture=button.onpointerup=button.onpointercancel=e=>{
@@ -271,16 +288,19 @@ export function controls(api,settings){
   const poll=(recovery=null,dt=0)=>{
     canopyMode(enabled?recovery:null);
     const typing=!!document.activeElement?.closest?.('.flightChat');
-    let pad;
-    try{pad=Array.from(navigator.getGamepads?.()||[]).find(p=>p?.connected&&p.mapping==='standard')}catch{}
+    const pad=standardPad();
     gamepad=!!pad;
     const b=i=>pad?.buttons[i]?.pressed?1:0;
-    for(const [i,fn] of [[10,api.drop],[11,api.switchTarget],[15,api.reload],[8,api.action],[1,gear],[2,api.showMap],[3,api.cycle],[9,api.pause]]){
-      if(!typing&&(!rescue||i===9)&&b(i)&&!previous[i])fn();
+    for(const [i,fn] of [[10,api.drop],[11,api.switchTarget],[14,api.weapon],[15,api.reload],[8,api.action],[1,gear],[2,api.showMap],[3,api.cycle],[9,api.pause]]){
+      if(enabled&&!typing&&(!rescue||i===9)&&b(i)&&!previous[i])fn();
       previous[i]=b(i);
     }
     if(!open||typing||!gamepad)padCutReady=false;
     else if(!b(1))padCutReady=true;
+    // Both rudder buttons must be released together after a pause or reconnect.
+    if(!enabled||rescue||typing||!gamepad)padEjectReady=false;
+    else if(!b(4)&&!b(5))padEjectReady=true;
+    const ejectKey=keys.has('KeyE')?'E':taps.has('eject')?'Eject':padEjectReady&&b(4)&&b(5)?'LB + RB':'';
     const chuteBrake=open&&!typing&&!!(b(6)||has('ShiftLeft')||has('ShiftRight')||taps.has('chuteBrake'));
     const cutChute=open&&!typing&&!!(padCutReady&&b(1)||has('KeyX')||taps.has('cutChute'));
     if(open)canopyFeedback(chuteBrake,cutChute);
@@ -305,7 +325,7 @@ export function controls(api,settings){
       slewX:unit(lateral+rudder),
       slewY:unit(down+ax(1)),
       chuteBrake,cutChute,
-      ejectHeld:enabled&&!rescue&&keys.has('KeyE'),
+      ejectHeld:enabled&&!rescue&&!!ejectKey,ejectKey,
       fireHeld:!rescue&&(keys.has('Space')||firingPointer!==null||!!b(8)),
       pitch:unit((settings.invert?down:-down)+ax(1)+motion.pitch),
       roll:unit(lateral+motion.roll),
@@ -318,5 +338,9 @@ export function controls(api,settings){
         radius:stick.radius,dead:stick.dead}:null,gamepad,bounds:touchBounds()
     };
   };
-  return {poll,sync,disableTilt,set(on){canopyMode(null);reset();bounds=null;enabled=on}};
+  return {poll,sync,disableTilt,set(on){
+    canopyMode(null);reset();bounds=null;enabled=on;
+    // Back (B) must not operate the gear on the first frame after resume.
+    if(on)previous=standardPad()?.buttons.map(button=>button?.pressed)||[];
+  }};
 }

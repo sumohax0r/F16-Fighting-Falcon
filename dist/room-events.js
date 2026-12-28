@@ -4,7 +4,7 @@ import {separations,respawnTimes} from './multiplayer-client.js';
 // nor the players, error text, invite or queue ticket goes to analytics.
 function settings(room,host){
   const fields={room_access:room.private?'private':'public',room_role:host?'host':'pilot'};
-  if(['coop','teams'].includes(room.mode))fields.room_mode=room.mode;
+  if(['coop','teams','dogfight','hill'].includes(room.mode))fields.room_mode=room.mode;
   if(['low','high','sea'].includes(room.scenario))fields.room_scenario=room.scenario;
   if(separations.includes(room.separation))fields.separation_km=room.separation/1000;
   const n=room.players?.length;
@@ -87,7 +87,7 @@ export function roomEvents(track){
     if(Number.isFinite(snapshot.time))round.time=snapshot.time;
     if(snapshot.won===true){
       // A team round sends the same final frame to both sides.
-      const winner=snapshot.battle?.winner;
+      const winner=snapshot.battle?.winner||snapshot.contest?.winner;
       finish(winner&&round.team!==winner?'defeat':'victory');
     }
   }

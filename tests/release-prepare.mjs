@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {embedHistory} from '../tools/release-history.mjs';
 import {prepareRelease} from '../tools/release.mjs';
 
 const paths=['package.json','dist/index.html','README.md','CHANGELOG.md'];
 const page=(build,version)=>'<meta name="falcon-build" content="'+build+'">\n'+
-  '<span class="version">'+version+' <b>Alpha</b></span>\n';
+  '<span class="version">'+version+' <b>Alpha</b></span>\n<!-- release-history -->\n<!-- end-release-history -->\n';
 
 function fixture(t){
   const root=mkdtempSync(join(tmpdir(),'falcon-prepare-'));
@@ -52,17 +53,17 @@ test('preparation is repeatable until the change is live and preserves older not
   assert.deepEqual(first.changes,paths);
   const before=snapshot();
   assert.equal(JSON.parse(before[0]).version,'0.1.10');
-  assert.equal(before[1],page('dev','0.1.10'));
+  assert.equal(before[1],embedHistory(page('dev','0.1.10'),before[3]));
   assert.equal(before[2],'[Alpha 0.1.10](CHANGELOG.md)\n');
   assert.deepEqual((await run('Clearer alerts.','New camera.')).changes,[]);
   assert.deepEqual(snapshot(),before);
-  assert.deepEqual((await run('New camera.','Fewer stalls.')).changes,['CHANGELOG.md']);
+  assert.deepEqual((await run('New camera.','Fewer stalls.')).changes,['dist/index.html','CHANGELOG.md']);
   const notes=read(paths[3]);
   assert.equal(notes,'# Release notes\n\n## 0.1.10 · Alpha\n\n- Clearer alerts.\n- New camera.\n- Fewer stalls.\n\n## 0.1.9 · Alpha\n\n- Previous patch.\n');
   status.current='alpha-10';
   live.html=page(status.current,'0.1.10');
   assert.equal((await run('Better lighting.')).target,'0.1.11');
-  assert.equal(read(paths[1]),page('dev','0.1.11'));
+  assert.equal(read(paths[1]),embedHistory(page('dev','0.1.11'),read(paths[3])));
   assert.ok(read(paths[3]).endsWith(notes.slice(notes.indexOf('## '))));
 });
 
@@ -120,4 +121,32 @@ test('the project release command can preview the checkout against a stamped fix
     Response.json({current:'live',phase:'ready',next:''});
   const plan=await prepareRelease(['--dry-run','Fixture only.'],{request});
   assert.deepEqual(plan.changes,paths);
+});
+
+test('skipping an unpublished patch creates one entry and is safe to retry',async t=>{
+  const {run,read,snapshot}=fixture(t);
+  for(const target of ['0.1.8','0.1.9','0.1.010','0.1.11x','0.2.1','1.1.10',''])
+    await assert.rejects(run('--target='+target,'Change.'),/higher patch/);
+  await assert.rejects(run('--target=0.1.10','--target=0.1.11','Change.'),/one target/);
+  assert.equal((await run('New stores.','--target=0.1.11')).target,'0.1.11');
+  const saved=snapshot();
+  assert.deepEqual((await run('--target=0.1.11','New stores.')).changes,[]);
+  assert.deepEqual(snapshot(),saved);
+  assert.ok(!read(paths[3]).includes('0.1.10'));
+  assert.match(read(paths[1]),/New stores\./);
+  assert.match(read(paths[1]),/Previous patch\./);
+});
+
+test('notes are encoded as text and the generated dropdown tracks every Alpha release',async t=>{
+  const {run,read}=fixture(t);
+  await run('Alpha <test> & $&.');
+  assert.match(read(paths[1]),/Alpha &lt;test&gt; &amp; \$&amp;\./);
+  const readProject=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
+  const page=readProject('dist/index.html'),log=readProject('CHANGELOG.md');
+  const ids=[...log.matchAll(/^## ([\d.]+) · Alpha\r?$/gm)].map(m=>m[1]);
+  assert.equal(page,embedHistory(page,log));
+  assert.equal(ids[0],JSON.parse(readProject('package.json')).version);
+  assert.equal(page.split('role="tabpanel"').length-1,ids.length);
+  for(const id of ids)assert.ok(page.includes('id="release-'+id.replaceAll('.','-')+'"'));
+  assert.ok(page.includes('aria-controls="releaseHistory"'));
 });

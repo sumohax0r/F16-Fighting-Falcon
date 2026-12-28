@@ -1,5 +1,15 @@
 import {riverWater} from './terrain.js';
 import {catalog,damageScale} from './payload.js';
+import {traceBuildings,traceScenery} from './settlements.js';
+import {traceWorld} from './worldDamage.js';
+
+// Districts and independent world layers can overlap. Keep the closest
+// contact on the finite flight segment, including its actual object type.
+export function traceObstacle(a,b,prediction=false){
+  // The sight can span kilometres every frame. Only an actual projectile
+  // should generate distant forest tiles to check individual trees.
+  return traceWorld(a,b,prediction?traceBuildings(a,b):traceScenery(a,b));
+}
 
 // Only bare surface contacts count. A deck hit or an airburst above the
 // coast must never become a splash simply because the seabed is below it.
@@ -19,6 +29,11 @@ export function splash(m,pos,time,store,serial,scale){
 
 export function bombMiss(m,shot,time,ground){
   m.burst=shot.pos.clone();m.burstTime=time;m.burstAge=0;m.bombMiss=true;
-  m.burstWater=waterContact(m.burst,ground);
+  m.burstStore=shot.store;
+  m.burstWater=!shot.object&&waterContact(m.burst,ground);
   if(m.burstWater)splash(m,m.burst,time,shot.store??'bomb',shot.serial);
+  else if(shot.object){
+    (m.impacts??=[]).push({kind:shot.object,sea:false,pos:m.burst,time,store:shot.store,
+      serial:shot.serial,scale:.46*damageScale(shot.store)});
+  }
 }

@@ -1,16 +1,24 @@
-// Deck service fleet. Positions and heights stay inside the tug obstacles
-// in flight.js. The deck shader uses these same centers for contact shade.
+// Positions and facing drive the cab bounds and deck contact shadows.
 const charcoal=0x1b2124, rubber=0x202224, glass=0x193342, metal=0x687581,
   silver=0xb1b9bb, red=0xaf3429, yellow=0xe1a234, ivory=0xd4d5ce;
 const units=[
   [-29,-2,1,yellow,2],[-30,7,-1,ivory,3],[31,-82,1,yellow,5],[33,82,-1,ivory,7]
 ];
-export const tractorPositions=units.map(([x,z])=>[x,z]);
+export const tractorPositions=units.map(([x,z,d])=>[x,z,d]);
 
-export function addTractors(base,lamps,extra) {
+export function addTractors(base,lamps,extra,begin) {
   const b=extra?.b??base, l=extra?.l??lamps;
-  for(const [x,z,d,c,id] of units) {
+  for(const [i,[x,z,d,c,id]] of units.entries()) {
+    const done=begin?.(i);
+    const shade=c===yellow?0xae681b:0x909894, lip=c===yellow?0xf1bb5a:0xe5e7de;
     const P=(u,y,v)=>[x+d*u,y,z+d*v];
+    // Taper the tone along a panel in linear light, using the same
+    // vertex buffer as the rest of the ship for close-range fittings.
+    const fade=(a,q,r,t,color,lo,hi)=>{
+      b.face(a,q,r,t,color);
+      const first=b.colors.length-12;
+      for(let i=0;i<12;i++)b.colors[first+i]*=i<6?lo:hi;
+    };
     const box=(u,y,v,w,h,t,color)=>b.box(...P(u,y,v),w,h,t,color);
     const top=(u,v,w,t,color,y)=>b.rect(x+d*u,z+d*v,w,t,color,y);
     const side=(u,y,v,h,t,color)=>b.face(P(u,y,v),P(u,y,v+t),P(u,y+h,v+t),P(u,y+h,v),color);
@@ -20,6 +28,12 @@ export function addTractors(base,lamps,extra) {
       P(u+w-r,y,v+t),P(u-w+r,y,v+t),P(u-w,y,v+t-r),P(u-w,y,v-t+r)
     ];
     const cap=(mesh,a,q,color)=>{mesh.skin(a,q,color); mesh.cap(q,color)};
+    // Stacked sections share a rim. Only the final section needs a lid.
+    const sleeve=(mesh,u,y,v,r,h,color,r1)=>{
+      const ring=(height,radius)=>Array.from({length:10},(_,i)=>
+        P(u+radius*Math.cos(i*Math.PI/5),height,v+radius*Math.sin(i*Math.PI/5)));
+      mesh.skin(ring(y,r),ring(y+h,r1),color);
+    };
 
     // Deeply undercut chassis, fenders and sloped windscreen. The wheel
     // wells are naturally dark, with the hitch clear of the deck.
@@ -28,11 +42,18 @@ export function addTractors(base,lamps,extra) {
     const cab=(y,w,t)=>shell(-.48,y,-.85,w,t,.106);
     base.skin(cab(1.009,.643,.91),cab(1.76,.599,.73),glass);
     cap(base,cab(1.76,.69,.81),cab(1.87,.646,.765),c);
-    // A lighter reflected band in the glazing, with a sunstrip and
-    // individually framed corners. Interpolate along the actual rake.
+    // Interpolate the framed windows along the actual rake.
     const pane=t=>cab(1.009+.751*t,.655-.044*t,.923-.18*t);
-    b.skin(pane(.58),pane(.81),0x395769);
-    b.skin(pane(.89),pane(.999),0x15242c);
+    // Sky reflection, dark rubber seals and the shadow of the roof.
+    for(const [t0,t1,color,lo,hi] of [
+      [0,.07,rubber,.4,1],[.07,.51,glass,.32,1.15],[.51,.57,0x426172,.52,1],
+      [.57,.86,0x486a7e,1,.45],[.86,.97,glass,.84,.38],[.97,1,charcoal,.8,.4]
+    ]){
+      const low=pane(t0),high=pane(t1);
+      for(let i=0;i<8;i+=2)fade(low[i],low[i+1],high[i+1],high[i],color,lo,hi);
+    }
+    b.skin(cab(1.76,.696,.816),cab(1.785,.686,.806),rubber);
+    b.skin(cab(1.852,.659,.778),cab(1.87,.65,.768),lip);
     const a=cab(1.01,.664,.933),q=cab(1.766,.608,.752);
     for(let i=1;i<8;i+=2){
       const n=(i+1)%8;
@@ -41,31 +62,64 @@ export function addTractors(base,lamps,extra) {
     for(const s of [-1,1]){
       const u=-.48+s*.664;
       b.face(P(u,1.02,-.59),P(u,1.02,-.54),P(u-s*.039,1.76,-.54),P(u-s*.039,1.76,-.59),charcoal);
+      // Recessed latch under the sliding window and a polished rail.
+      const latch=(y,v,o)=>P(-.48+s*(.658-.059*(y-1)+o),y,v);
+      fade(latch(1.081,-.92,0),latch(1.081,-.661,0),latch(1.15,-.661,0),latch(1.15,-.92,0),charcoal,.42,1);
+      box(-.48+s*.675,1.124,-.79,.05,.026,.192,silver);
+      b.face(latch(1.061,-1.618,.002),latch(1.061,-.07,.002),latch(1.077,-.072,.002),latch(1.077,-1.616,.002),metal);
       // External mirrors, rub rail, front clearance lights, grille and step.
       box(-.48+.7*s,1.49,-1.24,.22,.041,.056,charcoal);
       box(-.48+.827*s,1.51,-1.24,.111,.206,.09,metal);
       end(-.48+.827*s-.049,1.43,-1.188,.098,.16,0x64818d);
-      side(1.271*s,.843,-2.11,.052,4.22,c===yellow?0xab651c:0xa04b28);
+      const rail=(y,v)=>P((1.276-.074*(y-.74))*s,y,v);
+      for(const [h,h1,color,lo,hi] of [
+        [.74,.841,shade,.56,1],[.841,.888,c===yellow?0x693e21:0x933b22,1,.7],
+        [.888,.903,lip,.78,1],[.903,.995,c,1,.94],[.995,1.01,lip,.85,1.12]
+      ]){
+        fade(rail(h,-2.14),rail(h,2.14),rail(h1,2.14),rail(h1,-2.14),color,lo,hi);
+      }
       box(1.041*s,.545,0,.31,.44,1.74,c);
       side(1.204*s,.382,-.80,.287,1.6,0x404949);
-      for(let i=0;i<9;i++)side(1.217*s,.418,-.74+.095*i,.207,.04,rubber);
+      for(let i=0;i<9;i++){
+        const v=-.74+.095*i;
+        side(1.21*s,.418,v,.207,.063,0x11171b);
+        fade(P(1.228*s,.418,v),P(1.228*s,.418,v+.026),P(1.212*s,.625,v+.044),P(1.212*s,.625,v),metal,.44,1);
+      }
       side(1.22*s,.418,.284,.186,.432,ivory);
       side(1.23*s,.469,.35,.043,.264,charcoal);
+      // Red warning header and quarter-turn fasteners on the vent cover.
+      side(1.229*s,.538,.284,.066,.432,red);
+      for(const v of [-.782,.749])side(1.212*s,.512,v,.033,.033,silver);
+      side(1.23*s,.436,.35,.015,.188,metal);
       box(1.15*s,.265,.01,.29,.073,1.06,silver);
       for(let j=0;j<7;j++)top(1.245*s,-.435+.147*j,.1,.062,metal,.308);
       box(.795*s,.785,-2.359,.51,.266,.083,charcoal);
-      end(.795*s-.165,.749,-2.408,.33,.145,0xffeab9,l);
+      for(const [sign,bulb,marker] of [[-1,0xffeab9,0xe2852b],[1,red,0xda6720]]){
+        const v=sign*(sign===1?2.396:2.405),u=.795*s;
+        end(u-.191,.687,v,.382,.196,metal);
+        end(u-.178,.696,v+sign*.005,.356,.178,rubber);
+        end(u-.108*s-.052,.716,v+sign*.01,.106,.135,marker,l);
+        end(u+.061*s-.102,.716,v+sign*.01,.204,.135,bulb,l);
+        end(u+.061*s-.102,.814,v+sign*.014,.204,.021,sign===1?0xfa7556:0xfffbee,l);
+      }
       box(.795*s,.784,2.35,.433,.241,.084,charcoal);
-      end(.795*s-.165,.718,2.399,.33,.147,red,l);
       for(const sign of [-1,1]) side(1.284*s,.89,sign*1.996-.069,.071,.138,sign===1?red:ivory);
     }
     // Windshield wiper, roof seams, work light and amber strobe.
     b.face(P(-.79,1.09,-1.768),P(-.742,1.09,-1.768),P(-.252,1.297,-1.719),P(-.296,1.297,-1.719),charcoal);
     b.face(P(-.769,1.227,-1.747),P(-.16,1.303,-1.731),P(-.16,1.333,-1.725),P(-.769,1.257,-1.74),charcoal);
-    for(const u of [-.93,-.75,-.57])top(u,-.86,.033,1.32,0x88794c,1.879);
+    // Shallow pressed stiffeners with sloped shoulders in the roof skin.
+    for(const u of [-.962,-.794,-.626,-.458,-.29]){
+      for(const sign of [-1,1])b.face(P(u+sign*.045,1.87,-1.482),P(u+sign*.045,1.87,-.21),
+        P(u+sign*.019,1.896,-.26),P(u+sign*.019,1.896,-1.432),sign>0?shade:c);
+      top(u,-.846,.038,1.172,lip,1.896);
+      for(const sign of [-1,1])b.face(P(u-.045,1.87,-.846+sign*.636),P(u+.045,1.87,-.846+sign*.636),
+        P(u+.019,1.896,-.846+sign*.586),P(u-.019,1.896,-.846+sign*.586),c);
+    }
     b.post(...P(-.062,1.867,-.594),.139,.049,charcoal,.129,10);
-    l.post(...P(-.062,1.916,-.594),.106,.149,0xff8d1b,.09,10);
-    l.face(P(-.778,1.764,-1.669),P(-.165,1.764,-1.669),P(-.165,1.851,-1.631),P(-.778,1.851,-1.631),ivory);
+    sleeve(l,-.062,1.916,-.594,.106,.094,0xe36511,.101);
+    l.post(...P(-.062,2.01,-.594),.101,.055,0xffad35,.076,10);
+    l.face(P(-.778,1.764,-1.674),P(-.165,1.764,-1.674),P(-.165,1.851,-1.631),P(-.778,1.851,-1.631),ivory);
 
     // Tread surface is continuous at long range. Near the aircraft,
     // chamfer the loaded shoulders and cut staggered sipes into both
@@ -80,15 +134,23 @@ export function addTractors(base,lamps,extra) {
       cap(base,ring(.915,.419),shoulder,rubber);
       const cheek=ring(1.326,.356),flange=ring(1.32,.236),dish=ring(1.289,.178);
       b.skin(shoulder,cheek,0x292a29);
-      b.skin(cheek,flange,0x15191b);
+      const ridge=ring(1.337,.303);
+      b.skin(cheek,ridge,0x1a1c1e);
+      b.skin(ridge,flange,0x252729);
       cap(b,flange,dish,metal);
-      b.skin(ring(1.329,.236),ring(1.332,.21),silver);
-      b.cap(ring(1.338,.101),charcoal);
+      b.skin(flange,ring(1.333,.217),silver);
+      const hub=ring(1.35,.088);
+      b.skin(ring(1.289,.108),hub,charcoal);
+      b.cap(hub,shade);
       for(let j=1;j<=6;j++){
         const theta=Math.PI*j/3;
-        side(1.325*s,.409+.147*Math.cos(theta)-.018,t*1.524+.147*Math.sin(theta)-.018,.036,.036,ivory);
+        const y=.409+.146*Math.cos(theta),v=t*1.524+.146*Math.sin(theta);
+        side(1.295*s,y-.031,v-.031,.062,.062,charcoal);
+        side(1.302*s,y-.019,v-.019,.038,.038,silver);
       }
       for(let i=2;i<=13;i++){
+        // Solid contact patch where the loaded tire meets the deck.
+        if(i===7||i===8)continue;
         // Interpolate on the tire facet so the grooves touch the
         // rubber even at glancing angles near the contact patch.
         const tread=(u,j)=>{
@@ -110,9 +172,18 @@ export function addTractors(base,lamps,extra) {
 
     // Separate maintenance hatches, staggered vent slots, ID on top,
     // and a recessed tow coupling below each striped buffer.
-    top(.682,-.875,.92,1.708,metal,1.017);
-    top(.682,-.875,.855,1.64,c,1.024);
-    for(let j=0;j<7;j++)top(.682,-1.45+.107*j,.706,.049,charcoal,1.036);
+    const hood=(y,w,t)=>shell(.682,y,-.875,w,t,.053);
+    b.skin(hood(1.01,.46,.854),hood(1.025,.452,.846),charcoal);
+    b.skin(hood(1.025,.452,.846),hood(1.051,.429,.823),shade);
+    b.cap(hood(1.051,.429,.823),c);
+    top(.682,-1.119,.736,.774,charcoal,1.054);
+    for(let j=0;j<7;j++){
+      const v=-1.479+.107*j;
+      fade(P(.33,1.054,v),P(1.034,1.054,v),P(1.034,1.086,v+.069),P(.33,1.086,v+.069),c,.6,1.18);
+    }
+    top(.682,-.393,.312,.115,shade,1.054);
+    top(.682,-.393,.271,.08,charcoal,1.057);
+    box(.682,1.074,-.393,.213,.04,.032,silver);
     for(const s of [-1,1]){
       const v=s*2.405;
       end(-.484,.713,2.367*s,.968,.231,charcoal);
@@ -123,13 +194,39 @@ export function addTractors(base,lamps,extra) {
         b.face(P(u-.13,.322,v+s*.074),P(u,.322,v+s*.074),P(u+.133,.555,v+s*.074),P(u+.003,.555,v+s*.074),yellow);
       }
       box(0,.445,v+s*.141,.387,.219,.294,metal);
-      end(-.089,.393,v+s*.301,.178,.107,charcoal);
+      // Tapered guide cheeks funnel the tow eye under the drop pin.
+      const jaw=(w,h,t)=>[
+        P(-w,.445-h,v+s*t),P(w,.445-h,v+s*t),
+        P(w,.445+h,v+s*t),P(-w,.445+h,v+s*t)
+      ];
+      const throat=jaw(.089,.052,.291),rim=jaw(.169,.091,.351);
+      end(-.089,.393,v+s*.291,.178,.104,charcoal);
+      for(let j=0;j<4;j++){
+        const k=(j+1)%4;
+        fade(throat[j],throat[k],rim[k],rim[j],j===0?silver:metal,.18,1);
+      }
       b.post(...P(0,.554,v+s*.202),.044,.091,silver,.044,6);
     }
-    top(-.57,1.24,1.076,1.862,0x37414a,1.024);
+    // Edge returns and paired tie bars hold the rear radiator screen.
+    const screen=y=>shell(-.57,y,1.24,.538,.931,.032);
+    cap(b,screen(1.01),screen(1.024),0x293037);
+    for(const u of [-.972,-.162]){
+      box(u,1.053,1.24,.042,.066,1.746,metal);
+      for(const v of [.423,2.057])top(u,v,.029,.036,silver,1.09);
+    }
     for(let j=0;j<9;j++){
       const v=.48+j*.184;
-      b.face(P(-1.032,1.025,v),P(-.102,1.025,v),P(-.102,1.061,v+.082),P(-1.032,1.061,v+.082),metal);
+      fade(P(-1.032,1.025,v),P(-.102,1.025,v),P(-.102,1.061,v+.121),P(-1.032,1.061,v+.121),metal,.4,1.2);
+    }
+    top(.69,1.69,.725,.939,shade,1.014);
+    top(.69,1.69,.704,.918,c,1.018);
+    // Numbered access lid opens inboard. Hinge barrels bridge the seam,
+    // opposite two recessed lift tabs.
+    for(const v of [1.411,1.969]){
+      top(.332,v,.089,.178,metal,1.022);
+      top(.332,v,.036,.158,silver,1.026);
+      top(.98,v,.093,.134,charcoal,1.022);
+      top(.998,v,.058,.086,silver,1.026);
     }
     const strokes={2:'abdeg',3:'abcdg',5:'acdfg',7:'abc'}[id];
     for(const [key,u,v,w,h] of [
@@ -141,11 +238,18 @@ export function addTractors(base,lamps,extra) {
     if(c===ivory){
       box(.645,.986,.701,.886,.179,.746,metal);
       for(const u of [.452,.82]){
-        b.post(...P(u,1.072,.695),.15,.461,red,.15,10);
+        sleeve(b,u,1.072,.695,.15,.461,red,.15);
         b.post(...P(u,1.533,.695),.15,.098,red,.081,10);
         b.post(...P(u,1.628,.695),.064,.105,charcoal,.064,6);
         b.post(...P(u,1.271,.695),.16,.075,ivory,.16,8);
         box(u,1.718,.695,.236,.045,.058,silver);
+        // Squeeze lever, safety pin and inspection tag on the valve.
+        top(u,.695,.183,.034,red,1.742);
+        end(u-.078,1.671,.761,.155,.021,silver);
+        end(u+.041,1.602,.766,.046,.08,yellow);
+        end(u+.047,1.647,.769,.034,.013,charcoal);
+        end(u-.109,1.705,.726,.044,.026,rubber);
+        end(u+.065,1.705,.726,.044,.026,rubber);
       }
       for(const s of [-1,1])box(.643+s*.386,1.225,.785,.041,.338,.221,charcoal);
       box(.643,1.36,.88,.815,.068,.065,charcoal);
@@ -160,6 +264,12 @@ export function addTractors(base,lamps,extra) {
       }
       box(.405,1.357,.854,.311,.072,.058,0x232626);
       box(.23,1.357,.854,.08,.109,.104,yellow);
+      // Recessed six-contact socket and ribs on the strain relief.
+      side(.188,1.312,.812,.09,.084,charcoal);
+      for(const v of [.836,.872])for(const y of [1.323,1.35,1.377])
+        side(.186,y,v-.008,.016,.016,0xc8a971);
+      for(let j=0;j<5;j++)top(.426+.028*j,.854,.014,.058,metal,1.395);
     }
+    done?.();
   }
 }

@@ -490,3 +490,17 @@ for(const action of ['create','claim'])test('late '+action+' after cancellation 
   assert.equal(calls.at(-1).path,action==='claim'?'leave':'cancel');
   assert.ok(!calls.some(c=>c.path==='stream'));
 });
+
+test('hosts can preview both air contest rules without co-op controls',async t=>{
+  const ui=await lobby(t,()=>queued(),()=>listing());
+  await ui.click('create');
+  assert.deepEqual(ui.controls.mode.choices,['coop','teams','dogfight','hill']);
+  assert.match(ui.html,/5 enemy jets/);assert.match(ui.html,/60 seconds/);
+  for(const mode of ['hill','dogfight']){
+    await ui.change('mode',mode);
+    assert.ok(ui.el('coopOptions').hidden);
+    assert.ok(ui.el('battleRules').hidden);
+    assert.equal(ui.el('hillRules').hidden,mode!=='hill');
+    assert.equal(ui.el('dogfightRules').hidden,mode!=='dogfight');
+  }
+});

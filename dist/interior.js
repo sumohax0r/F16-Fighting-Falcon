@@ -134,14 +134,14 @@ function chamferBox(w,h,d,r){
   return geom;
 }
 
-function factory(atlas,materials){
+function factory(atlas,materials,shadowDetails){
   const cache=new Map(),zero=P(),one=P(1,1,1),matrix=new T.Matrix4(),model=new T.Matrix4();
   const normalMatrix=new T.Matrix3(),point=P(),normal=P(),tint=new T.Color();
   function stored(key,make){
     if(!cache.has(key))cache.set(key,make());return cache.get(key);
   }
   const cube=new T.BoxGeometry(1,1,1);
-  function batch(name){
+  function batch(name,shadowTier=2){
     const bins=new Map();
     let frame=new T.Matrix4();
     function pose(at,angle,fn){
@@ -239,6 +239,10 @@ function factory(atlas,materials){
         obj.name=name+' • '+kind;
         obj.castShadow=kind!=='glow'&&kind!=='stencil';
         obj.receiveShadow=kind!=='glow';
+        // At the coarsest shadow resolution, bolts and stitching-sized
+        // details are subpixel. The visible geometry never changes.
+        const minTier=max(shadowTier,kind==='steel'||kind==='alloy'?1:0);
+        if(obj.castShadow&&minTier)shadowDetails.push({obj,minTier});
         result.add(obj);
       }
       return result;
@@ -1771,13 +1775,14 @@ export function createInterior(compact=false){
   group.name='F-16C cockpit';unit.name='Seat and controls';unit.scale.setScalar(.001);
   group.add(unit);
   const atlas=markings(compact);atlas.clothing=tailoring(compact);
-  const materials=surfaces(atlas),batch=factory(atlas,materials);
+  const shadowDetails=[];
+  const materials=surfaces(atlas),batch=factory(atlas,materials,shadowDetails);
   const cull=forwardView();
-  const structure=batch('Canopy sills and foot wells');
+  const structure=batch('Canopy sills and foot wells',0);
   bay(structure);ejectionSeat(structure);unit.add(cull(structure.build()));
-  const controls=batch('Console switchgear');
+  const controls=batch('Console switchgear',1);
   consoles(controls);unit.add(cull(controls.build()));
-  const pilot=batch('Flight suit');
+  const pilot=batch('Flight suit',3);
   legs(pilot);unit.add(cull(pilot.build()));
   const {group:sidestick,release}=stick(batch('Right side stick'),batch),lever=throttle(batch('Throttle gate'));
   sidestick.position.set(289,-468,-172);lever.position.set(-286,-553,-145);
@@ -1786,7 +1791,12 @@ export function createInterior(compact=false){
   unit.add(sidestick,lever,...pedals);
   for(const {arm,upper} of arms)unit.add(arm,upper);
   atlas.tex.needsUpdate=true;
-  function update(dt,f,m,w,camera){
+  let lastTier=4;
+  function update(dt,f,m,w,camera,tier=4){
+    if(lastTier!==tier){
+      for(const {obj,minTier} of shadowDetails)obj.castShadow=tier>=minTier;
+      lastTier=tier;
+    }
     // A force-sensing stick has very little travel. The exaggerated few
     // millimetres of tip motion let the pilot verify the input at a glance.
     sidestick.rotation.set(.051*(f.pitch||0),0,-.05*(f.roll||0));

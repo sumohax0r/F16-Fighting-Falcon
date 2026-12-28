@@ -1,6 +1,7 @@
 import {ground} from './terrain.js';
+import {difficultyTier} from './difficulty.js';
 import {missions,sortie,contactPath,route as signals} from './missions.js';
-import {along,gateStations,length as passLength,passFloor} from './pass.js';
+import {along,gateStations,length as passLength,nearest,passFloor} from './pass.js';
 import {NM,FT,clamp,RAD,position} from './flight.js';
 
 const {abs,cos,sin,sqrt,min,max,floor,round,PI}=Math;
@@ -11,12 +12,19 @@ const northField=[2000,-1600],southField=[2000,1600];
 const sample=(n,get)=>Array.from({length:n+1},(_,i)=>get(i/n));
 
 function plan(id,difficulty){
-  const spec=missions[id],m=sortie(id);
+  const spec=missions[id],m=spec.route?null:sortie(id);
   const [x,,z]=spec.start.pos,start=[x,z];
-  let path=[start,...m.path.map(pair)],end=0;
+  // Only the harder rescue sorties draw a second patrol over the ridge.
+  // Keep the flight's waypoint numbers when the last lift goes straight home.
+  const numbers=spec.route?.map((_,i)=>i+1).filter(n=>id!==12||n!==5||difficultyTier(difficulty)>=2);
+  const waypoints=numbers?numbers.map(n=>{const [x,,z]=spec.route[n-1];return [x,z]}):m.path.map(pair);
+  let path=[start,...waypoints],end=0;
   const limits=path.slice();
-  if(id===5||id===8){
-    end=id===8?gateStations.at(-1):passLength;
+  // Keep the relay window locations separate from the densely surveyed
+  // route. Straight segments between the windows would cross the ridges.
+  const windows=id===18?waypoints.map(([x,z])=>nearest({x,z}).station):null;
+  if(id===5||id===8||windows||id===25){
+    end=windows?windows.at(-1):id===5?passLength:gateStations.at(-1);
     path=sample(Math.ceil(end/40),t=>pair(along(t*end)));
     limits.push(...path);
   }else if(id===3){
@@ -37,11 +45,12 @@ function plan(id,difficulty){
     const i=x*a-z*b,j=x*b+z*a;
     l=min(l,i);r=max(r,i);t=min(t,j);d=max(d,j);
   }
-  const aspect=end?.65:.75,s=min(898/(r-l),650/((d-t)*aspect));
-  const depth=min(end?.82:.54,.018/s+.22);
+  const aspect=end?.65:.75,s=min(898/(r-l),650/((d-t)*aspect),spec.route ? .14 : Infinity);
+  // Leave room for markers on high ground, even on a short course.
+  const depth=min(end?.82:.54,.018/s+.22,spec.route?72/(3700*s):Infinity);
   const left=(l+r)*.5-(end?592:659)/s,top=(t+d)*.5-472/(s*aspect);
   const at=([x,z],height=0)=>[(x*a-z*b-left)*s,((x*b+z*a-top)*aspect-height*depth)*s];
-  return {id,end,path,at,angle,s,aspect,depth,left,top,heading:(spec.start.hdg||0)*RAD+angle};
+  return {id,end,path,numbers,windows,at,angle,s,aspect,depth,left,top,heading:(spec.start.hdg||0)*RAD+angle};
 }
 
 // Rasterise a narrow channel along the actual river survey before drawing
@@ -234,12 +243,13 @@ function profile(c,p){
   g.addColorStop(0,'#ffbf3180');g.addColorStop(1,'#ffbd130b');
   fill(c,g,[[u,b],...path,[r,b]]);
   line(c,yellow,3.55,path);
-  if(p.id===8)for(const s of gateStations)circle(c,...chart(s,passFloor(s)*FT),3.45,yellow,ink,1.3);
+  if(p.windows||p.id===8||p.id===25)for(const s of p.windows||gateStations)circle(c,...chart(s,passFloor(s)*FT),3.45,yellow,ink,1.3);
 }
 
 function route(c,p,peak){
   const {id,path,at,heading,end}=p;
-  const trail=path.map((a,i)=>at(a,end?passFloor(end*i/(path.length-1)):max(0,ground(...a))));
+  const course=path.map((a,i)=>at(a,end?passFloor(end*i/(path.length-1)):max(0,ground(...a))));
+  const trail=p.windows?[course[0],...p.windows.map(s=>at(pair(along(s)),passFloor(s)))]:course;
   const start=trail[0],last=trail.at(-1);
   const boxes=[[1170,110,86,100],[...start,48,48],[...last,51,52]];
   const name=(...args)=>boxes.push(tag(c,...args));
@@ -255,7 +265,9 @@ function route(c,p,peak){
       c.setLineDash([9,8]);line(c,'#9ee4e8a4',1.9,ring(2.3*NM));line(c,'#9ee4e873',1.9,ring(NM));c.setLineDash([]);
     }
   }
+  const routes=[];
   const draw=(linePts,dashed=false,color=yellow)=>{
+    routes.push(linePts);
     if(dashed)c.setLineDash([14,11]);
     c.shadowBlur=9;c.shadowColor='#00101e';
     line(c,'#03121d87',7.5,linePts);c.shadowBlur=0;
@@ -264,10 +276,38 @@ function route(c,p,peak){
   };
   if(id===3){
     draw(trail.slice(0,2));draw(trail.slice(1),true,aqua);
-  }else if(id)draw(trail,id===1||id===4);
-  if(id===8){
+  }else if(id===35){
+    // The first gunboat sunk determines the return leg. Either light
+    // can be visited first, and both crossings share the same corridor.
+    const [,north,south]=trail;
+    draw([start,north]);draw([start,south]);draw([north,south],true,aqua);
+  }else if(id===36){
+    // Low Water's survey follows the two curved banks defined in ch11.
+    const [,west,north,east,south]=trail;
+    const bank=(a,b)=>sample(80,t=>{
+      const z=1-2*t;
+      return [a[0]-850*p.s*sin(PI*z),a[1]+t*(b[1]-a[1])];
+    });
+    draw([start,...bank(west,north),...bank(south,east).reverse()]);
+  }else if(id===38){
+    // The two eastbound legs retrace the western intercept corridor.
+    draw(trail.slice(0,3));draw(trail.slice(2,4),true,aqua);draw(trail.slice(3));
+  }else if(id)draw(course,id===1||id===4);
+  if(id===34){
+    const west=trail[2];
+    draw([start,west],true,aqua);
+    name('DIRECT',(start[0]+west[0])/2,(start[1]+west[1])/2+49,aqua);
+  }
+  if(id===8||id===25){
     for(const station of gateStations)gate(c,at(pair(along(station)),passFloor(station)));
-    flag(c,last);name('FINISH',last[0]+104,last[1]-5);
+    for(const n of missions[id].boards||[]){
+      const s=gateStations[n-1],[x,y]=at(pair(along(s)),passFloor(s));
+      const dx=n===3?-94:88,dy=n===15?69:-61;
+      line(c,aqua,2,[[x,y],[x+dx,y+dy]]);
+      circle(c,x,y,14,null,aqua,2);
+      name('PHOTO '+n,x+dx,y+dy,aqua);
+    }
+    flag(c,last);name('FINISH',last[0]-104,last[1]-55);
   }else if(id===5){
     target(c,last);name('EXIT',last[0]+84,last[1]+3);
     const lock=at(pair(along(760)),passFloor(760));
@@ -283,38 +323,85 @@ function route(c,p,peak){
     target(c,trail[1]);name('CONTACT',trail[1][0],trail[1][1]+56);
     name('120 S',last[0],last[1]-45,aqua);
   }else if(id===6){
-    gate(c,trail[1]);target(c,trail[2]);gate(c,trail[3]);
-    gate(c,last);
+    gate(c,trail[1]);target(c,trail[2]);gate(c,trail[3]);gate(c,trail[4]);
+    target(c,trail[5]);target(c,trail[6]);gate(c,last);
     name('CLIMB',trail[1][0]-10,trail[1][1]+53);
     name('DISH',trail[2][0],trail[2][1]-55);
-    name('EXIT',last[0],last[1]-44);
+    name('RIDGE',trail[3][0],trail[3][1]+51);
+    name('BAY',trail[4][0]+77,trail[4][1]);
+    name('RELAY A',trail[5][0]-106,trail[5][1],aqua);
+    name('RELAY B',trail[6][0]-106,trail[6][1],aqua);
+    name('EXIT',last[0]-80,last[1]);
   }else if(id===7){
     for(let i=1;i<=2;i++){target(c,trail[i]);name('JAMMER '+i,trail[i][0],trail[i][1]+(i===1?-57:58))}
+  }else if(id===21){
+    for(const [i,label] of ['TENDER','SUPPLY SHIP','EXIT'].entries()){
+      const point=trail[i+1];
+      if(i===2)flag(c,point);else target(c,point);
+      name(label,point[0]-(i===0?130:0),point[1]+(i===0?0:56));
+    }
+  }else if(id===35){
+    const [,north,south]=trail;
+    for(const [point,caption] of [[north,'RESCUE 045°'],[south,'CHARTS 135°']]){
+      target(c,point);
+      name(caption,point[0]+149,point[1]);
+    }
+    name('CROSS & RETURN',north[0]+157,(north[1]+south[1])/2,aqua);
+  }else if(missions[id].route&&id!==24){
+    if(id!==29)flag(c,last);
+    for(const [i,[px,y]] of trail.entries()){
+      if(!i)continue;
+      // A second rescue circuit visits the same stops. Place both numbers
+      // side by side so neither visit hides the other.
+      const visits=trail.flatMap(([x,z],k)=>k&&x===px&&z===y?[k]:[]);
+      let x=px+46*(visits.indexOf(i)-(visits.length-1)/2);
+      // The roadblock and return fork are less than a mark apart.
+      if(id===29&&i!==2){
+        x+=i===1?-52:52;
+        gate(c,[px,y]);
+        line(c,paper,2,[[px,y],[x,y]]);
+      }
+      // The carrier approach returns directly over the entry jet.
+      if(Math.hypot(x-start[0],y-start[1])<60){
+        x+=66;
+        line(c,paper,2,[[px,y],[x,y]]);
+      }
+      circle(c,x,y,21,ink,yellow,3);
+      label(c,String(p.numbers[i-1]),x,y,27,paper,'center','Cond',false);
+      boxes.push([x,y,24,24]);
+    }
+    if(id===26){
+      // Mercy's range triggers the intercept, never a numbered gate.
+      name('JOIN',trail[1][0]-106,trail[1][1]);
+      name('INTERCEPT ON JOIN',trail[2][0]-198,trail[2][1],aqua);
+      name('RIDGES',trail[6][0],trail[6][1]+94);
+    }
   }else if(id>=9){
-    const course=sortie(id);
-    for(const [i,wp] of course.path.entries()){
-      const point=trail[i+1],mark=i===course.path.length-2,exit=i===course.path.length-1;
+    const flight=sortie(id);
+    for(const [i,wp] of flight.path.entries()){
+      const point=trail[i+1],mark=i===flight.path.length-2,exit=i===flight.path.length-1;
       if(mark)target(c,point);else if(exit)flag(c,point);else gate(c,point);
-      const caption=mark?course.strike.plan.label.toUpperCase():exit?'EXIT':fmt(wp.y*FT)+' FT';
+      const caption=mark?flight.strike.plan.label.toUpperCase():exit?'EXIT':fmt(wp.y*FT)+' FT';
       const x=clamp(point[0],120,W-120),y=point[1]+(point[1]>H-130||i%2?-49:47);
       name(caption,x,y,mark?aqua:paper);
     }
   }else if(id===4){
     target(c,last);name('RWY 36',last[0]+107,last[1]+2);
   }else if(id===1){
-    name('10,000 FT',last[0]+117,last[1]);target(c,last);
+    name('10,000 FT',last[0]-117,last[1]);target(c,last);
   }else{
     const r=at(northField);name('NORTH COAST',r[0]+102,r[1]-28);
   }
-  jet(c,start,heading);name(id===1?'RWY 36':id===0?'FREE FLIGHT':'ENTRY',start[0],start[1]+60);
+  const entryOffset=missions[id].route&&trail[1][1]>start[1]?-60:60;
+  jet(c,start,heading);name(id===1?'RWY 36':id===0?'FREE FLIGHT':'ENTRY',start[0],start[1]+entryOffset);
   // Keep the peak labels outside the route, the profile and other labels.
   let count=0;
   for(const [i,j,h] of peak){
     if(i<155||i>W-128||j<80||j>H-95)continue;
     if(boxes.some(([x,y,r,d])=>abs(i-x)<r+86&&abs(j-y)<d+35))continue;
     let near=false;
-    for(let k=1;k<trail.length&&!near;k++){
-      const [x,y]=trail[k-1],a=trail[k][0]-x,b=trail[k][1]-y;
+    for(const points of routes)for(let k=1;k<points.length&&!near;k++){
+      const [x,y]=points[k-1],a=points[k][0]-x,b=points[k][1]-y;
       const t=clamp(((i-x)*a+(j-y)*b)/(a*a+b*b+.01));
       near=abs(i-(x+t*a))<99&&abs(j-(y+t*b))<68;
     }

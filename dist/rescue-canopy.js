@@ -3,6 +3,8 @@
 import * as T from './three.module.js';
 const {sin,cos,max,min,abs,PI,exp}=Math;
 const cells=7,spanSteps=20,chordSteps=28;
+const lineRows=[.21,.39,.55,.69,1];
+const station=(j,along)=>.5-.5*cos(PI*j/along);
 const sat=x=>max(0,min(1,x));
 function ease(x){x=sat(x);return x*x*(3-2*x)}
 
@@ -10,7 +12,8 @@ export function wing(across=spanSteps,along=chordSteps){
   const xyz=[],rgb=[],uv=[],index=[],stitches=[],color=new T.Color();
   // Four neighboring offsets let us differentiate the bent surface
   // directly, without traversing sixteen thousand faces each frame.
-  const tangents=[];
+  const tangents=[],face=[];
+  const detailed=across>=spanSteps&&along>=chordSteps;
   function neighbors(a,b,c,d){tangents.push(a*3,b*3,c*3,d*3)}
   const stride=along+1,row=(across+1)*stride;
   const stitch=(a,b,c,d)=>index.push(a,b,d,b,c,d);
@@ -22,7 +25,7 @@ export function wing(across=spanSteps,along=chordSteps){
       const crown=sin(PI*section)**.62,bulge=abs(sin(2*PI*section))**.66;
       const span=sin(.83*u)/sin(.83);
       for(let j=0;j<=along;j++){
-        const v=.5-.5*cos(PI*j/along);
+        const v=station(j,along);
         const chord=(v-.48)*(3.46-.54*tip)+.56*tip*tip;
         // Rounded inlet lips ahead of the lower skin, cambered upper
         // surface and two pressure lobes to each load-bearing rib.
@@ -31,7 +34,11 @@ export function wing(across=spanSteps,along=chordSteps){
         const foil=skin?-.11-.64*inflation+.045*nose:
           .12+.29*sin(PI*v)**.54+inflation+.055*nose;
         const seam=(1-.85*crown)*(.015*sin(39*v+22*u)+.009*cos(76*v-11*u));
-        const depth=foil*pressure+seam+.022*cos(19*u+6*v)*crown;
+        // A folded binding stiffens both lips. The brake line gathers
+        // the trailing hem at the ribs, leaving a scallop between them.
+        const welt=detailed?(j===1?.018:j===2?.006:0):0;
+        const gather=detailed?.056*(1-crown)*v**9:0;
+        const depth=foil*pressure+seam+.022*cos(19*u+6*v)*crown+(skin?-welt:welt)-gather;
         const x=4.32*span+depth*.64*u;
         const y=8.24-1.87*tip-.23*v*v+depth;
         const z=chord+(skin?.14:-.095)*nose-.09*nose*crown-.047*crown*v**5;
@@ -39,6 +46,7 @@ export function wing(across=spanSteps,along=chordSteps){
         const left=i?k-stride:k,right=i<across?k+stride:k;
         neighbors(skin?right:left,skin?left:right,j?k-1:k,j<along?k+1:k);
         xyz.push(x,y,z);
+        if(detailed)face.push(skin?1:-1);
         uv.push(cell+section,v);
         const shade=(skin?.57:1)*(.42+.36*crown+.22*bulge)*(.83+.17*cos(PI*v));
         const crease=1+.083*sin(39*v+21*u)+.059*cos(111*u+v*11);
@@ -60,6 +68,7 @@ export function wing(across=spanSteps,along=chordSteps){
           const e=xyz.length/3;
           neighbors(i?k:k+1,i?k+1:k,j?e-2:e,j<along?e+2:e);
           xyz.push(xyz[p*3],xyz[p*3+1],xyz[p*3+2]);
+          if(detailed)face.push(0);
           uv.push(uv[p*2],uv[p*2+1]);
           color.setHex(i===0||cell===6?0x354957:0x6a5744).multiplyScalar(.82-.65*j/along);
           rgb.push(color.r,color.g,color.b);
@@ -69,13 +78,14 @@ export function wing(across=spanSteps,along=chordSteps){
           else stitch(k-2,k-1,k+1,k);
         }
       }
-      stitches.push([.21,.39,.55,.69,1].map(f=>b+Math.round(along*f)));
+      stitches.push(lineRows.map(f=>b+Math.round(along*f)));
     }
   }
   const geo=new T.BufferGeometry();
   geo.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
   geo.setAttribute('color',new T.Float32BufferAttribute(rgb,3));
   geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+  if(detailed)geo.setAttribute('clothFace',new T.Int8BufferAttribute(face,1));
   geo.setIndex(index);
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
@@ -87,10 +97,12 @@ export function wing(across=spanSteps,along=chordSteps){
 function ripstop(){
   const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.86,side:T.DoubleSide});
   material.onBeforeCompile=shader=>{
-    const decl='varying vec2 vPanel;\n';
-    shader.vertexShader=decl+shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\nvPanel=uv;');
-    shader.fragmentShader=decl+shader.fragmentShader.replace('#include <color_fragment>',`
+    const decl='varying vec2 vPanel; varying float vSkin;\n';
+    shader.uniforms.loadRows={value:new T.Vector4().fromArray(lineRows.slice(0,4)
+      .map(f=>station(Math.round(chordSteps*f),chordSteps)))};
+    shader.vertexShader='attribute float clothFace;\n'+decl+shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvPanel=uv; vSkin=clothFace;');
+    shader.fragmentShader='uniform vec4 loadRows;\n'+decl+shader.fragmentShader.replace('#include <color_fragment>',`
       #include <color_fragment>
       vec2 fabricPx=max(fwidth(vPanel),vec2(.00001));
       vec2 ribDist=abs(fract(vPanel+.5)-.5);
@@ -120,6 +132,30 @@ function ripstop(){
       diffuseColor.rgb*=1.-.24*seam-.44*hem.x;
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.045,.033,.026),.88*hem.y);
       diffuseColor.rgb+=vec3(.21,.18,.14)*stitch;
+      // The lower skin carries 32 suspension tabs and six brake tabs.
+      // Keep the patch, webbing and box-X thread on the same moving UVs.
+      if(vSkin>.5){
+        vec4 rows=abs(vec4(vPanel.y)-loadRows);
+        float dy=min(min(rows.x,rows.y),min(rows.z,rows.w));
+        if(edge>1.)dy=min(dy,1.-vPanel.y);
+        vec2 patchUV=vec2(ribDist.x,dy)*vec2(9.,26.);
+        float aa=max(.025,9.*fabricPx.x+26.*fabricPx.y);
+        float detailFade=1.-smoothstep(.55,1.5,aa);
+        float diamond=detailFade*(1.-smoothstep(1.-aa,1.+aa,patchUV.x+patchUV.y));
+        vec2 tabUV=patchUV*vec2(3.7,1.6);
+        float boxEdge=max(tabUV.x,tabUV.y);
+        float tab=detailFade*(1.-smoothstep(1.-2.*aa,1.+2.*aa,boxEdge));
+        float needle=min(abs(boxEdge-.8),abs(tabUV.x-tabUV.y));
+        float threadX=(1.-smoothstep(.04,.08+aa,needle))*(1.-smoothstep(.08,.48,aa));
+        diffuseColor.rgb*=1.-.42*diamond;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.145,.087)+threadX*vec3(.53,.45,.31),tab);
+      }
+      // Two rows of lockstitch along each rolled intake binding.
+      float lipDist=abs(abs(vPanel.y-.012)-.007);
+      float lip=1.-smoothstep(.001-fabricPx.y,.001+fabricPx.y,lipDist);
+      float lockstitch=smoothstep(.25,.42,abs(fract(vPanel.x*42.)-.5));
+      diffuseColor.rgb+=abs(vSkin)*lip*(1.-smoothstep(.002,.012,fabricPx.y))*
+        (.09+.19*lockstitch*(1.-smoothstep(.006,.02,fabricPx.x)))*vec3(1.,.82,.55);
       vec2 grid=abs(fract(vPanel*vec2(48.,132.))-.5);
       diffuseColor.rgb*=1.-.065*smoothstep(.37,.47,max(grid.x,grid.y))*
         (1.-smoothstep(.001,.006,max(fabricPx.x*.38,fabricPx.y)));
@@ -148,6 +184,7 @@ export function sail(group){
   const stride=along+1,acrossN=cells*across+1,n=stride*acrossN;
   const map=new Uint16Array(pos.count);
   const width=new Float32Array(n),height=new Float32Array(n),wake=new Float32Array(n);
+  const vent=new Float32Array(acrossN),camber=new Float32Array(pos.count);
   const swell=new Float32Array(stride),curl=new Float32Array(stride);
   const rippleA=new Float32Array(stride),rippleB=new Float32Array(stride);
   for(let j=0;j<stride;j++){
@@ -159,6 +196,8 @@ export function sail(group){
     const row=Math.round(uv[2*i]*across);
     const j=Math.round(Math.acos(1-2*uv[2*i+1])*along/PI);
     map[i]=row*stride+j;
+    const u=2*row/(acrossN-1)-1,v=swell[j];
+    camber[i]=base[i*3+1]-(8.24-1.87*u*u-.23*v*v+.12*sin(PI*v));
   }
   function deform(r,fall,t){
     const cut=r.status==='cut',release=cut?ease(r.elapsed/1.26):0;
@@ -192,18 +231,24 @@ export function sail(group){
       const a=sin(18*u),b=cos(18*u);
       const fold=(1-fill)*(.095*pleat-.53*u*u)*rise;
       const sweep=fall*(3.6+.71*billow)+release*(2.5+.63*pleat);
+      // After release one tip spills first. The pressure loss travels
+      // across the cells, folding the tip and whipping the loose tail.
+      const spill=cut?ease((r.elapsed-.12-.23*(1-u))/.52):0;
+      vent[i]=.88*spill;
+      const tuck=spill*u*u,flutter=spill*sin(29*t+13*u);
       for(let j=0;j<stride;j++,k++){
         const v=swell[j],bend=drag*curl[j];
         const ripple=turbulence*((rippleA[j]*b+rippleB[j]*a)*(.27+.79*v)+.49*pleat);
-        width[k]=pressure;
-        height[k]=.06+puff*.032+wind*u*.044+fold+.11*brake*(1-v)-bend+ripple;
-        wake[k]=sweep+.107*wind+.46*brake-.39*bend+ripple*.31;
+        width[k]=pressure*(1-.28*tuck);
+        height[k]=.06+puff*.032+wind*u*.044+fold+.11*brake*(1-v)-bend+ripple-.84*tuck+.36*flutter*curl[j];
+        wake[k]=sweep+.107*wind+.46*brake-.39*bend+ripple*.31+.52*tuck*(1-v);
       }
     }
     const chord=(.097+.903*opening)*(1-.38*release);
     const arc=.53+.47*opening;
     for(let i=0,j=0;i<pos.count;i++,j+=3){
-      const k=map[i],x=base[j]*width[k],y=(6.25+(base[j+1]-7.82)*arc)*loft+height[k];
+      const k=map[i],x=base[j]*width[k],deflate=cut?camber[i]*vent[Math.floor(k/stride)]:0;
+      const y=(6.25+(base[j+1]-deflate-7.82)*arc)*loft+height[k];
       pts[j]=x*c+y*s+release*(1.4+1.6*release);
       pts[j+1]=max(.07,1.57+y*c-x*s-2.68*fall)+peel;
       pts[j+2]=base[j+2]*chord+(.42+1.36*rise)*(1-rise)+wake[k];

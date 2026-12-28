@@ -1,6 +1,7 @@
 import * as T from './three.module.js';
+import {shipSolid,radarSolid} from './vessels.js';
 import {breakable} from './shipwreck.js';
-import {airborne} from './airborne.js';
+import {airborne,lampBlend} from './airborne.js';
 
 // North Coast's two unmanned signals ships. All dimensions are metres.
 // A common hull, a close-detail pass, a rotating antenna and two effects
@@ -16,17 +17,18 @@ const unit = new T.BoxGeometry(), cylinders = new Map();
 // that needs a target. Staggered seams, burnished edges and oxide bleed
 // break up the flat plate colour without another material or decal pass.
 function coating() {
-  const size=256, pixels=new Uint8Array(size*size*4);
+  const size=512, pixels=new Uint8Array(size*size*4);
   let seed=447;
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)>>>8)/16777216;
   for(let x=0;x<size;x++){
     const iron=rand()**4,begin=rand()*size,length=17+rand()*80;
     for(let y=0;y<size;y++){
-      const dx=(x+(y>>6)*32)%128,dy=y%64;
-      const rust=iron*max(0,1-((y+size-begin)%size)/length)*(9+38*rand());
-      const seam=dx===0||dy===0,lip=dx===1||dy===1;
-      const stain=6*sin((x*2+y)*tau/size)+3*cos((x*7-y*3)*tau/size);
-      const v=min(255,217+stain+rand()*31+(seam?-42:lip?18:0));
+      const dx=(x+(y>>7)*64)%256,dy=y%128;
+      const rust=iron*max(0,1-((y+size-begin)%size)/(2*length))*(9+38*rand());
+      const seam=dx<2||dy<2,lip=dx===2||dy===2;
+      const fastener=(dx===6||dx===7||dx===251||dx===252)&&dy%16<3;
+      const stain=6*sin((x*2+y)*tau/size)+3*cos((x*7-y*3)*tau/size)+4*sin((x*29+y)*tau/size);
+      const v=min(255,217+stain+rand()*31+(seam?-42:lip?18:fastener?-52:0));
       const i=4*(x+size*y);
       pixels[i]=v-rust*.42;pixels[i+1]=v-rust;pixels[i+2]=v-rust*1.43;pixels[i+3]=255;
     }
@@ -118,6 +120,24 @@ function batch() {
     const p = (radius,i) => [x + radius*cos(i*tau/n),y,z + radius*sin(i*tau/n)];
     for (let i=0; i<n; ++i) quad(p(r,i),p(r,i+1),p(r-thick,i+1),p(r-thick,i),c);
   }
+  // Turn a section about its local y axis. Return lips and internal walls
+  // share vertices with the rim, so open exhausts retain their depth.
+  function lathe(x,y,z,profile,n=12,rotation) {
+    let last;
+    for(const [h,r,color] of profile){
+      const loop=[];
+      for(let j=0;j<n;j++){
+        p.set(r*cos(j*tau/n),h,r*sin(j*tau/n));
+        if(rotation)p.applyQuaternion(rotation);
+        loop.push([x+p.x,y+p.y,z+p.z]);
+      }
+      if(last)for(let j=0;j<n;j++){
+        const k=(j+1)%n;
+        quad(last[j],loop[j],loop[k],last[k],color);
+      }
+      last=loop;
+    }
+  }
   function finish() {
     const g = new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
@@ -126,12 +146,20 @@ function batch() {
     g.computeBoundingSphere();
     return projectPaint(g);
   }
-  return { box, add, pipe, beam, quad, apron, stack, ring, finish };
+  return { box, add, pipe, beam, quad, apron, stack, ring, lathe, finish };
 }
 
 function shipyard() {
   const main = batch(), fine = batch();
   const { box, pipe, beam, quad, stack, ring } = main;
+  const {lathe}=fine;
+  const axial=new T.Quaternion().setFromAxisAngle(V(1,0,0),Math.PI/2);
+  function railing(a,b){
+    const steps=Math.ceil(Math.hypot(b[0]-a[0],b[2]-a[2])/2.4);
+    const post=(t,h)=>[a[0]+t*(b[0]-a[0]),a[1]+h,a[2]+t*(b[2]-a[2])];
+    for(let i=0;i<=steps;i++)fine.beam(post(i/steps,0),post(i/steps,1.04),.077,plate);
+    for(const y of [.49,1.04])fine.beam(post(0,y),post(1,y),.075,y===.49?steel:silver);
+  }
   const frames = [[-91,.09,11.8],[-84,3,11],[-73,7.7,10],[-57,11.8,9.2],[-43,13.1,9.2],
                   [-31,13.6,9.2],[48,13.6,9.2],[70,12.9,9.2],[79,11,9.2],[82,9.5,9.2]];
   const rim = (f,s) => [s*f[1],f[2],f[0]];
@@ -184,13 +212,75 @@ function shipyard() {
       const at = (d,h) => [(a[1]+(b[1]-a[1])*d)*s,a[2]+(b[2]-a[2])*d+h,a[0]+(b[0]-a[0])*d];
       fine.beam(at(0,.09),at(1,.09),.16,steel);
       fine.beam(at(0,1.08),at(1,1.08),.074,silver);
+      fine.beam(at(0,.58),at(1,.58),.049,steel);
       const count = Math.ceil((b[0]-a[0])/3.6);
-      for (let j=0; j<count; j++) fine.beam(at(j/count,0),at(j/count,1.08),.084,plate);
+      for (let j=0; j<count; j++){
+        fine.beam(at(j/count,0),at(j/count,1.08),.084,plate);
+        fine.box(...at(j/count,.19),.15,.22,.083,dark);
+        if(j%3===1)fine.beam(at(j/count,.96),at((j+.26)/count,.14),.061,steel);
+      }
     }
   }
   for (const f of [frames[0],frames.at(-1)]) {
     const a=section(f,-1), b=section(f,1);
     for (let j=1; j<a.length; j++) quad(a[j-1][0],a[j][0],b[j][0],b[j-1][0],a[j][1]);
+    quad(a[0][0],[0,-8.05,a[0][0][2]],b[0][0],null,0x54251c);
+  }
+  // Keep the strakes, shaft brackets and screws in the shell. They roll
+  // into view with the broken stern after the close fittings disappear.
+  for(const s of sides){
+    for(const z of [-26,-10,6,22]){
+      const p=[s*11.64,-1.35,z],q=[s*11.64,-1.35,z+16];
+      const a=[s*12.57,-2.19,z+(z===-26?3:0)],b=[s*12.57,-2.19,z+(z===22? -3:0)+16];
+      quad(p,q,b,a,0x6e3329);
+      beam(a,b,.13,0x44241e);
+      for(let i=0;i<4;i++){
+        const k=a[2]+i*(b[2]-a[2])/4;
+        fine.quad([s*11.57,-1.34,k-.31],[s*11.57,-1.34,k+.31],[s*12.43,-2.04,k],null,0x4e291f);
+      }
+    }
+    const x=s*5.5;
+    beam([x,-7,65],[x,-8.85,78.9],.46,0x52453a);
+    for(const t of sides)beam([x+t*1.37,-6.9,75.4],[x,-8.6,76.2],.29,0x622d23,.83);
+    main.lathe(x,-8.85,78.85,[[-.64,.23],[-.37,.43,0x735238],[.39,.39,0xb0844f],[.78,.03,0x866036]],10,axial);
+    for(let j=0;j<5;j++){
+      const blade=(r,sweep,pitch)=>{
+        const a=j*tau/5+s*sweep;
+        return [x+r*cos(a),-8.85+r*sin(a),78.85+pitch];
+      };
+      const a=blade(.33,-.32,-.19),b=blade(.33,.33,.18),c=blade(1.16,.59,.19),d=blade(1.21,-.16,-.13);
+      quad(a,b,c,d,0x977343);
+      quad(d,c,blade(1.53,.51,.13),blade(1.54,.13,-.05),0xb68d57);
+    }
+    box(x,-8.55,81.07,.32,3.34,1.74,0x6b3027);
+    pipe(x,-10.07,80.28,.24,3.19,0x45231f,.24,8);
+  }
+  // A stockless anchor seats against a raised hawse collar on each bow.
+  // Interpolate the flared plate itself so both palms meet the steel.
+  for(const s of sides){
+    const left=section(frames[2],s),right=section(frames[3],s);
+    function seat(u,h,out){
+      const t=.32+u/16, v=(h-3.3)/(6.17-.8*t);
+      return left[3][0].map((n,k)=>{
+        const base=n+t*(right[3][0][k]-n),top=left[4][0][k]+t*(right[4][0][k]-left[4][0][k]);
+        return base+v*(top-base)+(k===0?s*out:0);
+      });
+    }
+    const lip=(i,r,d)=>seat(r*cos(i*tau/12),7.64+r*sin(i*tau/12),d);
+    for(let i=0;i<12;i++){
+      quad(lip(i,.89,0),lip(i+1,.89,0),lip(i+1,.75,.25),lip(i,.75,.25),steel);
+      quad(lip(i,.75,.25),lip(i+1,.75,.25),seat(0,7.64,.23),null,boot);
+      fine.quad(lip(i,.75,.26),lip(i+1,.75,.26),lip(i+1,.54,.27),lip(i,.54,.27),plate);
+    }
+    beam(seat(0,7.7,.29),seat(0,4.43,.47),.45,dark);
+    beam(seat(-1.05,4.46,.43),seat(1.05,4.46,.43),.63,boot);
+    for(const t of sides){
+      const a=seat(t*.62,4.46,.45),b=seat(t*1.45,4.96,.36),c=seat(t*1.26,6.22,.04);
+      beam(a,b,.41,dark);
+      quad(a,b,c,null,boot);
+      quad(b,seat(t*1.68,5.33,.08),c,null,dark);
+      fine.beam(b,c,.084,steel);
+    }
   }
   for (const s of sides) {
     // Survey livery on the sloping hull plates.
@@ -204,17 +294,28 @@ function shipyard() {
       const x = z>48?13.69-(z-48)*.032:13.66;
       fine.box(x*s,7.7,z,.15,.42,1.55,boot);
       fine.box(x*s,7.98,z,.19,.1,1.66,plate);
+      fine.box(x*s,7.46,z,.19,.076,1.64,steel);
+      for(const t of sides)fine.box((x+.06)*s,7.71,z+t*.73,.09,.43,.091,hull);
+      for(const t of [-1,0,1])fine.box((x+.073)*s,7.71,z+t*.39,.06,.39,.068,steel);
     }
     for (const z of [-54,-46,44,51,72]) {
       const x = (z===-54 ? 10.1 : z===72 ? 10.8 : 11.4)*s;
       fine.box(x,9.34,z,1.04,.28,1.88,boot);
-      for (const a of sides) fine.pipe(x,9.45,z+a*.53,.28,.59,steel,.36,6);
+      for (const a of sides){
+        fine.pipe(x,9.45,z+a*.53,.28,.59,steel,.36,10);
+        lathe(x,10.04,z+a*.53,[[-.17,.34],[-.07,.415,dark],[0,.41,plate],[.025,.28,steel],[0,.17,dark]],10);
+      }
     }
     // Long recessed service bays, with grilles at each end.
     box(13.53*s,5.8,19,.27,3.6,12,boot);
     box(13.68*s,5.7,19,.12,2.78,10.9,0x30404a);
     for (let j=0; j<8; j++) fine.box(13.77*s,4.51+j*.34,19,.14,.11,10.78,steel);
     for (const z of [13.6,17.2,20.8,24.4]) fine.box(13.85*s,5.71,z,.16,2.94,.17,dark);
+    for(const t of sides)fine.box(13.76*s,5.74+t*1.54,19,.31,.15,11.68,plate);
+    for(let j=0;j<12;j++)fine.box(13.78*s,7.51,13.6+j*.98,.18,.23,.57,j%2?dark:yellow);
+    for(const z of [15.4,19,22.6])for(let i=0;i<8;i++){
+      fine.box(13.84*s,4.57+i*.34,z,.07,.049,3.39,plate);
+    }
     for(const [z0,z1,x] of [[-35,-5,12.2],[-2,12,10.6],[17,43,11.8]]) {
       main.apron([s*x,9.24,z0],[s*x,9.24,z1],[s*13.53,9.24,z1],[s*13.53,9.24,z0],deck);
     }
@@ -222,18 +323,67 @@ function shipyard() {
   box(0,5.22,82.04,13.6,5.9,.26,dark);
   box(0,5.18,82.22,12.5,4.7,.16,hull);
   for (let j=0; j<11; j++) fine.box(0,3.18+j*.4,82.3,12.42,.11,.14,dark);
+  railing([-9.4,9.2,81.89],[9.4,9.2,81.89]);
+  for(const s of sides){
+    // Hydraulic dogs lock both leaves of the stern ramp. The pintles
+    // span its lower sill, leaving clear space for the outboard ladders.
+    fine.box(.075*s,5.18,82.42,.14,4.71,.16,steel);
+    fine.beam([.18*s,3.02,82.42],[6*s,7.39,82.42],.17,hull);
+    for(const z of [3.64,5.17,6.69]){
+      fine.box(6.17*s,z,82.4,.44,.75,.27,boot);
+      fine.box(6.42*s,z,82.6,1.01,.21,.17,steel);
+      fine.box(6.82*s,z,82.63,.19,.36,.26,yellow);
+    }
+    for(const x of [1.55,4.87]){
+      fine.box(s*x,2.71,82.29,1.45,.82,.38,hull);
+      fine.box(s*x,2.71,82.51,1.68,.39,.36,dark);
+      for(const t of sides)fine.box(s*x+t*.59,2.71,82.51,.23,.51,.45,plate);
+    }
+    for(let i=0;i<5;i++)fine.box(6.5*s,3.22+i*.96,82.22,.32,.54,.25,orange);
+    for(let i=0;i<8;i++)fine.box(8*s,4.3+i*.61,82.15,1.02,.095,.29,silver);
+    for(const t of sides)fine.box(8*s+t*.5,6.52,82.21,.1,5.6,.15,steel);
+  }
   // Anchor windlass, chains and forward fairlead.
   pipe(0,10.69,-82,.94,1.2,dark);
   for (const s of sides) {
     pipe(s*3.45,9.7,-73,1.33,.31,dark);
     pipe(s*3.45,9.86,-73,.89,1.25,steel,1);
-    fine.beam([s*3.45,10.94,-73],[s*.83,11.22,-82],.24,boot);
-    fine.beam([s*3.45,11.03,-73],[s*3.4,9.68,-66],.21,boot);
+    const x=s*3.45;
+    lathe(x,11.11,-73,[[-.93,.96],[-.84,1.21,dark],[-.7,1.22,steel],[-.66,1,plate],
+      [-.27,1,boot],[-.24,1.22,steel],[-.07,1.24,hull],[.03,1.1,silver],[.03,.55,hull],[.18,.44,steel]],18);
+    fine.pipe(x,11.12,-73,.45,.21,dark,.4);
+    for(let i=0;i<8;i++)fine.pipe(x+.86*cos(i*tau/8),11.14,-73+.86*sin(i*tau/8),.072,.07,silver,.07,6);
+    for(const end of [[s*.83,11.22,-82],[s*3.4,9.68,-66]]){
+      const start=V(x,10.68,-73),delta=V(...end).sub(start);
+      fine.beam(start.toArray(),end,.16,boot);
+      const links=Math.ceil(delta.length()/.32);
+      const rotation=new T.Quaternion().setFromUnitVectors(V(0,0,1),delta.normalize());
+      for(let i=3;i<links;i++){
+        const center=start.clone().lerp(V(...end),i/links);
+        fine.box(...center.toArray(),i%2?.32:.125,i%2?.14:.31,.19,i%5===0?steel:deck,rotation);
+      }
+    }
   }
-  box(0,10,-61,10,1.35,8,dark);
+  box(0,9.92,-61,10,1.51,8,dark);
   for (const s of sides) {
     box(2.42*s,10.75,-61,4.48,.24,7.37,plate);
     for (let i=0; i<5; ++i) fine.box(2.42*s,10.93,-64+i*1.5,4.2,.12,.18,steel);
+    for(let j=0;j<6;j++){
+      const z=-64.25+j*1.29;
+      fine.box(4.81*s,10.69,z,.35,.29,.51,hull);
+      fine.box(4.71*s,10.86,z,.54,.08,.18,yellow);
+      fine.box(.31*s,10.91,z,.24,.16,.34,dark);
+    }
+    // Mooring reels on the forecastle, carried in two saddle plates.
+    const x=s*6.9;
+    fine.box(x,9.68,-60,2.54,.37,2.87,dark);
+    for(const t of sides){
+      fine.box(x,10.13,-60+t*1.28,1.13,1.4,.16,steel);
+      fine.box(x,10.81,-60+t*1.28,.49,.26,.24,plate);
+    }
+    lathe(x,10.89,-60,[[-1.36,.19],[-1.1,.19,steel],[-1.1,1,hull],[-1,1,silver],
+      [-1,.79,boot],[1,.79,0x766855],[1,1,dark],[1.1,1,silver],[1.1,.19,hull],[1.36,.19,steel]],16,axial);
+    for(let j=0;j<12;j++)lathe(x,10.89,-60.92+j/6,[[-.066,.78],[0,.84,0xb1a38a],[.066,.78,0x907d67]],12,axial);
   }
   const dome = new T.IcosahedronGeometry(1,3);
   function radome(x,y,z,r) {
@@ -243,10 +393,43 @@ function shipyard() {
           shadow(i+1,1.27),shadow(i,1.27),color);
     pipe(x,y,z,1.1*r,.29*r,dark,r,16);
     pipe(x,y+.26*r,z,.97*r,.37*r,silver,.93*r,16);
-    main.add(dome,x,y+.99*r,z,r,1.04*r,r,white);
+    main.add(dome,x,y+.99*r,z,r,1.04*r,r,0xc0c6c5);
+    // Individual composite panels with a rebated seam. Contract the face
+    // about its centroid before lifting it off the common geodesic shell.
+    const vertices=dome.attributes.position;
+    const shades=[white,0xecebe5,0xe3e4df,0xeeeae1,0xe8e8e2];
+    for(let i=0;i<vertices.count;i+=3){
+      const points=[0,1,2].map(j=>V().fromBufferAttribute(vertices,i+j));
+      const center=V().add(points[0]).add(points[1]).add(points[2]).multiplyScalar(1/3);
+      if(center.y<-.19)continue;
+      const facet=(inset,scale)=>points.map(p=>{
+        const q=p.clone().lerp(center,inset).multiplyScalar(scale*r);
+        return [x+q.x,y+.99*r+q.y*1.04,z+q.z];
+      });
+      const lower=facet(.016,1.001),upper=facet(.052,1.007);
+      fine.quad(...upper,null,shades[(i/3)%shades.length]);
+      for(let j=0;j<3;j++){
+        const k=(j+1)%3;
+        fine.quad(lower[j],lower[k],upper[k],upper[j],j===1?0xced3ce:0xdedfd7);
+      }
+    }
     pipe(x,y+.71*r,z,.994*r,.13*r,steel,1.01*r,18);
     fine.pipe(x,y+r,z,1.019*r,.022*r,silver,1.019*r,24);
     fine.pipe(x,y+.46*r,z,.98*r,.069*r,orange,.98*r,16);
+    lathe(x,y,z,[[.09*r,1.08*r],[.15*r,1.11*r,hull],[.22*r,1.1*r,plate],[.27*r,r,steel]],24);
+    for(let j=0;j<16;j++){
+      const a=tau*j/16;
+      fine.box(x+r*1.029*sin(a),y+.315*r,z+r*1.029*cos(a),r*.073,r*.24,r*.071,steel,
+        new T.Quaternion().setFromAxisAngle(up,a));
+      // Pressure equalisation vents sit between alternate retaining feet.
+      if(j%2)continue;
+      const angle=a+tau/32,turn=new T.Quaternion().setFromAxisAngle(up,angle);
+      const port=(h,d,w,b,l,c)=>fine.box(x+r*d*sin(angle),y+r*h,z+r*d*cos(angle),
+        r*w,r*b,r*l,c,turn);
+      port(.36,.96,.226,.156,.065,dark);
+      for(let k=-1;k<=1;k++)port(.36+.046*k,1,.206,.016,.03,plate);
+      port(.443,.983,.25,.021,.107,hull);
+    }
   }
   radome(0,9.2,-48,5.78);
   // Survey launches sit on chocks beside the forward radome. Keep the
@@ -271,24 +454,85 @@ function shipyard() {
     fine.box(x,12.07,z-1.47,1.28,.42,.25,glass);
     fine.box(x,11.53,z+3.97,.94,.91,.92,boot);
     for(let j=0;j<3;j++)fine.box(x,11.3,z+.46+1.02*j,2.11,.26,.42,steel);
+    for(const t of sides){
+      const rail=x+t*1.46;
+      fine.beam([rail,11.18,z-2.79],[rail,11.18,z+2.79],.056,dark);
+      for(let j=-2;j<=2;j++){
+        fine.box(rail,11.085,z+j*1.23,.26,.25,.19,j===0?white:dark);
+        if(j>=0)fine.box(x+t*.78,11.43,z+.46+j*1.02,.11,.13,.41,silver);
+      }
+      fine.box(x+t*.39,11.96,z+3.91,.12,.073,.68,hull);
+      fine.beam([x+t*.63,11.15,z-1.78],[x+t*.63,12.3,z-1.49],.067,silver);
+      for(const j of [-1,1])fine.box(x+t*.41,11.98,z-.9+j*.11,.24,.12,.16,dark);
+    }
+    fine.box(x,12.31,z-1.47,1.37,.062,.31,silver);
+    fine.box(x,12,z+3.99,.5,.06,.36,orange);
   }
   // Bridge, side lookout galleries and a canted glazed strip.
   stack(0,-20,[[9.2,12.3,18,3],[10.1,11.87,17.62,3,dark],[16.34,10,15.5,3,steel],
                [16.72,10.14,15.65,3,plate],[17,9.85,15.37,3,dark]],deck);
   stack(0,-23,[[17,9.6,11.7,2.6],[19.5,9,11,2.6,plate],[19.93,9.1,11.06,2.6,hull],
                [22.46,9.94,11.87,2.6,glass],[23.02,10.38,12.31,2.6,silver]],steel);
-  for (let i=-4; i<=4; i++) fine.beam([i*1.51,19.83,-34.1],[i*1.7,22.56,-34.99],.16,steel);
+  // Bronze seals, sky reflection and a low wiper on each sloping pane.
+  function glazing(point,n){
+    for(let j=0;j<n;j++){
+      const p=(u,v)=>point((j+u)/n,v);
+      const stripe=(a,b,c,d,color)=>fine.quad(p(a,c),p(b,c),p(b,d),p(a,d),color);
+      stripe(.038,.962,.053,.34,0x173443);
+      stripe(.038,.962,.34,.83,j%3===1?0x305365:0x2a4b5b);
+      stripe(.038,.962,.83,.91,0x426570);
+      stripe(.038,.962,.91,.965,0x203d4b);
+      fine.beam(p(0,-.01),p(0,1.02),.125,steel);
+      fine.beam(p(.022,.03),p(.98,.03),.096,plate);
+      fine.beam(p(.02,.98),p(.98,.98),.12,dark);
+      fine.beam(p(.17,.03),p(.57,.48),.05,boot);
+      fine.beam(p(.57,.19),p(.57,.76),.064,boot);
+    }
+    fine.beam(point(1,-.01),point(1,1.02),.125,steel);
+  }
+  for(const t of sides){
+    glazing((u,v)=>[(2*u-1)*(6.5+.84*v),19.93+2.53*v,-23+t*(11.09+.81*v)],9);
+    for(const s of sides)glazing((u,v)=>[s*(6.52+.84*v+2.6*u),19.93+2.53*v,-23+t*(11.08+.81*v-2.6*u)],2);
+  }
   for (const s of sides) {
-    for (let i=-3; i<=3; i++) fine.beam([s*9.12,19.83,-23+i*2.65],[s*10,22.56,-23+i*2.96],.19,steel);
+    glazing((u,v)=>[s*(9.13+.84*v),19.93+2.53*v,-23+(2*u-1)*(8.46+.81*v)],9);
     box(s*10.47,18.18,-27,3.69,1.34,7.85,hull);
     box(s*10.47,18.94,-27,3.78,.23,8.06,silver);
+    fine.box(s*11.17,19.07,-27,2.19,.045,7.81,deck);
+    railing([s*12.26,19.05,-30.92],[s*12.26,19.05,-23.08]);
+    // Outboard coloured lens with an inboard screen and aft cutoff.
+    fine.box(s*12.04,19.36,-27,.12,.65,.73,dark);
+    fine.box(s*12.21,19.36,-26.68,.45,.65,.09,hull);
+    fine.box(s*12.21,19.34,-27,.29,.38,.46,s<0?0xe6351f:0x1ca077);
+    fine.box(s*12.23,19.6,-27,.51,.084,.72,plate);
+    for(const z of [-30.92,-23.08])railing([s*10,19.05,z],[s*12.19,19.05,z]);
+    // Stabilized searchlight on each bridge wing.
+    const lamp=s*11.08;
+    fine.pipe(lamp,19.08,-29,.66,.72,hull,.31);
+    fine.pipe(lamp,19.8,-29,.56,.14,plate);
+    for(const t of sides)fine.box(lamp+t*.54,20.24,-29,.12,.85,.29,steel);
+    lathe(lamp,20.62,-29,[[-.56,.29],[-.58,.49,silver],[-.44,.53,steel],[-.39,.54,dark],
+      [-.3,.49,silver],[.28,.48,plate],[.46,.24,hull]],16,axial);
+    fine.box(lamp,20.62,-29.53,.64,.64,.04,0xacc5c3);
+    fine.box(lamp,20.62,-28.55,.36,.36,.095,dark);
     radome(s*6.3,23,-28.5,2.22);
     fine.pipe(s*8.12,23,-22,.28,1,white);
     fine.pipe(s*8.12,24,-22,.108,7.63,dark,.038,6);
+    railing([s*10.04,23.02,-32.61],[s*10.04,23.02,-13.4]);
+    railing([s*7.52,23.02,-35.05],[s*.12,23.02,-35.05]);
+    for(const t of sides){
+      const z=-22+t*2.1;
+      fine.stack(s*7.58,z,[[23,1.17,1.13,.23],[23.2,1.09,1.05,.23,dark],
+        [23.72,1,1,.23,steel],[23.8,.95,.95,.22,silver]],hull);
+      for(let j=-3;j<=3;j++)fine.box(s*7.58,23.86,z+j*.25,1.66,.14,.105,plate);
+    }
     for (let j=0; j<8; j++) {
       const z=-31.1+j*3.15;
       fine.box(s*10.95,14.09,z,.45,1.35,2.12,glass);
       fine.box(s*10.8,14.86,z,.51,.18,2.28,silver);
+      fine.box(s*11.22,13.46,z,.17,.1,2.22,steel);
+      for(const a of [-1,0,1])fine.box(s*11.18,14.09,z+a, .1,1.27,.084,hull);
+      fine.box(s*11.18,14.48,z,.06,.25,1.92,0x315666);
     }
     // Access doors and a narrow service ladder to the bridge roof.
     const doorRot=new T.Quaternion().setFromAxisAngle(V(0,0,1),.293*s);
@@ -296,13 +540,29 @@ function shipyard() {
       fine.box(s*11.63,11.72,z,.15,2.79,1.66,dark,doorRot);
       fine.box(s*11.74,11.75,z,.13,2.49,1.39,plate,doorRot);
       fine.box(s*11.71,12.39,z,.12,.5,.79,glass,doorRot);
+      for(const a of sides){
+        fine.box(s*(11.84-.226*a),11.75+.75*a,z-.68,.16,.28,.18,steel,doorRot);
+        fine.box(s*(11.84-.226*a),11.75+.75*a,z+.58,.16,.12,.35,dark,doorRot);
+      }
+      fine.box(s*11.91,11.55,z,.13,.15,.45,yellow,doorRot);
     }
     for(const a of sides) fine.beam([s*12.47,9.39,-15+a*.51],[s*10.1,17.96,-15+a*.51],.127,silver);
     for(let i=0; i<17; ++i) fine.box(s*(12.31-i*.124),10+i*.455,-15,.12,.11,.99,steel);
     for (const z of [-31,-19,-6,28,40]) {
       const x=s*12.1;
-      fine.box(x,9.61,z,1.18,.8,5.05,dark);
-      for (let j=0; j<3; j++) fine.box(x,10.41,z+j*1.56-1.56,1.24,.88,1.31,silver);
+      fine.box(x,9.54,z,1.18,.67,5.05,dark);
+      for (let j=-1; j<=1; j++){
+        const mid=z+j*1.64;
+        fine.pipe(x,9.84,mid,.53,1.04,plate,.53,12);
+        lathe(x,9.83,mid,[[0,.54],[.09,.65,hull],[.24,.67,silver],[.47,.67,white],
+          [.48,.693,steel],[.56,.693,dark],[.57,.67,silver],[.88,.67,white],
+          [1,.59,silver],[1.07,.42,white],[1.07,.21,plate]],12);
+        fine.pipe(x,10.89,mid,.224,.04,orange,.18,8);
+        for(const a of sides){
+          fine.box(x+.55*a,9.85,mid,.13,.42,1.35,steel);
+          fine.box(x,10.92,mid+.36*a,1.08,.085,.085,hull);
+        }
+      }
     }
   }
   // Faceted signal mast, banded array faces, side lobes and aerials.
@@ -313,18 +573,66 @@ function shipyard() {
     box(s*4.99,27.43,-18,.49,5.18,6.94,dark,q);
     box(s*5.24,27.48,-18,.16,4.58,6.39,0x546a70,q);
     for (let j=0; j<7; j++) fine.box(s*5.33,27.5,-20.75+j*.914,.05,4.45,.084,dark,q);
+    for(let j=-3;j<=3;j++){
+      const z=-18+j*.914;
+      for(let k=-2;k<=2;k++){
+        const y=k*.864;
+        fine.box(s*(5.34-.17*y),27.5+y,z+.43,.072,.791,.759,(j+k)%3?0x405661:0x485d65,q);
+        fine.box(s*(5.39-.17*y),27.5+y,z+.43,.06,.084,.65,0x62777d,q);
+      }
+    }
+    for(const t of sides){
+      fine.box(s*5.31,27.48,-18+t*3.27,.25,4.79,.15,plate,q);
+      fine.box(s*(5.31-t*.395),27.48+t*2.31,-18,.26,.11,6.45,steel,q);
+    }
     beam([s*3,32,-17],[s*9.4,35.27,-17],.25,hull);
     box(s*6.02,35.27,-17,7.62,.54,1.29,plate);
     pipe(s*8.36,35.52,-17,.56,2.3,silver,.39,8);
     fine.pipe(s*8.36,37.82,-17,.11,5.29,boot,.06,6);
+    for(let j=0;j<5;j++){
+      const x=s*(4.68+j*.88);
+      fine.box(x,35.58,-17,.22,.21,1.42,hull);
+      fine.beam([x,35.09,-17],[x,32+(Math.abs(x)-3)*3.27/6.4,-17],.087,steel);
+    }
+    fine.pipe(s*6.66,35.5,-17,.36,1.1,hull,.24);
+    fine.pipe(s*6.66,36.6,-17,.29,1.46,white,.22);
+    fine.pipe(s*6.66,37.64,-17,.268,.14,orange);
     fine.beam([s*9.42,35.6,-17],[s*9.35,18.95,-27],.053,dark);
     fine.beam([s*9.42,35.6,-17],[s*10,15,35],.059,dark);
   }
   const inset=new T.Quaternion().setFromAxisAngle(V(1),.166);
   box(0,27.32,-23.88,5.91,5.09,.53,dark,inset);
-  for(let j=0;j<6;j++) fine.box((j-2.5)*.9,27.32,-24.19,.78,4.48,.12,0x46575e,inset);
+  // Bond the forward receivers and their horizontal slots to the same
+  // rake as the weather shield, including the top and bottom seals.
+  for(let j=0;j<6;j++){
+    const x=(j-2.5)*.9;
+    fine.box(x,27.32,-24.19,.78,4.48,.12,0x46575e,inset);
+    const face=(u,v,d)=>[x+u,27.32+v*cos(.166)+d*sin(.166),-24.19+v*sin(.166)-d*cos(.166)];
+    for(let k=-3;k<=3;k++){
+      const stripe=(a,b,w,d,c)=>fine.quad(face(-w,a,d),face(w,a,d),face(w,b,d),face(-w,b,d),c);
+      const y=k*.63;
+      stripe(y-.28,y+.28,.35,.073,0x293d47);
+      for(const t of sides)stripe(y+.12*t-.05,y+.12*t+.05,.27,.082,0x657f86);
+      stripe(y+.25,y+.28,.35,.084,silver);
+    }
+  }
   pipe(0,35.67,-18,2.4,2.73,dark,1.43);
-  pipe(0,37.8,-18,1.23,2.64,plate);
+  // The array conceals a hollow coupling. Its broken rim and copper
+  // contacts stay with the bow when the scanner is lost.
+  main.lathe(0,37.8,-18,[[0,1.23],[.84,1.23,plate],[.84,.86,hull],
+    [.64,.86,dark],[.64,.035,boot]],16);
+  for(let i=0;i<16;i++){
+    const rim=(j,r,h)=>[r*cos(j*tau/16),h,-18+r*sin(j*tau/16)];
+    const lip=j=>rim(j,.83,38.88+.16*sin(j*tau*5/16));
+    quad(rim(i,.85,38.61),rim(i+1,.85,38.61),lip(i+1),lip(i),i%3?steel:dark);
+    if(i%2===0)beam(rim(i,.57,38.42),rim(i+.52,.49,39.06+.1*sin(i)),.105,0xb27447);
+  }
+  lathe(0,38,-18,[[-.42,1.57],[-.29,1.88,steel],[.21,1.87,hull],[.35,1.51,plate],
+    [.35,1.28,dark],[.65,1.28,steel],[.72,1.62,plate],[.96,1.62,dark],[.99,1.22,steel]],24);
+  for(let i=0;i<16;i++){
+    const a=tau*i/16;
+    fine.beam([2.43*cos(a),35.72,-18+2.43*sin(a)],[1.65*cos(a),37.79,-18+1.65*sin(a)],.13,steel);
+  }
   // Raked engine cowls, recessed louvers and soot-black pipes.
   stack(0,5,[[9.2,10.68,9,2.1],[10.24,10.26,8.65,2.1,boot],
              [15.37,8.96,7.57,2.1,hull],[15.97,9.03,7.6,2.1,plate]],deck);
@@ -332,11 +640,35 @@ function shipyard() {
     stack(s*4.4,5,[[15.96,3.58,5.8,.86],[22.03,2.82,4,.8,plate],
                    [23.47,2.71,3.78,.68,orange],[25,2.5,3.58,.68,boot]],dark);
     for (const k of sides) {
-      pipe(s*4.4,25,5+k*1.64,1.48,.88,steel);
-      pipe(s*4.4,25.84,5+k*1.64,1.27,.09,boot);
+      const x=s*4.4,z=5+k*1.64;
+      main.lathe(x,25,z,[[0,1.54],[.21,1.46,hull],[.79,1.46,steel],[.92,1.41,plate],[.92,1.24,dark],
+        [.65,1.24,0x282828],[.01,1.16,0x0f1113]],20);
+      fine.ring(x,25.025,z,1.2,1.18,0x101316,20);
+      lathe(x,25,z,[[.16,1.45],[.25,1.55,steel],[.42,1.55,dark],[.46,1.44,plate]],20);
+      for(let i=0;i<12;i++){
+        const a=tau*i/12;
+        fine.box(x+1.481*sin(a),25.48,z+1.481*cos(a),.13,.24,.125,hull,
+          new T.Quaternion().setFromAxisAngle(up,a));
+      }
+      for(let i=-3;i<=3;i++){
+        const span=Math.sqrt(1.23**2-(.31*i)**2);
+        fine.box(x+.31*i,25.36,z,.066,.16,2*span,dark);
+        fine.box(x,25.49,z+.31*i,2*span,.14,.067,0x393737);
+      }
+      fine.beam([s*7.84,16.37,5+3.09*k],[s*7.06,22,5+3.09*k],.18,steel);
+      fine.beam([s*9.98,11.52,5+5.24*k],[s*9.14,15,5+5.24*k],.21,plate);
     }
-    for (let i=0; i<6; ++i) fine.box(s*(9.99-.151*i),11.72+i*.58,5,.27,.36,10.19,dark);
-    for (let i=0; i<4; ++i) fine.box(s*(7.89-.083*i),17.02+i*.52,5,.21,.33,6.72,hull);
+    for (const [x,y,step,span,count] of [[9.99,11.72,.147,10.19,6],[7.89,17.02,.073,6.72,4]]){
+      for(let i=0;i<count;i++){
+        fine.box(s*(x-step*i),y+i*.58,5,.27,.39,span,dark);
+        fine.box(s*(x+.131-step*i),y+i*.58+.18,5,.21,.093,span,steel);
+        fine.box(s*(x+.125-step*i),y+i*.58-.15,5,.13,.058,span,hull);
+      }
+      for(let i=-2;i<=2;i++){
+        const z=5+i*span/5;
+        fine.beam([s*(x+.21),y-.21,z],[s*(x+.21-step*(count-1)),y+.21+.58*(count-1),z],.13,hull);
+      }
+    }
   }
   // Aft tracking station with twin white geodesic covers.
   stack(0,30,[[9.2,11.91,14.6,2],[12,11,14,2,hull],[15.1,10.62,13.7,2,steel],
@@ -344,10 +676,33 @@ function shipyard() {
   for (const s of sides) {
     radome(s*5.46,15.48,33,4.76);
     stack(s*6.51,21,[[15.49,3,3.35,.5],[18.7,2.68,3.03,.5,hull]],plate);
-    for (let i=0; i<5; i++) fine.box(s*6.51,18.79,18.96+i,4.47,.28,.61,steel);
+    // Two ducted fans beneath the cooling grid.
+    for(const t of sides){
+      const x=s*6.51,z=21+t*1.45;
+      fine.pipe(x,18.7,z,1.29,.085,boot,1.29,20);
+      lathe(x,18.76,z,[[0,1.31],[.15,1.35,hull],[.25,1.27,silver],[.25,1.16,steel],[.02,1.16,dark]],20);
+      fine.pipe(x,18.77,z,.34,.19,plate,.27);
+      for(let j=0;j<9;j++){
+        const a=tau*j/9;
+        const vane=(r,u,h)=>[x+r*cos(a+u),18.81+h,z+r*sin(a+u)];
+        fine.quad(vane(.3,0,0),vane(1.14,.17,.02),vane(1.14,.51,.11),vane(.3,.53,.08),steel);
+      }
+      for(let j=1;j<=4;j++)fine.ring(x,19.017,z,.238*j,.037,hull,20);
+      for(let j=0;j<3;j++){
+        const a=tau*j/6;
+        fine.beam([x+1.23*cos(a),19.044,z+1.23*sin(a)],[x-1.23*cos(a),19.044,z-1.23*sin(a)],.07,steel);
+      }
+    }
+    for(const t of sides)fine.box(s*6.51+t*1.89,18.78,21,.36,.24,5.24,hull);
+    railing([s*10.63,15.51,17.81],[s*10.63,15.51,41.39]);
     beam([s*9.47,15.2,40],[s*9.47,23.05,40],.28,plate);
     fine.pipe(s*9.47,23.05,40,.135,6.2,boot,.045,6);
-    for (let i=0; i<4; i++) fine.box(s*10.99,13.88,21+i*4,.41,.9,2.65,dark);
+    for (let i=0; i<4; i++){
+      const z=21+i*4;
+      fine.box(s*10.99,13.88,z,.41,.9,2.65,dark);
+      for(let j=-2;j<=2;j++)fine.box(s*11.212,13.88+.16*j,z,.11,.062,2.54,steel);
+      for(const t of sides)fine.box(s*11.2,13.88,z+t*1.31,.17,.98,.09,plate);
+    }
   }
   pipe(0,15.41,21,2.1,10.9,plate,.86);
   box(0,24.75,21,7.3,.41,1.25,dark);
@@ -365,23 +720,59 @@ function shipyard() {
   for (const s of sides) {
     fine.pipe(s*3.34,24.91,21,.11,4.4,silver,.07,6);
     fine.beam([s*3.47,24.85,21],[0,30,21],.12,steel);
-    for (let i=0; i<3; i++) fine.box(0,29.43+i*1.03,21,4.6-i,.14,.17,silver);
   }
+  for (let i=0; i<3; i++) fine.box(0,29.43+i*1.03,21,4.6-i,.14,.17,silver);
   // Recovery deck, contrasting centreline and hold-down grid.
   box(0,9.28,62.5,22.5,.17,30.6,0x354147);
+  // Individual nonskid panels. Narrow gaps reveal the steel underneath.
+  for(let i=0;i<8;i++)for(let j=0;j<12;j++){
+    const x=-11.21+2.8*i,z=47.3+2.53*j;
+    const p=(u,v)=>[x+u,9.376,z+v];
+    fine.quad(p(0,0),p(2.76,0),p(2.76,2.49),p(0,2.49),
+      [0x3d484e,0x404a50,0x3b464d,0x424d53][(j*7+i*5+i*j)%4]);
+  }
   ring(0,9.393,62,9.78,.44,white);
   ring(0,9.407,62,6.77,.17,yellow);
   for (const s of sides) {
     box(s*10.75,9.405,62,.28,.07,29,white);
     box(s*7.91,9.414,48.18,5.62,.09,.39,orange);
     box(s*4.13,9.417,77.06,7.8,.09,.39,white);
-    for (let i=0; i<6; i++) fine.box(s*9.94,9.418,49+i*5,.29,.11,.31,yellow);
+    for (let i=0; i<6; i++){
+      const x=s*10.13,z=49+i*5;
+      fine.pipe(x,9.37,z,.27,.052,dark,.23,12);
+      lathe(x,9.41,z,[[0,.24],[.08,.21,steel],[.085,.154,plate],[.14,.126,yellow]],12);
+      fine.pipe(x,9.46,z,.145,.11,white,.112,8);
+      for(const a of sides)fine.box(x,9.46,z+a*.25,.39,.13,.071,hull);
+    }
+    // Scupper gutters and deck-edge netting folded inside the rail.
+    for(let i=0;i<16;i++){
+      const z=46.96+i*1.86;
+      fine.box(s*11.47,9.284,z,.36,.135,1.83,boot);
+      for(let j=-3;j<=3;j++){
+        const k=z+j*.26;
+        fine.quad([s*11.295,9.4,k],[s*11.645,9.4,k],[s*11.645,9.4,k+.093],[s*11.295,9.4,k+.093],steel);
+        fine.quad([s*11.295,9.4,k],[s*11.645,9.4,k],[s*11.645,9.34,k],[s*11.295,9.34,k],hull);
+      }
+      fine.box(s*11.74,9.29,z,.12,.18,1.85,hull);
+      fine.beam([s*11.8,9.26,z-.77],[s*12.43,9.9,z-.77],.086,plate);
+      if(i<15){
+        fine.beam([s*12.43,9.9,z-.77],[s*12.43,9.9,z+1.09],.069,hull);
+        // Cross-laced safety nets between the folding arms.
+        const cord=(u,v)=>[s*(11.8+.63*u),9.26+.64*u,z-.77+v];
+        for(let k=0;k<4;k++)for(const t of sides){
+          const v=(k+.5)*.465,lo=v-t*.2325,hi=v+t*.2325;
+          fine.quad(cord(0,lo-.019),cord(0,lo+.019),cord(1,hi+.019),cord(1,hi-.019),steel);
+        }
+      }
+    }
     // Recessed sockets and striped safety zones around the recovery grid.
     for(let row=-3;row<=3;row++)for(let col=0;col<4;col++){
       const x=s*(1.22+col*2.34),z=62+row*3.56;
       if(Math.abs(Math.hypot(x,z-62)-9.6)<.51||Math.abs(Math.hypot(x,z-62)-6.68)<.32||
          (col<2&&row===0))continue;
-      fine.ring(x,9.39,z,.155,.08,boot,6);
+      fine.pipe(x,9.375,z,.2,.018,boot,.2,8);
+      lathe(x,9.389,z,[[0,.202],[.032,.181,hull],[.032,.13,plate],[0,.117,dark]],8);
+      for(const a of sides)fine.beam([x-.11,9.406,z+a*.11],[x+.11,9.406,z-a*.11],.038,steel);
     }
     for(let j=0;j<6;j++){
       const x=s*(3.34+j*1.2);
@@ -389,6 +780,32 @@ function shipyard() {
     }
   }
   for (let i=0; i<4; i++) box(0,9.4,72.86+i*1.31,.31,.08,.9,yellow);
+  // Retractable towing eye and flush split covers behind the touchdown circle.
+  for(const s of sides){
+    const x=s*6.14;
+    fine.box(x,9.399,74.61,3.61,.04,2.41,boot);
+    for(const t of sides){
+      fine.box(x+t*.885,9.426,74.61,1.7,.04,2.29,hull);
+      for(const a of sides){
+        fine.box(x+t*1.73,9.467,74.61+a*.77,.25,.094,.41,dark);
+        fine.box(x+t*1.73,9.515,74.61+a*.77,.12,.06,.46,steel);
+      }
+      fine.box(x+t*.31,9.464,74.61,.24,.05,.72,boot);
+      fine.box(x+t*.31,9.495,74.61,.07,.04,.66,silver);
+    }
+    fine.ring(x,9.46,75.31,.31,.07,yellow,16);
+    fine.beam([x-.19,9.46,75.31],[x+.19,9.46,75.31],.095,steel);
+  }
+  for(const s of sides){
+    for(let i=0;i<6;i++){
+      const a=(i+.5)*tau/12;
+      fine.beam([s*8.41*sin(a),9.412,62+8.41*cos(a)],[s*9.27*sin(a),9.412,62+9.27*cos(a)],.093,white,.241);
+    }
+    for(let i=0;i<3;i++){
+      const z=51.05-i*1.43;
+      fine.beam([s*1.29,9.433,z+.68],[0,9.433,z],.095,yellow,.25);
+    }
+  }
   return { shape: main.finish(), close: fine.finish() };
 }
 
@@ -398,7 +815,15 @@ function pennant(id) {
   const g = batch();
   function digits(point) {
     function bar(x1,z1,x2,z2) {
-      g.quad(point(x1,z1),point(x2,z1),point(x2,z2),point(x1,z2),white);
+      // Leave a stencil bridge across each stroke, with bevelled ends.
+      const horizontal=x2-x1>z2-z1, length=horizontal?x2-x1:z2-z1;
+      const width=horizontal?z2-z1:x2-x1;
+      const p=(u,v)=>horizontal?point(x1+u,z1+v):point(x1+v,z1+u);
+      for(const t of sides){
+        const edge=t<0?0:length,mid=(length+.086*t)/2,bevel=edge-t*.12;
+        g.quad(p(mid,0),p(bevel,0),p(bevel,width),p(mid,width),white);
+        g.quad(p(bevel,0),p(edge,.12),p(edge,width-.12),p(bevel,width),white);
+      }
     }
     for (const [x,mask] of [[-1.94,'abcdef'],[1.94,id ? 'abdeg' : 'bc']]) {
       const l=x-1.53,r=x+1.53;
@@ -426,16 +851,45 @@ function antenna() {
   for (const s of sides) {
     g.box(s*8.08,0,0,.41,4.1,1.36,orange);
     g.box(0,0,s*.62,15.4,3.53,.15,dark);
-    for (let j=0; j<9; j++) g.box((j-4)*1.68,0,s*.74,1.53,3.08,.15,0x47575c);
+    for (let j=0; j<9; j++){
+      const x=(j-4)*1.68;
+      g.box(x,0,s*.706,1.53,3.08,.054,0x47575c);
+      for(let k=-2;k<=2;k++){
+        const y=k*.58;
+        g.box(x,y,s*.756,1.41,.52,.059,(j+k)%3?0x354952:0x41565e);
+        // Printed radiators share one dielectric face per bank. Flat
+        // metalwork leaves triangle room for the actual patch layout.
+        const foil=(u,v,w,h,d,c)=>{
+          const p=(a,b)=>[x+u+a*w,y+v+b*h,s*d];
+          g.quad(p(-1,-1),p(1,-1),p(1,1),p(-1,1),c);
+        };
+        foil(0,.211,.64,.018,.799,steel);
+        for(const t of sides)foil(t*.639,0,.032,.061,.8,plate);
+        for(let bank=-1;bank<=1;bank++){
+          const u=bank*.39;
+          foil(u,0,.177,.173,.797,0x1c3038);
+          for(const a of sides)for(const b of sides)
+            foil(u+a*.081,b*.079,.058,.054,.806,b===s?0x58737c:0x49626a);
+        }
+      }
+      for(const t of sides)g.box(x+t*.746,0,s*.759,.038,3.06,.064,steel);
+    }
     g.box(0,-1.75,s*.72,15.31,.18,.15,silver);
   }
   g.pipe(0,1.96,0,.32,4.21,silver,.17,6);
   g.box(0,5.05,0,3.38,.14,.32,dark);
   // The return face carries the drive, two spars and an open truss.
   g.box(0,.06,1.01,2.4,2.69,.65,hull);
+  for(let i=-4;i<=4;i++)g.box(i*.225,.04,1.41,.085,2.37,.17,steel);
+  for(const s of sides)g.box(s*1.08,.04,1.42,.1,2.54,.19,silver);
   for (const s of sides){
     g.beam([0,-1.62,1.72],[s*7.98,-1.62,.92],.19,plate);
     g.beam([0,1.52,1.72],[s*7.98,1.52,.92],.19,plate);
+    for(const y of [-1.62,1.52]){
+      for(const x of [.92,4,7.98]){
+        g.box(s*x,y,1.12-.05*x,.23,.24,1.22-.1*x,hull);
+      }
+    }
     for(let j=0;j<4;j++){
       const y=j%2?1.5:-1.5;
       g.beam([2*j*s,y,1.72-.2*j],[2*(j+1)*s,-y,1.52-.2*j],.16,steel);
@@ -450,8 +904,8 @@ function navigation() {
   function light(x,y,z,r,g,b,radius,flashes=0) {
     xyz.push(x,y,z); rgb.push(r,g,b); spec.push(radius,flashes);
   }
-  light(-12.25,19.34,-27,1,.018,.008,1.06);
-  light(12.25,19.34,-27,.018,1,.31,1.06);
+  light(-12.39,19.34,-27,1,.018,.008,1.06);
+  light(12.39,19.34,-27,.018,1,.31,1.06);
   light(0,46.86,-18,1,.027,.01,1.43,1);
   light(0,33.39,21,1,.038,.015,.97,1);
   light(0,10.69,82,1,.87,.69,.82);
@@ -462,7 +916,7 @@ function navigation() {
   g.setAttribute('tint',new T.Float32BufferAttribute(rgb,3));
   g.setAttribute('sizeBlink',new T.Float32BufferAttribute(spec,2));
   const uniforms = {flash:{value:0},brightness:{value:1},fog:{value:0}};
-  const mat = new T.ShaderMaterial({uniforms,transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+  const mat = new T.ShaderMaterial({uniforms,...lampBlend,
     vertexShader:`
       uniform float flash,brightness,fog;
       attribute vec3 tint;
@@ -480,7 +934,7 @@ function navigation() {
       varying vec3 hue;
       void main(){
         float r=distance(gl_PointCoord,vec2(.5));
-        gl_FragColor=vec4(hue*(1.33*exp(-170.*r*r)+.44*exp(-18.*r*r)),1.);
+        gl_FragColor=vec4(hue*(1.33*exp(-170.*r*r)+.44*exp(-18.*r*r)),1.-smoothstep(.4,.5,r));
         #include <colorspace_fragment>
       }`});
   return new T.Points(g,mat);
@@ -598,10 +1052,17 @@ function exhaust(volume) {
 // An uncrewed inland radar target. The concrete foundation extends below the
 // terrain and supports a trussed mast, orange range markings and rotating array.
 function practiceRadar(map){
-  const g=batch(),{box,beam,pipe,ring}=g;
+  const g=batch(),fine=batch(),{box,beam,pipe,ring}=g;
   pipe(0,-14,0,14,24,steel,13,12);
   for(const [y,r,h,c] of [[10,13.2,.7,dark],[10.7,12.9,.9,plate],[11.6,11.6,.5,deck],[12.1,4.6,.7,steel],
     [22.9,3.6,.6,dark],[23.5,3.1,.8,orange],[24.3,1.15,2.6,plate]])pipe(0,y,0,r,h,c,r,16);
+  // The outer bearing races stay bolted to the mast after the drive tears free.
+  fine.lathe(0,24.3,0,[[0,2.38,dark],[.19,2.33,steel],[.19,1.71,silver],
+    [.32,1.71,hull],[.32,1.33,plate],[0,1.33,boot]],24);
+  for(let i=0;i<12;i++){
+    const a=tau*i/12;
+    fine.pipe(2*sin(a),24.48,2*cos(a),.129,.13,dark,.129,6);
+  }
   for(const s of sides){
     for(const t of sides){
       beam([s*3.2,12.6,t*3.2],[s*2,23,t*2],.49,white);
@@ -610,11 +1071,34 @@ function practiceRadar(map){
     }
     box(0,14,s*7.85,9.3,3.81,3.35,hull);
     box(0,15.94,s*7.85,9.5,.32,3.54,white);
-    for(let n=-3;n<=3;n++)box(n*1.15,14,s*9.58,.9,2.83,.24,dark);
+    for(let n=-3;n<=3;n++){
+      const x=n*1.15;
+      box(x,14,s*9.58,.9,2.83,.24,dark);
+      // Recessed filter banks flank a latched centre access panel.
+      if(n){
+        for(let k=-4;k<=4;k++){
+          const y=14+k*.278;
+          fine.quad([x-.39,y+.09,s*9.69],[x+.39,y+.09,s*9.69],
+            [x+.39,y-.07,s*9.83],[x-.39,y-.07,s*9.83],steel);
+        }
+      }else{
+        fine.box(0,14,s*9.7,.79,2.68,.08,plate);
+        fine.box(.26,13.8,s*9.78,.076,.46,.12,boot);
+        for(const y of [13,15])fine.box(-.4,y,s*9.76,.14,.24,.13,silver);
+      }
+    }
     // Junction cabinets, cable trays and a banded cooling grille make
     // the antenna site recognizable in the steep, high-contrast feed.
     box(s*7.4,13.35,0,3.17,2.5,5.45,steel);
     box(s*7.4,14.68,0,3.36,.24,5.7,dark);
+    for(let k=-1;k<=1;k++){
+      const z=k*1.76;
+      fine.box(s*8.99,13.39,z,.08,2.18,1.68,dark);
+      fine.box(s*9.04,13.39,z,.07,2.08,1.57,hull);
+      fine.box(s*9.09,13.41,z+.6,.13,.43,.1,silver);
+      fine.box(s*9.08,14.13,z,.03,.17,.62,yellow);
+      for(const y of [12.79,13.95])fine.box(s*9.08,y,z-.78,.11,.22,.15,plate);
+    }
     for(let k=-3;k<=3;k++)box(s*7.4,14.85,.72*k,2.84,.18,.36,plate);
     for(const t of sides){
       box(s*4.94,12.29,1.49*t,3.41,.29,.43,dark);
@@ -624,11 +1108,61 @@ function practiceRadar(map){
       box(k*2.78,16.22,s*7.85,2.16,.3,2.19,dark);
       pipe(k*2.78,16.34,s*7.85,.88,.27,steel,.99,8);
       pipe(k*2.78,16.61,s*7.85,.54,.08,boot,.54,8);
+      // Fan blades below a raised rim and two rails across the intake.
+      const x=k*2.78,z=s*7.85;
+      fine.lathe(x,16.6,z,[[0,.75,steel],[.19,.71,plate],[.19,.56,silver],[0,.54,dark]],12);
+      fine.pipe(x,16.68,z,.14,.085,plate,.14,8);
+      for(let i=0;i<6;i++){
+        const a=tau*i/6;
+        const tip=(r,d,y)=>[x+r*cos(a+d),y,z+r*sin(a+d)];
+        fine.quad(tip(.1,0,16.71),tip(.51,.19,16.7),tip(.51,.69,16.755),tip(.1,.55,16.74),steel);
+      }
+      for(const t of sides)fine.box(x+.23*t,16.81,z,.045,.054,1.23,silver);
+    }
+  }
+  // Ladder to the slew bearing, tied to the tower at each braced landing.
+  for(const s of sides){
+    fine.box(s*.51,17.86,1.59,.1,10.27,.13,silver);
+    for(const y of [13,17.8,22.6]){
+      const r=3.2-(y-12.6)*1.2/10.4;
+      fine.beam([s*.51,y,1.59],[s*r,y,r],.14,steel);
+      fine.box(0,y,r,2*r,.16,.16,plate);
+    }
+  }
+  for(let j=0;j<23;j++)fine.box(0,13.05+.43*j,1.59,1.04,.076,.096,plate);
+  // Twin power feeds follow the rear legs from the cabinets to the motor.
+  for(const s of sides){
+    const feed=y=>[s*(3.2-(y-12.6)*1.2/10.4-.31),y,-3.2+(y-12.6)*1.2/10.4+.31];
+    fine.beam([s*4.1,12.38,-1.49],feed(12.52),.22,boot);
+    fine.beam(feed(12.52),feed(23),.22,boot);
+    for(let j=0;j<5;j++){
+      const [x,y,z]=feed(13.3+j*2.23);
+      fine.beam([x,y,z],[x+.31*s,y,z-.31],.28,plate);
+    }
+    for(const t of sides){
+      // Anchor plates and triangular webs spread each leg's load into the plinth.
+      const x=s*3.2,z=t*3.2;
+      fine.box(x,12.43,z,1.37,.66,1.37,hull);
+      fine.box(x,12.8,z,1.45,.13,1.45,plate);
+      for(const a of sides){
+        fine.quad([x,12.84,z],[x+a*.68,12.84,z],[x,13.52,z],null,steel);
+        fine.quad([x,12.84,z],[x,12.84,z+a*.68],[x,13.52,z],null,steel);
+        for(const b of sides)fine.pipe(x+a*.51,12.86,z+b*.51,.105,.14,dark,.105,6);
+      }
     }
   }
   for(let i=0;i<20;i++){
     const a=tau*i/20,x=12.34*sin(a),z=12.34*cos(a);
     pipe(x,11.6,z,.07,1.35,white);
+    // Post feet, midrail and kick plate follow the same polygon as the handrail.
+    const b=tau*(i+1)/20,u=12.34*sin(b),v=12.34*cos(b);
+    fine.pipe(x,11.6,z,.18,.21,steel,.13,6);
+    fine.beam([x,12.36,z],[u,12.36,v],.082,plate);
+    fine.quad([x,11.6,z],[u,11.6,v],[u,11.88,v],[x,11.88,z],i%2?steel:orange);
+    if(i%5===0){
+      fine.pipe(x,12.9,z,.21,.14,boot,.21,8);
+      fine.pipe(x,13.04,z,.17,.29,yellow,.13,8);
+    }
     if(i%2===0)box(x,7.6,z,2.55,4.55,2.55,orange);
   }
   ring(0,12.92,0,12.42,.14,white);
@@ -641,7 +1175,29 @@ function practiceRadar(map){
   const paint=new T.MeshStandardMaterial({map,vertexColors:true,roughness:.6,metalness:.16,side:T.DoubleSide});
   const base=new T.Mesh(g.finish(),paint),sweep=new T.Mesh(antenna(),paint);
   base.name='Practice radar';sweep.position.y=28;sweep.scale.setScalar(1.42);base.add(sweep);
-  return {base,sweep,paint};
+  const fittings=new T.Mesh(fine.finish(),paint);
+  fittings.name='Radar service fittings';
+  base.add(fittings);
+  // A torn drive flange travels with the falling array. Local coordinates
+  // include the array scale so its skirt seats over the fixed bearing.
+  const drive=batch();
+  drive.lathe(0,0,0,[[-1.96,1.07,hull],[-2.29,1.07,steel],[-2.29,1.24,silver],
+    [-2.39,1.24,plate],[-2.39,.84,dark],[-1.96,.84,boot]],16);
+  for(const s of sides)for(const t of sides)
+    drive.beam([s*.8,-2.19,t*.54],[s*2.32,-1.86,t*.49],.2,orange);
+  const flange=new T.Mesh(drive.finish(),paint);
+  flange.name='Shear flange';
+  sweep.add(flange);
+  function update(fall,cam,strike){
+    const close=(strike?.optics&&!strike.pilotView)||cam.position.distanceTo(base.position)<1750;
+    fittings.visible=flange.visible=close;
+    // The bolts on one side give way first. Keep the hinge against the
+    // antenna underside and derive every pose from replay time.
+    const tear=min(1,fall*8);
+    flange.rotation.z=.32*tear;
+    flange.position.set(-1.91*sin(.32*tear),1.91*(cos(.32*tear)-1),0);
+  }
+  return {base,sweep,paint,update};
 }
 
 export function fleet(landscape) {
@@ -662,6 +1218,7 @@ export function fleet(landscape) {
       landscape.add(vessel,stack);
       airborne(stack);
       const split=breakable(vessel,shell,173,27.2,9.2,id?1:-1);
+      shipSolid('signals'+id,vessel,shell,-1,radar);
       let coated=false;
       function sink(age,duration){
         split(age,duration);
@@ -676,7 +1233,7 @@ export function fleet(landscape) {
   return (f,m,dt,cam,w)=>{
     // Terrain updates the ferry routes after this layer, including replays.
     landscape.userData.wrecks=m.wrecks;
-    if(m.tower&&!radarPost){radarPost=practiceRadar(map??=coating());landscape.add(radarPost.base)}
+    if(m.tower&&!radarPost){radarPost=practiceRadar(map??=coating());landscape.add(radarPost.base);radarSolid(radarPost)}
     if(radarPost){
       const {base,sweep,paint}=radarPost;
       base.visible=!!m.tower;
@@ -690,10 +1247,11 @@ export function fleet(landscape) {
         const azimuth=1.17*(f.time-age+.32*(1-exp(-3.12*age)));
         sweep.position.set(7.9*collapse*sin(azimuth),28-11.58*fall,7.9*collapse*cos(azimuth));
         sweep.rotation.set(1.52*fall,azimuth,.08*fall,'YXZ');
+        radarPost.update(fall,cam,m.strike);
         paint.color.setScalar(disabled?.28+.72*exp(-age*3.2):1);
       }
     }
-    const active=(m.id===7||m.id===10||m.sandbox)&&m.ships?.length;
+    const active=(m.id===7||m.id===10||m.id===21||m.sandbox)&&m.ships?.length;
     if(!active&&!ships)return;
     ships??=assemble();
     // The sensor can resolve a single deck marking from many kilometres.

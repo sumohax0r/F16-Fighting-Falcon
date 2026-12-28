@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>The Ninth Channel • F-16 Fighting Falcon</title>
+<style>
+{{css}}
+*{box-sizing:border-box}html{background:#08131f;color:#e4eff7;--accent:#f8bd5c;--muted:#94aabb;--line:#273744;font:19px/1.5 Bar,Arial,sans-serif}
+body{margin:0}a{color:inherit;text-decoration:none}a:hover,nav a.on{color:var(--accent)}nav{position:fixed;top:0;bottom:0;left:0;width:270px;padding:30px 18px 50px;overflow:auto;background:#0b1826;border-right:1px solid var(--line);scrollbar-width:thin}
+nav a{display:flex;align-items:center;gap:12px;padding:5px 10px;color:#cad8e4;font-size:16px;border-left:2px solid transparent}
+nav a.on{border-color:var(--accent);background:#192836}em,small,b,figcaption,summary,.next{font:12px/1.5 Mono,monospace;letter-spacing:.065em;text-transform:uppercase}
+em{color:var(--muted)}small{color:var(--accent);display:block}nav small{font-size:10.5px;margin:22px 4px 7px;color:#91adc0}
+nav div,header{display:flex;align-items:center;gap:13px;font:22px Cond,sans-serif;text-transform:uppercase;letter-spacing:.02em}nav div{padding:0 0 24px 6px}svg{display:block}nav svg,header svg{width:28px;height:28px}
+header{display:none}main{margin-left:270px;padding:0 5vw 120px}section,footer{max-width:980px;margin:auto;padding-top:44px;scroll-margin-top:0}
+h1,h2,h3{font:clamp(44px,5.8vw,92px)/.94 Cond,sans-serif;text-transform:uppercase;letter-spacing:-.02em;margin:0;color:#fff}h1{font-size:clamp(28px,5.95vw,87px);max-width:8em}h3{font-size:35px;margin:1.35em 0 .35em}
+figure{position:relative;margin:0 0 32px;aspect-ratio:16/9;overflow:hidden;background:#152d3a;border-bottom:2px solid var(--accent)}
+.banner img,figure>img,.epilogue img{width:100%;height:100%;display:block;object-fit:cover}figure>img{position:absolute;inset:0}figcaption{position:absolute;bottom:16px;left:16px;padding:6px 12px;background:#061522dc}
+.banner{padding:0;position:relative;display:flex;align-items:end;isolation:isolate;overflow:hidden;aspect-ratio:16/9;border-bottom:2px solid var(--accent)}
+.banner img,.banner:after{position:absolute;inset:0;z-index:-2}.banner:after{content:"";background:linear-gradient(0deg,#061421 1%,transparent 54%),linear-gradient(90deg,#020e1b92,transparent 75%);z-index:-1}
+.banner div{padding:clamp(18px,3vw,45px)}.banner small{margin-bottom:14px;color:#ffe2a2}
+#opening p:first-of-type,.lead{font:clamp(25px,2.4vw,36px)/1.16 Cond,sans-serif;color:#e3f1fa;margin:1em 0;max-width:39ch}
+p{color:#cbdbe7;max-width:70ch;margin:.87em 0;text-wrap:pretty}strong{color:white}p strong{font-family:Cond;font-size:1.2em}
+.headline,.next{display:flex;align-items:baseline;gap:20px;margin-bottom:14px}.headline em{color:var(--accent);font-size:22px}
+.next{margin:35px 0;padding-block:22px;border-block:1px solid var(--line);justify-content:space-between;color:var(--accent)}
+.objective{display:grid;grid-template-columns:repeat(3,1fr);border-block:1px solid var(--line);margin:1.6em 0}
+.objective div{padding:20px 18px 20px 0;font:21px/1.2 Cond,sans-serif}.objective small{margin-bottom:9px;color:#92b9cb}
+table{border-collapse:collapse;width:100%;font-size:.93em}td{padding:12px 15px 12px 0;vertical-align:top;border-top:1px solid var(--line)}td:first-child{color:var(--accent);font:14px/1.6 Mono;width:22%}tr:first-child{color:white;font-family:Cond;text-transform:uppercase}
+.radio{margin-top:32px;background:#0c1b29;border:1px solid var(--line);padding:4px 24px 18px}.radio h3{margin:18px 0 12px;font-size:22px;color:#8daec4;letter-spacing:.04em}
+button{cursor:pointer;color:inherit;font:18px/1.36 Bar,sans-serif;background:none;border:none;padding:12px 0;text-align:left;display:grid;align-items:center;gap:12px;width:100%;grid-template-columns:28px 95px 1fr;border-top:1px solid var(--line)}
+button:hover,button.active{color:var(--accent)}button.active i{background:var(--accent);color:#08131f}button i{color:var(--accent);font:12px/24px sans-serif;border-radius:50%;border:1px solid #486072;width:26px;text-align:center}b{color:#9bb6c8}
+.expand,.closeFrame{position:absolute;top:12px;right:12px;width:36px;height:36px;display:grid;place-items:center;font:24px/1 Arial;color:white;border:0;background:#061522b0;padding:0;cursor:zoom-in}
+.closeFrame{cursor:pointer}.expand:hover,.closeFrame:hover{background:#08131f;color:#f8bd5c}
+dialog{background:#03080c;border:0;padding:0;position:fixed;max-height:100dvh;max-width:100vw;overflow:hidden}
+dialog::backdrop{background:#010509ed}dialog img{display:block;width:100vw;height:auto;max-height:100dvh;object-fit:contain;cursor:zoom-out}
+html:has(dialog[open]){overflow:hidden}
+.epilogue{position:relative;aspect-ratio:16/9;overflow:hidden;margin:18px 0}
+article{margin-top:34px;padding-block:22px;border-top:1px solid var(--line)}article h3{margin-top:10px;font-size:44px}#missions h2,#cast h2,#route h2{margin:12px 0 24px}footer,summary{font-size:13px;color:var(--muted)}summary{cursor:pointer}pre{white-space:pre-wrap}#status:empty{display:none}#status{position:fixed;bottom:12px;right:12px;background:#152c39;padding:8px 20px}
+@media(max-width:940px){main{margin:0;padding:0 5vw 100px}header{position:sticky;display:flex;top:0;background:#0b1826;padding:8px 5vw;z-index:3;font-size:18px;justify-content:space-between}#menu{display:block;width:auto;padding:7px 10px;border:1px solid #58616e;font:13px Mono}nav{display:none;top:52px;z-index:4;box-shadow:15px 0 70px #0007}nav.open{display:block}nav div{display:none}section{scroll-margin-top:52px;padding-top:25px}}
+@media(max-width:560px){html{font-size:17px}.radio{padding:3px 12px 12px}.radio button{font-size:16px;grid-template-columns:28px 1fr;gap:5px 10px}.radio i{grid-row:span 2}.radio span{grid-column:2}.headline{gap:12px}.banner div{padding:12px}.banner small{font-size:9px;margin:0 0 4px}.banner h1{font-size:7.8vw}.expand{top:5px;right:5px}figcaption{left:6px;bottom:6px;font-size:10px}.objective{display:block;padding:10px 0}.objective div{padding:5px 0;font-size:19px}.objective small{display:inline-block;width:99px}small{font-size:11px}.next{gap:8px;font-size:10px}td:first-child{width:29%}}
+@media print{nav,header,footer,.next,button i{display:none}body,html{background:white;color:#172434}p,.lead,strong,h2,h3,small,.radio h3,#opening p:first-of-type,td:first-child,b,.headline em{color:#152a40}main{margin:0;padding:0}section{break-before:page}article,.objective,button,figure{break-inside:avoid}html{font-size:12pt}.radio{background:white}button{font-size:11pt;grid-template-columns:100px 1fr}.expand,dialog{display:none}.banner,figcaption{print-color-adjust:exact;color:white}.banner small{color:white}}
+</style></head><body>
+<header>{{marks}} Fighting Falcon <button id="menu" aria-expanded="false">Contents</button></header>
+<nav><div>{{marks}}F-16 Fighting Falcon</div>{{nav}}</nav>
+<main>
+<section id="opening"><div class="banner">{{cover}}<div><small>F-16 Fighting Falcon &nbsp; / &nbsp; Campaign brief</small><h1>The Ninth Channel</h1></div></div>
+{{first}}<div class="objective"><div><small>Campaign</small>4 days &nbsp; / &nbsp; 15 chapters</div><div><small>Test flight time</small>86 minutes</div><div><small>Radio archive</small>6 voices &nbsp; / &nbsp; 94 lines</div></div>
+<p>Full story and ending ahead. Select a chapter to hear its flight calls and closing scene. Each play button starts one line. Flight times come from automated runs with the game’s flight model and exclude briefings, scenes and retries.</p>
+<p>Each chapter opens and closes with a still captured in the game engine. Select the corner icon to see the full frame.</p>
+<div class="next"><a href="#missions">Independent sorties ↓</a><a href="#ch1">Start the story →</a></div></section>
+<section id="cast"><small>Background &nbsp; / &nbsp; Four days to renewal</small><h2>Who owns the sky</h2>{{nations}}{{history}}</section>
+<section id="route"><small>Campaign rules</small><h2>What follows you home</h2>{{timing}}</section>
+{{pages}}
+<section id="missions"><small>Outside the campaign</small><h2>Seven single sorties</h2><p>Fly any of these in any order. Each flight has its own crew, equipment and victory conditions. Your story choices stay intact.</p>{{roles}}</section>
+<footer>F-16 Fighting Falcon &nbsp; / &nbsp; In-game renders. Voices created with OpenAI Sound.<details><summary>Type licenses</summary><pre>{{licenses}}</pre></details></footer>
+</main><div id="status" role="status"></div>
+<dialog aria-label="In-game render"><img alt=""><button class="closeFrame" aria-label="Close frame" autofocus>×</button></dialog>
+<script>
+const viewer=document.querySelector('dialog'),full=viewer.querySelector('img');
+for(const button of document.querySelectorAll('.expand'))button.onclick=()=>{
+ full.alt=button.getAttribute('aria-label').slice(8);
+ full.src=button.previousElementSibling.src;
+ viewer.showModal();
+};
+viewer.onclick=()=>viewer.close();
+viewer.onclose=()=>full.removeAttribute('src');
+const audio={{sound}},cues={{cues}},cache=new Map(),menu=document.querySelector('#menu'),nav=document.querySelector('nav');
+let ctx,live,selection,seq=0;
+function stop(){
+ seq++;if(live){live.onended=null;live.stop();live=null}
+ if(selection){selection.classList.remove('active');selection.querySelector('i').textContent='▶';selection=null}
+}
+async function play(button){
+ const restart=button===selection;
+ stop();if(restart)return;
+ const id=seq;
+ selection=button;button.classList.add('active');button.querySelector('i').textContent='■';
+ const [file,offset,length]=cues[+button.dataset.cue];
+ try{
+  ctx??=new (window.AudioContext||window.webkitAudioContext)();await ctx.resume();
+  if(!cache.has(file)){
+    const raw=Uint8Array.from(atob(audio[file]),c=>c.charCodeAt(0));
+    cache.set(file,ctx.decodeAudioData(raw.buffer));
+  }
+  const data=await cache.get(file);if(seq!==id)return;
+  live=ctx.createBufferSource();live.buffer=data;live.connect(ctx.destination);
+  live.onended=()=>{live=null;stop()};live.start(0,offset,length);
+ }catch(e){document.querySelector('#status').textContent='Audio unavailable in this browser.';stop()}
+}
+document.querySelectorAll('[data-cue]').forEach(b=>b.onclick=()=>play(b));
+function drawer(x){nav.classList.toggle('open',x);menu.setAttribute('aria-expanded',String(x))}
+menu.onclick=()=>drawer(!nav.classList.contains('open'));
+nav.onclick=()=>{stop();drawer(false)};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!viewer.open){drawer(false);stop()}});
+const sections=[...document.querySelectorAll('main section')],links=[...nav.querySelectorAll('a')];
+function mark(){
+ const s=sections.filter(s=>s.getBoundingClientRect().top<innerHeight*.33).pop()||sections[0];
+ for(const l of links)l.classList.toggle('on',l.hash==='#'+s.id);
+}
+addEventListener('scroll',mark,{passive:true});mark();
+</script></body></html>

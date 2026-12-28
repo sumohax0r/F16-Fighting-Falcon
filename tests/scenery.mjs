@@ -1,7 +1,9 @@
 import test,{before,afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {Scene,PerspectiveCamera,Vector3} from '../dist/three.module.js';
+import {cities,cityLots} from '../dist/skyline-plan.js';
+import {solidHit,beginSweep,sweepJet} from '../dist/solids.js';
+import {Scene,PerspectiveCamera,Vector3,Quaternion} from '../dist/three.module.js';
 import {createTerrain,ground} from '../dist/terrain.js';
 import {fronts} from '../dist/atmosphere.js';
 import {traceScenery,damageScenery,resetScenery,settlementHit} from '../dist/settlements.js';
@@ -116,4 +118,52 @@ test('isolated impacts distinguish parked vehicles, multi-level towers and boats
     assert.equal(drop(x,z),null);
     assert.ok(drop(1160,930));
   }
+});
+
+test('aircraft and camera sweeps resolve the actual upper floors in each skyline',()=>{
+  for(const city of cities){
+    const {x,z,h,w}=cityLots(city).reduce((a,b)=>a.h>b.h?a:b);
+    const y=city.y+h-10;
+    const start=p(x-56,y,z),end=p(x+56,y,z),inside=p(x,y,z);
+    const t=solidHit(start,end,.5);
+    // The exchange's stone pier and Solana's central shade blade project
+    // beyond the glass. An offset sweep still meets the recessed pane.
+    const projection=[.68,0,.37][city.style];
+    assert.ok(Math.abs(t-(56-w/2-projection-.5)/112)<.0001,city.name);
+    const pane=solidHit(p(x-56,y,z+5),p(x+56,y,z+5),.5);
+    assert.ok(Math.abs(pane-(56-w/2-.5)/112)<.0001,city.name+' window');
+    assert.equal(solidHit(inside,inside),0);
+    assert.equal(solidHit(p(city.x,city.y+15,city.z-710),p(city.x,city.y+15,city.z+710),5),Infinity);
+    const jet={pos:start.clone(),gear:0,aoa:0,rot:new Quaternion(),losses:0,sync(){}};
+    beginSweep(jet);
+    jet.pos.copy(end);
+    assert.ok(sweepJet(jet));
+    // Solana's balconies extend out beyond the pane at the wing tips.
+    const reach=city.style===2?1.92:projection;
+    assert.ok(jet.pos.x<=x-w/2-5.19&&jet.pos.x>=x-w/2-5.21-reach);
+    assert.equal(damageScenery(inside,1,1),1);
+    assert.equal(solidHit(start,end,.5),Infinity);
+    assert.equal(solidHit(inside,inside),Infinity);
+    resetScenery();
+    assert.equal(solidHit(start,end,.5),t);
+  }
+});
+
+test('a narrow rooftop mast and the gap beside it remain distinct above the registered roof',()=>{
+  const city=cities[0],lot=cityLots(city).find(b=>b.core&&b.h>375);
+  // Port Alder now has a clock tower, with a 1.4 m mast 54–70 m above it.
+  const {x,z,h}=lot,y=city.y+h+60;
+  const sweep=offset=>solidHit(p(x-12,y,z+offset),p(x+12,y,z+offset),.35);
+  assert.ok(Math.abs(sweep(0)-(12-.7-.35)/24)<.001);
+  assert.equal(sweep(1.1),Infinity);
+  assert.equal(damageScenery(p(x,city.y+h,z),1,0),1);
+  assert.equal(sweep(0),Infinity);
+});
+
+test('observatory sweeps follow the curve of the dome at summit altitude',()=>{
+  const x=7079,z=861;
+  const altitude=offset=>3150-40*solidHit(p(x+offset,3150,z),p(x+offset,3110,z));
+  assert.ok(Math.abs(altitude(0)-(3100+17.3*1.97+.91))<.001);
+  assert.ok(altitude(0)>altitude(12)+4);
+  assert.equal(solidHit(p(x+16,3133,z-20),p(x+16,3133,z+20),.3),Infinity);
 });

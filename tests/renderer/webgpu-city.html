@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- From the project root run python3 tests/renderer/serve.py then open
+     http://127.0.0.1:8442/tests/renderer/webgpu-city.html?run
+     Automation can await window.result after the page loads. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>City visibility · F-16 Fighting Falcon</title>
+<link rel="icon" href="data:,">
+<style>
+  body{max-width:58rem;margin:7vh auto;padding:0 5vw;background:#0b131d;color:#f1f5fa;font:16px/1.5 system-ui}
+  p{color:#b9cad9;max-width:77ch}h1{margin-top:0;font-size:clamp(2rem,5vw,3rem)}
+  small,output{color:#91f3cd}small{letter-spacing:.13em}
+  button{padding:.65em 1em;border:0;background:#91f3cd;color:#102332;border-radius:4px;font:inherit;font-weight:650;cursor:pointer}
+  button:disabled{opacity:.5;cursor:progress}output{display:inline-block;padding:1rem}
+  section{overflow:auto}table{width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse}
+  th,td{white-space:nowrap;text-align:right;padding:.8rem .6rem;border-bottom:1px solid #294050}
+  th:first-child,td:first-child{text-align:left}thead{background:#152535}
+</style>
+<small>F-16 FIGHTING FALCON &nbsp; / &nbsp; RENDER TEST</small>
+<h1>City visibility</h1>
+<p>Follow a low approach, bank and climb through 24 views per city. Compare CPU and WebGPU culling of building and tree bounds from the current city plans.</p>
+<button id="run">Run comparison</button><output aria-live="polite"></output>
+<section>
+  <table>
+    <thead><tr><th>District</th><th>Buildings</th><th>Trees</th><th>Mean visible</th><th>CPU µs</th><th>GPU path µs</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+<p>Times show the median of 11 batches in microseconds per view. Both paths start with resident data. GPU time includes command encoding, submission and a queue wait per batch. The CPU checks every returned ID before and after timing. These figures exclude drawing, presentation and validation readbacks.</p>
+<script type="module">
+  import {runLab} from './webgpu-city.js';
+  const button=document.querySelector('#run'),status=document.querySelector('output');
+  const table=document.querySelector('tbody');
+  async function run(){
+    button.disabled=true;
+    table.replaceChildren();
+    status.textContent='Checking for WebGPU…';
+    try{
+      const results=await runLab(navigator.gpu,city=>{status.textContent='Checking '+city+'…'});
+      for(const {city,buildings,trees,meanVisible,cpuUs,gpuUs} of results){
+        const row=table.insertRow();
+        for(const value of [city,buildings,trees,meanVisible,cpuUs,gpuUs??'—'])row.insertCell().textContent=value;
+      }
+      status.textContent=results.every(r=>r.gpuUs!==null)?'All visible IDs match':'CPU only · WebGPU unavailable';
+      return results;
+    }catch(error){
+      status.textContent='Test failed · '+error.message;
+      return {error:error.message};
+    }finally{button.disabled=false}
+  }
+  button.onclick=()=>{window.result=run()};
+  if(new URLSearchParams(location.search).has('run'))button.click();
+</script>
+</html>

@@ -7,14 +7,15 @@ import {updateFree} from './practice.js';
 import {pressure} from './pressure.js';
 import {crossingImpact,crossingSpecs} from './crossings.js';
 import {canyon,insert,timedPass,nearest} from './pass.js';
-import {position,clamp,FT,NM} from './flight.js';
+import {position,clamp,FT,NM,KTS,rangeLabel} from './flight.js';
 import {crosswind,crossPoint,onPrimary,alongCrosswind,acrossCrosswind} from './field.js';
 import {Euler} from './three.module.js';
 import {operation,prepareOperation,transmit} from './operations.js';
 import {configureSandbox,sandbox} from './sandbox.js';
 export {configureSandbox};
 import {prepareStrike,strikeMissions,tickStrike} from './strike-campaign.js';
-export const campaign=[1,2,3,5,6,7,9,10,11,4];
+import {prepareStoryFlight,storyMissions,tickStoryFlight} from './story-flights.js';
+export {storyOrder as campaign} from './story.js';
 export const missions=[
   {name:'Free Flight',call:'free',start:{pos:[0,1050,5600],speed:226,throttle:.66}},
   {name:'Sound Barrier',call:'departure',icon:'flight',duration:'1–2 min',brief:'Scramble from runway 36 and break Mach 1.',
@@ -35,9 +36,9 @@ export const missions=[
     detail:'Follow the contact through its turns. Get within 0.8 NM and keep it centered for three seconds, then hold five seconds of clear footage. Ease off the throttle as you close. You have two minutes.',
     outcome:'Confirmed unmanned. The drone has turned inland toward Glacier Pass.',
     start:{pos:[-14000,1620,-10500],hdg:-95,speed:232,throttle:.7}},
-  {name:'Final Approach',call:'final',icon:'sunset',duration:'1–2 min',brief:'Land on runway 36 and clear the rescue corridor.',
+  {name:'Final Approach',call:'satoFinal',icon:'sunset',duration:'1–2 min',brief:'Land on runway 36 and clear the rescue corridor.',
     story:'The rescue crews are safe. The last flight of the day is yours. Bring the jet back to North Coast and stop before the runway ends.',
-    order:'Cleared to land. Runway three six.',
+    order:'Sato · Falcon One, runway three six, cleared to land.',
     detail:'You start 420 m west of the centerline, gear down. Turn gently right, then straighten onto heading 360°. Hold 145–175 knots. Ease the nose up just before touchdown, then brake to a stop.',
     outcome:'Falcon One is home. Operation Northstar is complete.',
     start:{pos:[1580,382,7900],pitch:-3,speed:84,throttle:.272,gear:1}},
@@ -62,15 +63,17 @@ export const missions=[
   {name:'Glacier Pass',call:'cruise',icon:'clock',duration:'3:55',brief:'Time trial  ·  Race the river through 16 gates.',
     story:'Practice the route used by North Coast pilots. The clock starts at the lake. Your last gate is beyond the glacier.',
     order:'Stay low. First turn is left.',
-    detail:'Clear 16 gates in 3 min 55 s. Stay below 650 ft and between the amber markers. Build to 330 kt on the straights. Follow the brake cues. Duck under the wires and climb over the bridge.',
+    detail:'Clear 16 gates in 3 min 55 s. Stay below 650 ft above the river and between the amber markers. Build to 330 kt on the straights. Follow the brake cues. Duck under the wires and climb over the bridge.',
     outcome:'All sixteen gates clear.',
     start:insert},
-  ...strikeMissions
+  ...strikeMissions,
+  ...storyMissions
 ];
 function departure(heading){
   const [x,z]=crossPoint(0,(heading===110?-1:1)*(crosswind.half-100));
   return {...missions[1].start,pos:[crosswind.x+x,36.92,z],hdg:heading};
 }
+import {regionStarts} from './region-starts.js';
 export const locations=[
   {name:'North Coast',brief:'3,445 ft · Fly past the airfield',start:missions[0].start},
   {name:'Runway 36',brief:'Parked · Take off from the runway',start:missions[1].start},
@@ -86,7 +89,10 @@ export const locations=[
   {name:'Carrier deck',brief:'Parked · Launch north on afterburner',
     start:{...missions[1].start,pos:[carrier.x,carrier.y+gearY,carrier.z+123],hdg:0}},
   {name:'Carrier approach',brief:'Gear down · Catch a wire and stop',
-    start:{pos:[carrier.x,carrier.y+gearY+2840*Math.tan(Math.PI/60),carrier.z+2950],hdg:0,pitch:-3,speed:82,gear:1,throttle:.275}}
+    start:{pos:[carrier.x,carrier.y+gearY+2840*Math.tan(Math.PI/60),carrier.z+2950],hdg:0,pitch:-3,speed:82,gear:1,throttle:.275}},
+  ...regionStarts,
+  {name:'Tanker rendezvous',brief:'24,970 ft · Match Atlas 1 to refuel',tanker:true,
+    start:{pos:[0,7610.25,8780],hdg:0,speed:246,throttle:.63}}
 ];
 export {canyon};
 export const route=[[-400,701,1150],[-850,488,-3100],[900,732,-6050],[3140,884,-9480],[3060,610,-11890],[-80,823,-13900]];
@@ -105,6 +111,7 @@ export function sortie(id,settings){
   const target=id===3?position(-18600,1620,-10500):path[0]||null;
   const m=prepareOperation({id,difficulty:difficultyTier(settings?.difficulty),path,index:0,target,lock:0,done:false,stage:-1,heard:false,ratio:0,text:'',warning:'',lastAlert:-10,lastGear:-10});
   if(id>=9&&id<=11)prepareStrike(m);
+  if(id>=12)prepareStoryFlight(m,settings);
   return id===0?configureSandbox(m,settings):m;
 }
 // Normal terrain warnings look several seconds ahead. In a tight canyon
@@ -129,6 +136,12 @@ export function passHazard(f,ground){
   // for a descent toward the surface or a closing wall.
   return closest<6||closest<17&&closest<f.agl-3;
 }
+function relayCrash(collision,difficulty){
+  const hard=difficulty>=2;
+  return collision==='bridge'
+    ?'Bridge strike. Stay above '+(hard?400:320)+' ft over the water until you clear the deck.'
+    :'Cable strike. Stay below '+(hard?320:420)+' ft over the water until you clear the wires.';
+}
 export function tick(f,m,dt,play,toast,ground){
   const id=m.id,t=f.time;
   if(id&&m.impacts)while(m.impacts.length&&t-m.impacts[0].time>6.25)m.impacts.shift();
@@ -142,14 +155,19 @@ export function tick(f,m,dt,play,toast,ground){
     m.heard=true;
   }
   if(f.crashed&&m.blast)m.blastAge+=dt;
+  // Solid scenery can record a strike before the mission tick runs.
+  // The relay has prescribed crossings even when two routes would fit.
+  if(id===18&&f.failure&&f.crossingImpact){
+    f.failure=relayCrash(f.crossingImpact,m.difficulty);
+  }
   if(f.failure||m.done)return;
   const collision=crossingImpact(f,dt);
   if(collision){
     f.surface='air';f.crashed=true;
-    f.failure=collision==='bridge'?'You struck the bridge. Climb over the deck or pass below the truss.':'You struck the power lines. Follow the drone under the markers.';
+    f.failure=id===18?relayCrash(collision,m.difficulty):collision==='bridge'?'You struck the bridge. Climb over the deck or pass below the truss.':'You struck the power lines. Fly below the wire markers.';
     play('impact');return;
   }
-  if((id===5||id===8)&&m.station!=null){
+  if((id===5||id===8||id===18||id===25||id===37)&&m.station!=null){
     for(const site of crossingSpecs){
       const distance=site.station-m.station;
       if(distance>0&&distance<Math.max(750,f.speed*5.4)&&site.station!==m.lastCrossing){
@@ -177,6 +195,8 @@ export function tick(f,m,dt,play,toast,ground){
     if(stage===3&&f.mach>=1)m.text=level?'Hold Mach 1  ·  '+Math.max(0,8-m.hold).toFixed(1)+' s':'Level out to hold Mach 1';
     m.ratio=[clamp(f.ias/145)*.2,.21,.3+clamp(f.alt*FT/10000)*.4,.7+.2*clamp(f.mach)+.1*clamp(m.hold/8)][stage];
     if(m.hold>=8){m.text='Supersonic  ·  Climb complete';m.done=true}
+  }else if(m.storyFlight){
+    tickStoryFlight(f,m,dt,play,toast,ground);
   }else if(m.strike){
     tickStrike(f,m,dt,play,toast,ground);
   }else if(id===5||id===6||id===7){
@@ -205,19 +225,30 @@ export function tick(f,m,dt,play,toast,ground){
       if(m.blastAge>2.8)f.failure='The contact was destroyed before identification. Keep separation.';
       return;
     }
-    contactPath(t,m.difficulty,m.target,m.rotation);
+    const delay=m.opposition?.delay||0;
+    contactPath(t-.65*delay,m.difficulty,m.target,m.rotation);
     if(contact(f,m,m.target,dt,play,toast)){
       m.target=null;m.sensor=m.blast;m.lock=0;return;
     }
     m.sensor=m.target;
-    if(t>120){
-      f.failure=m.silhouette?'The contact escaped. Match its speed and hold the final shot for five seconds.':'The contact left the bay before identification. Close faster with afterburner.';
+    m.idRemaining=Math.max(0,120+delay-t);
+    if(t-delay>120){
+      f.failure=m.silhouette?'Outline saved, but the contact escaped. Match speed and hold the final shot for five seconds.':
+        m.overshot?'You overtook the contact. Brake before reaching its tail and match its speed.':
+        m.reached?'You had the range. Keep the contact centered for three continuous seconds to capture its outline.':
+        'The contact left the bay before identification. Close faster with afterburner.';
       return;
     }
     const line=m.target.clone().sub(f.pos),dist=line.length();
     const range=survey(f)?1.2:.8;
     const closing=((m.lastRange??dist)-dist)/Math.max(.001,dt);
     m.lastRange=dist;
+    m.closing=Math.round(closing*KTS);
+    if(dist<range*NM){
+      m.reached=true;
+      if(closing>32)m.fastApproach=true;
+    }
+    if(m.fastApproach&&line.dot(f.forward)<0&&closing<0)m.overshot=true;
     if(!m.brakeCue&&dist<range*NM*1.16&&closing>52){
       toast('Closing fast  ·  Brake to match speed',2);m.brakeCue=true;
     }
@@ -228,10 +259,17 @@ export function tick(f,m,dt,play,toast,ground){
     }
     const goal=m.silhouette?5:3;
     m.text=m.lock>0?(m.silhouette?'Confirm ID':'Capture silhouette')+'  ·  '+m.lock.toFixed(1)+' / '+goal+' s':
-      dist<range*NM?'Keep contact ahead':'Close to '+range+' NM  ·  '+(dist/NM).toFixed(1)+' NM';
+      dist<range*NM?'Keep contact ahead':'Close to '+range+' NM  ·  '+rangeLabel(dist);
     m.code='ID';m.aim=clamp(m.lock/goal);m.ratio=clamp(((m.silhouette?3:0)+m.lock)/8);
     if(m.silhouette&&m.lock>=5)m.done=true;
   }else if(id===4){
+    if(!m.chair&&t>=8&&!f.grounded&&!m.warning){
+      m.chair=true;
+      if(t<18){
+        transmit(m,f,'Sato · I’m standing up, Falcon. No squeaky chair this time.');
+        play('satoChair');
+      }
+    }
     const r=f.pos.z-1320;
     const deviation=f.alt-(36.92+.0524*r);
     const course=Math.abs(f.pos.x-2000);
@@ -251,7 +289,7 @@ export function tick(f,m,dt,play,toast,ground){
       }
     }
   }
-  if(!id||id===7||m.strike||m.impacts?.length||m.fronts?.length)pressure(f,m,play);
+  if(!id||id===7||id===21||id===24||m.strike||m.impacts?.length||m.fronts?.length)pressure(f,m,play);
   if(m.done||f.failure)return;
   // Leave terrain alerts enabled beyond the uphill end of the clearway.
   const station=alongCrosswind(f.pos.x,f.pos.z);
@@ -261,7 +299,7 @@ export function tick(f,m,dt,play,toast,ground){
     Math.abs(acrossCrosswind(f.pos.x,f.pos.z))<90&&station> -4000&&station<crosswind.clearLength;
   let warn='';
   if(!f.grounded){
-    const gorge=id===5||id===8||id===0&&f.agl<700&&inPass(f.pos);
+    const gorge=id===5||id===8||id===18||id===25||id===37||id===0&&f.agl<700&&inPass(f.pos);
     const range=f.speed*3.7;
     const conflict=gorge?passHazard(f,ground):f.pos.y+range*f.forward.y-
       Math.max(0,ground(f.pos.x+range*f.forward.x,f.pos.z+range*f.forward.z))<50;
@@ -275,6 +313,7 @@ export function tick(f,m,dt,play,toast,ground){
     else if(f.ias>270 && f.gearTarget)warn='RETRACT GEAR';
     else if(f.agl<(gorge?11:id===6||id===7?32:120) && !landing)warn='LOW ALTITUDE';
   }
+  if(!warn&&m.storyFlight)warn=m.warning;
   m.warning=warn;
   if(warn && t-m.lastAlert>5){
     m.lastAlert=t;

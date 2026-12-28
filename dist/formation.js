@@ -1,6 +1,8 @@
 import {Vector3,Quaternion} from './three.module.js';
 import {combatEvent} from './ga-combat.js';
 
+import {headingText} from './flight.js';
+import {radius} from './air-contest.js';
 import {duelSkill} from './difficulty.js';
 import {serviceDestination} from './fuel-guide.js';
 import {refuel} from './payload.js';
@@ -8,6 +10,8 @@ import {clearWaypoint,setWaypoint,waypoint} from './navigation.js';
 import {loseRescue} from './rescue.js';
 import {selectBaseMode,updateBaseRounds,baseEvent,aimBase} from './base-sortie.js';
 import {splash,waterContact} from './impact-surface.js';
+import {cities,cityLots} from './skyline-plan.js';
+import {damageScenery} from './ruins.js';
 
 // The room decides locks, shots, hits and life transitions. The local
 // aircraft keeps its normal flight model and supplies display poses.
@@ -16,10 +20,13 @@ export function createFormation(net){
   const target=new Vector3(),delta=new Vector3(),rounds=new Map();
   const impact=new Vector3(),baseRounds=new Map();
   let latest=life>1?net.frame.events.at(-1)?.id??0:0;
+  let buildings=0;
+  let hillMarked=false,recovery=net.recovery;
   let pending=-Infinity,countdown=0,refills=0,autoMark,markedEmpty=false;
 
   function select(f,m,frame,me){
-    const opponents=frame.actors.filter(a=>a.team!==me.team&&a.alive);
+    const alive=frame.actors.filter(a=>a.team!==me.team&&a.alive);
+    const opponents=alive.some(a=>!a.grace)?alive.filter(a=>!a.grace):alive;
     if(!opponents.length)return null;
     // Keep the selected contact as formations cross. Cycling follows the
     // roster's stable order, independent of distance and frame rate.
@@ -57,6 +64,18 @@ export function createFormation(net){
 
   function effects(f,m,frame,dt,play,toast){
     const now=f.time+(f.crashTime||0);
+    // A fresh life resets scenery. Recover the complete match damage,
+    // even when its explosion events aged out during a stream outage.
+    // Offset inside the selected lot to preserve the impact direction
+    // without a second area blast reaching neighbouring properties.
+    const damage=frame.cityDamage;
+    while(damage&&buildings<damage.length){
+      const [district,index,stamp,bearing]=damage[buildings++];
+      const city=cities[district],lot=city&&cityLots(city)[index];
+      if(!lot)continue;
+      const point=new Vector3(lot.x+Math.cos(bearing/100),city.y+lot.h/2,lot.z+Math.sin(bearing/100));
+      damageScenery(point,.05,now-Math.max(0,frame.time-stamp/100));
+    }
     // Mission tick already advances a lingering blast during wreck views.
     if(!f.crashed)m.blastAge+=dt;
     if(m.blastAge>6.15)m.blast=null;
@@ -116,6 +135,12 @@ export function createFormation(net){
 
   function update(f,m,dt,play,toast){
     const frame=m.networkFrame=net.sample();
+    // Input can arrive during an outage between consecutive render ticks.
+    // Require a new press after presenting the corrected sight picture.
+    if(recovery!==net.recovery){
+      recovery=net.recovery;
+      m.action=m.switchTarget=m.chooseWeapon=false;
+    }
     const me=frame?.actors.find(a=>a.id===id);
     // Never upload the old wreck as the first pose of a fresh life.
     if(me&&me.life!==life)return true;
@@ -131,22 +156,44 @@ export function createFormation(net){
     // from locking a passing fighter while the sight is aimed at a base.
     const designation=active&&strike?'base:'+m.baseMode:m.targetId;
     if(!frame?.won&&(!me||me.alive||m.rescue))net.send(f,designation,m.rescue);
-    if(!me){m.code='SYNC';m.text='Joining formation';return}
+    if(!me){
+      rounds.clear();baseRounds.clear();
+      m.rockets.length=0;
+      if(m.manualShots)m.manualShots.length=0;
+      m.incoming=m.contest=m.respawn=null;m.threat=0;
+      m.code='SYNC';
+      m.text=net.reconnecting?'Reconnecting  ·  Weapons on hold':'Joining formation';
+      return;
+    }
 
+    m.contest=frame.contest;
+    if(m.contest?.center){
+      const [x,y,z]=m.contest.center;
+      if(!hillMarked){
+        if(!waypoint(f))setWaypoint(f,x,z,y);
+        hillMarked=true;
+      }
+      const distance=Math.hypot(f.pos.x-x,f.pos.z-z);
+      const bearing=headingText(Math.atan2(x-f.pos.x,f.pos.z-z));
+      const range=(distance/1000).toFixed(1)+' km';
+      m.holdSeconds=m.contest.hold?.[id]??0;
+      m.hillCue=!me.alive?'Down':me.grace?'No capture':m.contest.inside.includes(id)?'In '+range:
+        distance<=radius?'Climb':bearing+'° '+range;
+    }
     m.team=me.team;m.scores=frame.scores;m.cooldown=me.cooldown;
     m.kills=me.kills;m.tags=m.deaths=me.deaths;
     missiles(m,frame,dt);
     updateBaseRounds(m,m.battle,baseRounds,dt);
     effects(f,m,frame,dt,play,toast);
     if(frame.won){
-      const loss=m.battle&&m.battle.winner!==m.team;
+      const result=m.battle||m.contest,loss=result&&result.winner!==m.team;
       if(!m.formationWon){
         play(loss?'alert':'complete');
-        if(!m.battle)toast('Victory  ·  All interceptors destroyed',7.8);
+        if(!result)toast('Victory  ·  All interceptors destroyed',7.8);
         m.formationWon=true;
       }
       m.incoming=null;m.threat=0;m.ratio=1;m.code=loss?'LOST':'WON';
-      m.text=m.battle?'Match complete  ·  Returning to lobby':'Airspace clear  ·  Returning to lobby';
+      m.text=result?'Match complete  ·  Returning to lobby':'Airspace clear  ·  Returning to lobby';
       return;
     }
     if(m.flares.length&&f.time-m.flares[0].time>5)m.flares=m.flares.filter(p=>f.time-p.time<=5);
@@ -154,7 +201,7 @@ export function createFormation(net){
       m.incoming=null;m.threat=0;m.code='DOWN';
       if(!f.crashed&&!f.failure){f.surface='air';play('impact')}
       f.crashed=true;f.failure||='Shot down';
-      m.returnBase=me.team==='red'?'Carrier':'Runway 36';
+      m.returnBase=m.contest?'formation':me.team==='red'?'Carrier':'Runway 36';
       const r=m.rescue;
       if(r){
         m.respawn=null;
@@ -203,6 +250,10 @@ export function createFormation(net){
         m.text=me.service<5?'Refueling and rearming  ·  '+Math.ceil(5-me.service)+' s':'Ready for takeoff';
         return;
       }
+      if(m.contest&&!me.ammo){
+        m.code='LOAD';m.text='Missile reload  ·  '+Math.ceil(me.cooldown)+' s';
+        return;
+      }
       if(!me.ammo&&!kit.bombs){
         const {field:base,name,range}=serviceDestination(f,m);
         if(empty||m.battle&&!markedEmpty){
@@ -226,12 +277,22 @@ export function createFormation(net){
         pending=-Infinity;toast(error.message,1.5);
       });
     }
+    if(me.grace){
+      m.code='SAFE';m.button='Engage';
+      m.text='Protected '+me.grace+' s  ·  Engage to end early';
+      if(action&&!waiting)requestFire('contest:engage');
+      return;
+    }
     if(strike){
       aimBase(f,m,me,target,impact,waiting,action,toast,requestFire);
       return;
     }
     if(!contact){m.code='SCAN';m.text='Scanning for jets';return}
     if(switched)toast('Target  ·  '+contact.name,1.35);
+    if(contact.grace){
+      m.code='HOLD';m.text=contact.name+'  ·  Protected '+contact.grace+' s';
+      return;
+    }
     m.aim=m.ratio=me.target===contact.id?me.lock:0;
     if(m.aim>0)m.sensor=m.target;
     m.ready=m.aim>=1&&!m.cooldown&&!waiting;
@@ -243,7 +304,7 @@ export function createFormation(net){
       f.pos.distanceTo(m.target)>range?'Close in':'Center target';
     const phase=contact.servicePhase;
     const status=phase==='return'?'Returning to base':phase==='approach'?'Landing':
-      phase==='refuel'?'Refueling':phase==='launch'?'Taking off':phase==='rejoin'?'Rejoining':'';
+      phase==='refuel'?'Refueling & rearming':phase==='launch'?'Taking off':phase==='rejoin'?'Rejoining':'';
     m.text=contact.name+'  ·  '+(status?status+'  ·  ':'')+cue;
     if(m.ready&&!ready)play('locked');
     if(!action)return;

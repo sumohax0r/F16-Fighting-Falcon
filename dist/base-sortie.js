@@ -1,5 +1,6 @@
 import {Vector3,Quaternion} from './three.module.js';
-import {baseFor,baseCue,otherTeam,baseRange} from './base-profile.js';
+import {baseFor,baseCue,otherTeam,baseRange,baseTrajectory,basePoint} from './base-profile.js';
+import {traceBuildings} from './ruins.js';
 import {splash,waterContact} from './impact-surface.js';
 
 const modes=['air','bomb','missile'];
@@ -56,6 +57,12 @@ export function baseEvent(m,f,e,now,age,play,toast){
     if(own){m.shots++;play(bomb?'storeRelease':'missile')}
     return;
   }
+  if(e.type==='baseCity'){
+    (m.impacts??=[]).push({pos:new Vector3().fromArray(e.pos),time:now-age,kind:'terrain',
+      scale:bomb?1.15:.67,serial:e.roundId});
+    if(own&&age<=2&&!f.crashed)toast(e.properties>1?e.properties+' buildings destroyed':'Building hit',2.1);
+    return;
+  }
   if(e.type!=='baseHit'&&e.type!=='baseMiss')return;
   const hit=e.type==='baseHit',pos=new Vector3().fromArray(e.pos);
   const sea=hit?e.to==='red':waterContact(pos,f.ground);
@@ -82,6 +89,7 @@ function approach(f,cue,base,bomb){
   if(f.pos.y<base.y+12)return 'Climb clear of the surface';
   if(!cue.inRange)return 'Close to '+miles(baseRange(bomb?'bomb':'missile'));
   if(cue.hit)return bomb?'Release now':'Fire now';
+  if(cue.city)return bomb?'Align impact marker':'Aim at a building';
   const dx=base.x-cue.x,dz=base.z-cue.z;
   const along=dx*f.forward.x+dz*f.forward.z;
   const side=dx*(-f.forward.z)+dz*f.forward.x;
@@ -92,12 +100,34 @@ function approach(f,cue,base,bomb){
   return 'Drop in ≈ '+(along/Math.max(1,f.speed)).toFixed(1)+' s';
 }
 
+// Preview the first standing facade in the sight. A direct round follows
+// a line, while a bomb requires shorter chords to follow its curved fall.
+// This is advisory only. The room recomputes the strike from the pose.
+function citySight(f,kind,cue){
+  const path=baseTrajectory(f.pos,f.forward,f.speed,kind);
+  const count=kind==='bomb'?Math.ceil(cue.time/.35):1;
+  const a=f.pos.clone(),b=new Vector3();
+  for(let i=1;i<=count;i++){
+    basePoint(path,cue.time*i/count,b);
+    const hit=traceBuildings(a,b);
+    if(hit&&(hit.kind==='office'||hit.kind==='house'||hit.kind==='apartment')){
+      const fraction=a.distanceTo(hit)/Math.max(.001,a.distanceTo(b));
+      const time=cue.time*(i-1+fraction)/count;
+      return {...cue,x:hit.x,y:hit.y,z:hit.z,time,hit:true};
+    }
+    if(hit)break;
+    a.copy(b);
+  }
+  return cue;
+}
+
 export function aimBase(f,m,me,target,impact,waiting,action,toast,fire){
   const team=otherTeam(me.team),base=baseFor(team),bomb=m.baseMode==='bomb';
   const ammo=bomb?m.loadout.bombs:me.ammo;
-  const cue=baseCue(f,team,m.baseMode);
+  let cue=baseCue(f,team,m.baseMode);
+  if(cue.city&&cue.inRange)cue=citySight(f,m.baseMode,cue);
   m.baseCue=cue;
-  m.target=target.copy(base);
+  m.target=target.copy(cue.city&&cue.hit?cue:cue.city||base);
   m.prediction={point:impact.copy(cue),time:cue.time,range:cue.range,hit:cue.hit};
   m.ready=!!(cue.hit&&ammo&&!me.cooldown&&!waiting);
   m.aim=m.ready?1:0;
@@ -105,8 +135,8 @@ export function aimBase(f,m,me,target,impact,waiting,action,toast,fire){
   m.button=ammo&&!f.grounded?(bomb?'Release':'Fire'):'';
   m.code=m.ready?(bomb?'DROP':'FIRE'):me.cooldown?'COOL':'BASE';
   const instruction=!ammo?'Empty  ·  Switch weapon':waiting?'Launching':
-    me.cooldown?'Next shot  ·  '+me.cooldown.toFixed(1)+' s':approach(f,cue,base,bomb);
-  m.text=objective(team)+'  ·  '+miles(cue.range)+'  ·  '+instruction;
+    me.cooldown?'Next shot  ·  '+me.cooldown.toFixed(1)+' s':approach(f,cue,cue.city||base,bomb);
+  m.text=(cue.city?.name??objective(team))+'  ·  '+miles(cue.range)+'  ·  '+instruction;
   if(!action)return;
   // A green cue helps time the release, it is never a guaranteed hit.
   if(!ammo||!cue.inRange||me.cooldown||waiting||f.grounded){toast(instruction,1.4);return}

@@ -126,6 +126,6 @@ export function timedPass(f,m,dt,play,toast){
     toast('Gate '+m.index+'  ·  '+(split>0?'+':'')+split.toFixed(1)+' s vs pace',1.5);
   }
   const seconds=Math.ceil(passLimit-f.time);
-  m.text=m.offCourse||('Gate '+(m.index+1)+' / '+m.path.length+'  ·  '+(m.brakeCue||m.turn||'Straight')+'  ·  '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'));
+  m.text=m.offCourse||('Gate '+(m.index+1)+' / '+m.path.length+'  ·  '+(m.brakeCue||m.turn||(!m.index&&m.station<900?'Left ahead':'Straight'))+'  ·  '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0'));
   m.ratio=m.station/gateStations.at(-1);
 }

@@ -178,6 +178,14 @@ function vest(g){
       [x,1.211,.289],[x,1.105,.284],[x,1.047,.246],[x,1.034,.177]],.033);
     pad(slate,x,1.18,.29,.048,.058,.023,leather);
     pad(knot,x,1.18,.303,.026,.038,.008);
+    // Compression strap feeds through a ladder lock and folds back
+    // into its keeper. Binding follows the edge of the pack flap.
+    for(const y of [1.166,1.183,1.199])
+      tube(steel,[[x-.02,y,.3],[x-.017,y,.309],[x+.017,y,.309],[x+.02,y,.3]],.003,iron,6);
+    strap(knot,[[x,1.164,.308],[x,1.145,.3],[x,1.113,.29],[x,1.09,.283]],.024);
+    pad(web,x,1.118,.289,.04,.014,.013);
+    tube(olive,[[.16*s,1.389,.287],[.16*s,1.265,.288],[.148*s,1.239,.29],
+      [.086*s,1.233,.295],[0,1.232,.296]],.004,textile,6);
     strap(web,[[x,1.102,.252],[x,1.046,.226],[.144*s,1.008,.137],
       [.156*s,.973,.109],[.101*s,.894,.132],[.059*s,.849,.11]],.049);
     tube(rubber,[[.153*s,1.086,.25],[.166*s,1.154,.266],[.169*s,1.276,.275],
@@ -196,6 +204,11 @@ function vest(g){
     pad(olive,.124*s,1.232,-.131,.088,.167,.065);
     strap(web,[[.173*s,1.136,-.099],[.177*s,1.158,-.144],[.151*s,1.251,-.173],[.137*s,1.334,-.181]],.029);
     pad(web,.135*s,1.376,-.211,.038,.028,.005);
+    tube(brass,[[.111*s,1.376,-.208],[.117*s,1.376,-.216],
+      [.153*s,1.376,-.216],[.158*s,1.376,-.208]],.004,iron,6);
+    for(const edge of sides){
+      tube(olive,route.slice(5).map(([x,y,z])=>[x+edge*.021,y,z-.005]),.002,textile,5);
+    }
     pad(steel,.166*s,1.482,-.136,.056,.05,.039,iron);
     disc(rubber,.166*s,1.483,-.154,.014,-.009);
     strap(web,[[0,1.129,-.163],[s*.105,1.063,-.16],[s*.162,.981,-.121],
@@ -212,7 +225,23 @@ function vest(g){
   disc(steel,-.143,1.185,-.163,.028,-.02);
   strap(red,[[.134,1.273,-.162],[.157,1.26,-.187],[.163,1.194,-.177],[.153,1.188,-.168]],.028);
   disc(brass,.152,1.259,-.185,.006,-.003);
-  return chest;
+  // Hinge each release lever at the rigid shoulder socket. The free
+  // ends of the fabric pull tabs flex independently of the metal.
+  const releases=sides.map(s=>{
+    const x=.166*s,y=1.483,z=-.166,side=s<0?'Left ':'Right ';
+    disc(steel,x,y,-.162,.009,-.006);
+    const lever=g.part(side+'riser latch');
+    tube(steel,[[x,y,z],[x+.018*s,y+.005,z],[x+.025*s,y+.039,z+.005],
+      [x+.018*s,y+.053,z+.012],[x-.012*s,y+.053,z+.012],
+      [x-.019*s,y+.04,z+.005],[x-.015*s,y+.016,z]],.005,iron,7);
+    pad(red,x+.022*s,y+.026,z+.002,.016,.029,.016,leather);
+    const tab=g.part(side+'release tab');
+    const pin=vec(x+.024*s,y+.022,z-.004);
+    strap(red,[pin.toArray(),[x+.044*s,y+.017,z-.004],[x+.059*s,y+.004,z+.004],
+      [x+.049*s,y-.022,z+.009],[x+.031*s,y-.032,z+.012]],.014,[0,1,0]);
+    return {lever,tab,pin,hinge:vec(x,y,z)};
+  });
+  return {chest,releases};
 }
 
 function helmet(g,chest){
@@ -252,6 +281,23 @@ function helmet(g,chest){
     [1.636,.043,.029,-.166],[1.658,.019,.018,-.174],[1.66,.001,.001,-.17]],14,leather);
   disc(rubber,0,1.59,-.194,.027,-.014);
   disc(slate,0,1.59,-.207,.018,-.004);
+  // Recessed side valves, molded face seal and a slotted exhale grille.
+  for(const s of sides){
+    tube(rubber,[[0,1.65,-.191],[.03*s,1.641,-.187],[.056*s,1.61,-.18],
+      [.067*s,1.583,-.155],[.049*s,1.55,-.167],[0,1.544,-.178]],.004,leather,6);
+    disc(slate,.043*s,1.59,-.178,.015,-.014);
+    disc(black,.043*s,1.59,-.191,.01,-.003,leather);
+    disc(steel,.043*s,1.59,-.194,.004,-.002);
+    // Bayonet strap keeper and the two side rails of the visor track.
+    disc(brass,.109*s,1.593,-.127,.006,-.004);
+    for(const d of [-.009,.009])
+      tube(slate,[[.137*s,1.68+d,-.064],[.157*s,1.696+d,-.034],
+        [.148*s,1.711+d,.004],[.133*s,1.72+d,.032]],.003,iron,6);
+  }
+  for(let i=-2;i<=2;i++){
+    const w=.015-.0015*i*i;
+    tube(black,[[-w,1.59+.005*i,-.211],[w,1.59+.005*i,-.211]],.0017,leather,5);
+  }
   // The corrugated oxygen hose interpolates between the helmet and chest
   // bones, keeping the connection seated when the pilot looks into a turn.
   const start=vec(-.012,1.564,-.176),end=vec(-.143,1.185,-.168);
@@ -275,6 +321,11 @@ function limbs(g,s){
   loft(web,[[-.061,.09,.108],[-.067,.098,.116],[-.115,.096,.113],[-.118,.089,.103]],14);
   pad(olive,.084*s,-.231,-.02,.068,.185,.143);
   pad(0x787c5b,.11*s,-.178,-.02,.032,.066,.137);
+  tube(olive,[[.119*s,-.152,-.082],[.126*s,-.201,-.078],[.127*s,-.206,-.02],
+    [.126*s,-.201,.038],[.119*s,-.152,.042]],.003,textile,6);
+  tube(web,[[.111*s,-.212,.023],[.119*s,-.22,.023],[.119*s,-.297,.023],
+    [.11*s,-.306,.023]],.004,leather,6);
+  strap(knot,[[.12*s,-.224,.023],[.13*s,-.235,.026],[.127*s,-.255,.028]],.012,[0,0,1]);
   strap(knot,[[.122*s,-.185,-.044],[.117*s,-.221,-.044],[.114*s,-.289,-.044]],.018,[0,0,1]);
   const shin=part(side+'shin');
   loft(nylon,[[.073,.004,.004],[.057,.058,.067],[.01,.076,.084],
@@ -284,6 +335,11 @@ function limbs(g,s){
   loft(web,[[-.032,.074,.08],[-.041,.077,.082],[-.074,.074,.079],[-.079,.069,.075]],12);
   pad(web,0,-.021,-.061,.13,.163,.077);
   pad(olive,0,-.011,-.083,.109,.118,.046,leather);
+  for(const h of sides){
+    tube(nylon,[[.044*h,.033,-.101],[.05*h,.019,-.105],[.049*h,-.036,-.105],
+      [.036*h,-.06,-.105],[0,-.063,-.106]],.004,leather,6);
+    g.disc(slate,.045*h,-.017,-.103,.006,-.006);
+  }
   const boot=part(side+'boot');
   loft(rubber,[[-.067,.06,.142,-.058,0,.59],[-.034,.065,.143,-.058,0,.6],
     [.004,.064,.136,-.056],[.019,.061,.115,-.032],[.05,.06,.088,-.011],
@@ -351,11 +407,12 @@ function pivot(bone,origin){
 }
 
 export function createRescuePilot(group){
-  const g=tailor(),chest=vest(g),head=helmet(g,chest),joints=sides.map(s=>limbs(g,s));
+  const g=tailor(),{chest,releases}=vest(g),head=helmet(g,chest),joints=sides.map(s=>limbs(g,s));
   const pilot=g.mesh('Flight suit'),seat=ejectionSeat(tailor());
   // Patterns are authored in their joint's own local frame. The bind pose
   // puts every joint at zero. Only the small bone palette changes each frame.
   chest.add(head);
+  for(const {lever,tab} of releases){chest.add(lever);lever.add(tab)}
   for(const {arm,forearm,hand,fingers,toggle} of joints){
     chest.add(arm,forearm,hand);
     hand.add(fingers,toggle);
@@ -412,7 +469,7 @@ export function createRescuePilot(group){
     hand.position.copy(grip);
     hand.rotation.set(.39*stand-.12*pull+.23*sky,-s*(.14+.29*sky),
       s*(.135*raise-.11*pull-(.48+2.18*dive+.49*spread)*sky));
-    fingers.rotation.x=2.04*sky;
+    fingers.rotation.x=2.04*max(sky,smooth(cut*4));
     pivot(fingers,knuckles);
     // Collapse the toggles into the glove until the hands reach the risers.
     toggle.scale.setScalar(max(.001,smooth((raise-.44)*2.5)*(1-stand)*(1-sat(cut*4))));
@@ -465,6 +522,12 @@ export function createRescuePilot(group){
     pivot(head,neck);
     for(let i=0;i<2;i++){
       const s=sides[i],pull=sat(brake+.78*max(0,steer*s));
+      const {lever,tab,pin,hinge}=releases[i];
+      const unlocked=smooth(cut*5);
+      lever.rotation.z=-s*unlocked*(1.72+.36*sin(23*age)*Math.exp(-5*age));
+      pivot(lever,hinge);
+      tab.rotation.set(unlocked*(.85+.43*sin(34*age+s)),0,s*unlocked*.34*sin(25*age));
+      pivot(tab,pin);
       arms(joints[i],s,anchors.grips[i],tension,pull,cut,stand,t,sky,dive,spread,steer);
       legs(joints[i],s,t,1-release,lift,cut,stand,steer,settle,drop,sky,dive,spread);
       anchors.shoulders[i].set(.166*s,1.482,-.136).applyQuaternion(chest.quaternion).add(chest.position);

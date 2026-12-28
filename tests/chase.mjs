@@ -382,3 +382,21 @@ test('Cinematic scales airflow and shutter with ground clearance while cockpit o
     }
   }
 });
+
+test('urban passes shorten exposure smoothly near glass without moving the vanishing point',async()=>{
+  const {cities}=await import('../dist/skyline-plan.js');
+  const {f,camera}=rig();
+  camera.userData.moving=true;f.speed=212;
+  const run=()=>sceneShutter(new Vector4(),camera,f,2);
+  for(const {x,y,z} of cities){
+    camera.position.set(x,y+300,z);
+    const near=run();
+    camera.position.z+=1150;
+    const middle=run();
+    camera.position.y+=2400;
+    const high=run();
+    assert.ok(near.w<middle.w&&middle.w<high.w);
+    assert.ok(near.z>0&&near.z<middle.z&&middle.z<high.z);
+    assert.ok(Math.abs(near.x/near.z-high.x/high.z)<1e-8);
+  }
+});

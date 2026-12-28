@@ -395,3 +395,33 @@ test('A prolonged turn loses guidance before impact',()=>{
   assert.ok(!m.done&&m.shots===1&&m.ships.every(s=>!s.disabled));
   assert.ok(m.bombMiss&&m.burst&&m.burstAge>3&&!m.blast);
 });
+
+test('Visual Contact counts only search time and distinguishes overshooting from never closing',()=>{
+  const noop=()=>{},f=new Flight(missions[3].start,ground,noop),m=sortie(3,{difficulty:1});
+  attach(f,m,{});
+  const step=()=>tick(f,m,.1,noop,noop,ground);
+  f.time=1;step();assert.equal(m.idRemaining,119);
+  m.opposition={delay:6};
+  f.time=7;step();assert.equal(m.idRemaining,119);
+  f.pos.copy(m.target).addScaledVector(f.forward,-480).addScaledVector(f.right,200);f.sync();step();
+  assert.ok(m.reached&&m.closing>0);
+  f.pos.copy(m.target).addScaledVector(f.forward,880).addScaledVector(f.right,200);f.sync();step();
+  assert.ok(m.overshot&&m.closing<0);
+  f.time=126.01;step();assert.match(f.failure,/Brake/);
+  const far=new Flight(missions[3].start,ground,noop);
+  far.time=121;tick(far,sortie(3,{}),.1,noop,noop,ground);
+  assert.match(far.failure,/afterburner/);
+});
+
+test('Silent Shutter keeps the descent instruction above the inlet until the aircraft is low over water',()=>{
+  const noop=()=>{},f=new Flight(missions[6].start,ground,noop),m=sortie(6,{});
+  Object.assign(m,{phase:2,index:3,target:m.path[3],heard:true,checkpoint:4});
+  f.pos.copy(m.path[3]).setY(500);f.time=9;f.sync();
+  tick(f,m,.1,noop,noop,()=>0);
+  assert.equal(m.index,4);assert.match(m.transmission,/Descend/);
+  tick(f,m,.1,noop,noop,()=>0);
+  assert.doesNotMatch(m.transmission,/Upload/);
+  f.pos.y=120;f.sync();f.agl=120;
+  tick(f,m,.1,noop,noop,()=>0);
+  assert.match(m.transmission,/Upload/);
+});

@@ -1,5 +1,6 @@
 import * as T from './three.module.js';
-import {parked,rampService} from './field.js';
+import {boxHit} from './solids.js';
+import {attachFieldParts,parked,rampService} from './field.js';
 import {airport,gearY} from './airfields.js';
 import {airfieldDamage} from './airfield-damage.js';
 
@@ -59,14 +60,29 @@ export function simplify(root,cell,variants=false){
 // formation LODs and fresh sorties rely on the undamaged reference jet.
 function wreckage(g){
   const shell=g.clone(),{position:p,color:c}=shell.attributes;
+  // Keep the settled shell as the collision reference. The blast first
+  // crushes the belly, then folds the unsupported wing and tail skins.
+  const crush=p.clone(),fold=p.clone(),tail=p.clone();
   for(let i=0;i<p.count;i++){
     const x=p.getX(i),y=p.getY(i),z=p.getZ(i),wing=Math.max(0,Math.abs(x)-1.4);
     const bend=Math.max(0,z-3.1),t=Math.sin(3.1*x+2.9*z+6*y);
-    p.setXYZ(i,x+.075*bend*bend+.07*t,Math.max(-.84,y*.68+wing*(x<0?.21:-.23)-.19*bend+.1*t),
-      z+wing*.18-.05*bend*bend);
-    const ash=.026+.018*t+.012*Math.sin(z);
-    c.setXYZ(i,ash*1.3+.078*Math.max(0,t-.5),ash*.91,ash*.76);
+    const hinge=Math.max(0,-x-2.72),fin=Math.max(0,y-1)*Math.min(1,bend);
+    const belly=Math.max(.96-gearY,y*.68+.1*t);
+    const tip=Math.max(.96-gearY,belly+wing*(x<0?.15:-.26)+hinge*.21);
+    const height=Math.max(.96-gearY,tip-.19*bend-.46*fin);
+    crush.setXYZ(i,-.07*t,y-belly,0);
+    fold.setXYZ(i,-.075*hinge,belly-tip,-wing*.18);
+    tail.setXYZ(i,-.075*bend*bend-.63*fin,tip-height,.05*bend*bend);
+    p.setXYZ(i,x+.07*t+.075*hinge+.075*bend*bend+.63*fin,height,z+wing*.18-.05*bend*bend);
+    const ash=.028+.014*t+.01*Math.sin(z);
+    const bare=Math.max(0,1-Math.abs(x+2.72)*3)+Math.max(0,1-Math.abs(z-3.1)*4);
+    const paint=.24*Math.min(1,wing+Math.max(0,-z-4));
+    c.setXYZ(i,ash*1.3+.13*bare+paint*c.getX(i),ash*.91+.095*bare+paint*c.getY(i),
+      ash*.76+.067*bare+paint*c.getZ(i));
   }
+  shell.morphTargetsRelative=true;
+  shell.morphAttributes.position=[crush,fold,tail];
+  shell.boundingSphere=shell.boundingBox=null;
   shell.computeVertexNormals();
   return new T.Mesh(shell,new T.MeshStandardMaterial({vertexColors:true,roughness:.94,side:T.DoubleSide}));
 }
@@ -122,7 +138,7 @@ function standShadows(scene){
 
 // Paired rubber wheel chocks, their yellow safety stripes, and a soft
 // fabric intake blank that follows the D-shaped lip of the parked jet.
-function safetyKit(plug){
+function safetyKit(plug,close=false){
   const p=[],colors=[],index=[],color=new T.Color();
   function face(a,b,c,d,tint){
     const i=p.length/3;
@@ -140,6 +156,26 @@ function safetyKit(plug){
     face(P(-.173,0,.188),P(-.173,.137,.312),P(.173,.137,.312),P(.173,0,.188),0x323230);
     face(P(-.173,.137,.312),P(-.173,.137,.408),P(.173,.137,.408),P(.173,.137,.312),0xdba134);
     face(P(-.173,.137,.408),P(-.173,0,.408),P(.173,0,.408),P(.173,.137,.408),0xe5aa36);
+    if(!close)continue;
+    // Transverse grip ribs follow the sloping tread face. Warning slashes
+    // wrap over the crown so they remain legible from the cockpit.
+    for(const h of [.034,.069,.104]){
+      const grip=(u,v)=>P(u,v,.188+.124*v/.137-.006);
+      face(grip(-.161,h),grip(.161,h),grip(.161,h+.014),grip(-.161,h+.014),0x171917);
+    }
+    for(const u of [-.157,-.052,.053]){
+      face(P(u,.008,.41),P(u+.043,.008,.41),P(u+.114,.137,.41),P(u+.071,.137,.41),0x252728);
+      face(P(u+.071,.139,.408),P(u+.114,.139,.408),P(u+.114,.139,.312),P(u+.071,.139,.312),0x252728);
+    }
+    // Outboard ferrules and a flat retrieval strap linking each pair.
+    for(const [u,r,tint] of [[.175,.034,0xb7aca0],[.177,.022,0x171816]]){
+      face(P(side*u,.07-r,.36-r),P(side*u,.07+r,.36-r),P(side*u,.07+r,.36+r),P(side*u,.07-r,.36+r),tint);
+    }
+    const strap=[[.177,.07,.36],[.24,.055,.36],[.294,.012,.29],[.32,.012,0]];
+    for(let j=1;j<strap.length;j++){
+      const edge=(k,s)=>P(side*strap[k][0],strap[k][1]+s*.009,strap[k][2]+s*.01*(1-k/3));
+      face(edge(j-1,-1),edge(j-1,1),edge(j,1),edge(j,-1),0xe6ae48);
+    }
   }
   if(plug){
     const rim=i=>{
@@ -151,13 +187,42 @@ function safetyKit(plug){
     for(let i=0;i<28;i++){
       const a=rim(i),b=rim(i+1);
       const seam=q=>q.map((v,j)=>center[j]+(v-center[j])*.925);
-      face(a,b,seam(b),seam(a),0x682c25);
-      face(seam(a),seam(b),center,null,i%3?0xb24231:0xa63d2e);
+      if(close){
+        // Rolled piping, tucked seam and alternating tension folds.
+        const ring=(q,r,d)=>q.map((v,j)=>center[j]+(v-center[j])*r-(j===2?d:0));
+        const roll=q=>ring(q,.968,.018);
+        const pleat=(q,k)=>ring(q,.64,k%2?.026:.009);
+        face(a,b,roll(b),roll(a),0x832c21);
+        face(roll(a),roll(b),seam(b),seam(a),0xda6341);
+        face(seam(a),seam(b),pleat(b,i+1),pleat(a,i),0x9e3728);
+        face(pleat(a,i),pleat(b,i+1),center,null,0xb84232);
+      }else{
+        face(a,b,seam(b),seam(a),0x682c25);
+        face(seam(a),seam(b),center,null,i%3?0xb24231:0xa63d2e);
+      }
     }
     for(const s of [-1,1]){
       const x=s*.21;
       face([x,-.675,-4.025],[x+.069,-.675,-4.025],[x+.093,-1.004,-4.071],[x+.023,-1.004,-4.071],0xe85435);
       face([x+.023,-1.004,-4.071],[x+.093,-1.004,-4.071],[x+.057,-1.357,-4.029],[x-.011,-1.325,-4.029],0xcc4433);
+      if(close){
+        // Sewn pull loop with a reinforced patch at each end.
+        const loop=[[-.57,-4.051],[-.61,-4.113],[-.72,-4.113],[-.76,-4.053]];
+        const handle=(k,u)=>[x+u,...loop[k]];
+        for(let k=1;k<loop.length;k++)
+          face(handle(k-1,.012),handle(k-1,.066),handle(k,.066),handle(k,.012),0xf27646);
+        for(const k of [0,3]){
+          const pad=(u,v,d=0)=>[x+u,loop[k][0]+v,loop[k][1]+d];
+          face(pad(-.014,-.034,.003),pad(.091,-.034,.003),pad(.091,.034,.003),pad(-.014,.034,.003),0x762620);
+          const end=k===0?.034:-.034;
+          face(pad(-.014,end,.003),pad(.091,end,.003),pad(.091,end,.071),pad(-.014,end,.071),0x762620);
+          face(pad(.012,-.021),pad(.066,-.021),pad(.066,.021),pad(.012,.021),0xf27646);
+        }
+        for(const h of [.08,.15,.22]){
+          const tab=(u,v)=>[x+.023+u-.1*v,-1.004-v,-4.073+.12*v];
+          face(tab(.006,h),tab(.063,h),tab(.063,h+.032),tab(.006,h+.032),0xffe9bf);
+        }
+      }
     }
   }
   const geom=new T.BufferGeometry();
@@ -167,9 +232,25 @@ function safetyKit(plug){
   kit.name=plug?'Intake blank and wheel chocks':'Wheel chocks';
   return kit;
 }
+// Group nearby triangles into local boxes. Keep the space under the wings
+// and beside the fin clear, and respect each loadout's index range.
+function parkedHull(g){
+  const cells=new Map(),p=new T.Vector3(),tri=new T.Box3();
+  const ix=g.index.array,end=Math.min(g.drawRange.count,ix.length);
+  for(let i=0;i<end;i+=3){
+    tri.makeEmpty();
+    for(let j=i;j<i+3;j++)tri.expandByPoint(p.fromBufferAttribute(g.attributes.position,ix[j]));
+    tri.getCenter(p);
+    const key=(Math.floor(p.x)*32+Math.floor(p.y))*32+Math.floor(p.z);
+    if(!cells.has(key))cells.set(key,tri.clone());
+    else cells.get(key).union(tri);
+  }
+  return [...cells.values()];
+}
 export function parking(scene,jet){
   jet.update(0,{time:0,gear:1,throttle:0,grounded:true});
   const empty=jet.group.clone(true);
+  jet.separateParkingPaint?.(empty);
   jet.update(0,{time:0});
   empty.traverse(obj=>{
     if(obj.name==='afterburner'||obj.isSprite||/^pilot /.test(obj.name))obj.visible=false;
@@ -185,8 +266,9 @@ export function parking(scene,jet){
   const mid=simplify(empty,.107,true),far=simplify(empty,.34,true),horizon=simplify(empty,.54,true);
   references.set(jet,empty);
   const shadows=standShadows(scene),chocks=safetyKit(false),covered=safetyKit(true);
+  const fineChocks=safetyKit(false,true),fineCover=safetyKit(true,true);
   const damage=airfieldDamage();
-  let burnt;
+  const burnt=[],wreckHulls=[];
   // Keep a small pool of the actual, empty player models. Attaching a full
   // hierarchy to every distant stand would traverse thousands of hidden
   // objects per frame. Discard unused pilot and flame subtrees on each copy.
@@ -220,6 +302,25 @@ export function parking(scene,jet){
     holder.traverse(o=>{o.matrixAutoUpdate=false});
     return {holder,kit,medium,low,load,target:damage.add(284,z,'parked jet')};
   });
+  const hulls=mid.map(parkedHull);
+  const inverse=new T.Matrix4(),a=new T.Vector3(),b=new T.Vector3();
+  const detach=attachFieldParts('parking',(start,end,r)=>{
+    if(boxHit(start,end,r,2272,34,-710,2296,45,1050)===Infinity)return Infinity;
+    let best=Infinity;
+    for(const {holder,load,wreck,target} of jets){
+      const z=holder.position.z;
+      if(boxHit(start,end,r,2272,34,z-10,2296,45,z+10)===Infinity)continue;
+      inverse.copy(holder.matrix);
+      const broken=target.broken&&wreck;
+      if(broken)inverse.multiply(wreck.matrix);
+      inverse.invert();
+      a.copy(start).applyMatrix4(inverse);b.copy(end).applyMatrix4(inverse);
+      for(const {min,max} of broken?wreckHulls[load]:hulls[load]){
+        best=Math.min(best,boxHit(a,b,r,min.x,min.y,min.z,max.x,max.y,max.z));
+      }
+    }
+    return best;
+  });
   function update(cam,quality,time=Infinity,weather){
     damage.update(time);
     const reach=quality===0?79:quality===1?119:148;
@@ -235,21 +336,31 @@ export function parking(scene,jet){
       }else if(!near&&jet.full){
         holder.remove(jet.full.model);pool.push(jet.full);jet.full=null;
       }
-      if(!holder.visible)continue;
+      if(!holder.visible&&!target.broken)continue;
       if(!target.broken&&d<2100)mask|=1<<i;
       kit.visible=!target.broken&&d<255;
+      if(kit.visible&&kit.isMesh){
+        const plug=kit.geometry===covered.geometry||kit.geometry===fineCover.geometry;
+        kit.geometry=(plug?(d<reach?fineCover:covered):(d<reach?fineChocks:chocks)).geometry;
+      }
       if(target.broken){
         medium.visible=low.visible=false;
         if(!jet.wreck){
-          burnt??=wreckage(far[2]);
-          jet.wreck=burnt.clone();
+          const load=jet.load;
+          burnt[load]??=wreckage(far[load]);
+          wreckHulls[load]??=parkedHull(burnt[load].geometry);
+          jet.wreck=burnt[load].clone();
           jet.wreck.name='Parked jet wreck';
           holder.add(jet.wreck);
         }
         const w=jet.wreck,a=target.phase,hop=Math.sin(Math.PI*a),sign=holder.position.z%2?-1:1;
         w.visible=true;
+        w.morphTargetInfluences[0]=1-T.MathUtils.smoothstep(a,0,.32);
+        w.morphTargetInfluences[1]=1-T.MathUtils.smoothstep(a,.12,.74);
+        w.morphTargetInfluences[2]=1-T.MathUtils.smoothstep(a,.29,.94);
         w.position.set(.91*a*sign,-.96*a+1.22*hop,.72*a);
         w.rotation.set(.13*hop,sign*.23*a,.28*hop*sign);
+        w.updateMatrix();
       }else{
         if(jet.wreck)jet.wreck.visible=false;
         medium.visible=!near&&d<560;low.visible=d>=560;
@@ -258,6 +369,6 @@ export function parking(scene,jet){
     }
     shadows(jets,weather,mask);
   }
-  update.dispose=damage.dispose;
+  update.dispose=()=>{detach();damage.dispose()};
   return update;
 }

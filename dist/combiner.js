@@ -1,5 +1,7 @@
+import {sortieStatus,sortieWeapon,threatWarning} from './sortie-hud.js';
+import {missileCue,drawSeeker} from './seeker.js';
 import * as T from './three.module.js';
-import {clamp,DEG,RAD,NM,FT,headingText} from './flight.js';
+import {clamp,DEG,RAD,NM,FT,rangeLabel,headingText} from './flight.js';
 import {weaponLabel,lowFuel,criticalFuel} from './payload.js';
 import {baseTarget,battleWeapon,battleCue} from './battle-hud.js';
 import {guidance,waypoint,waypointCue} from './navigation.js';
@@ -28,7 +30,7 @@ const strokes={
   R:'09005062635505 3569',S:'625010020314556667591907',T:'0060 3039',
   U:'000719596760',V:'003960',W:'00092935596960',X:'0069 6009',Y:'003560 3539',
   Z:'00600969','-':'0565','.':'3938','+':'0565 3238','/':'0960','%':'0960 0002222000 4749696747',
-  ' ':''
+  ':':'3233 3738','·':'3435',' ':''
 };
 for(const [glyph,trace] of Object.entries(strokes)){
   strokes[glyph]=trace.split(' ').map(t=>Array.from(t,Number));
@@ -107,7 +109,7 @@ export function projector(deck){
   const up=new T.Vector3(),ray=new T.Vector3(),axis=new T.Vector3(1,0,0);
   const inverse=new T.Quaternion();
   let lastFlight=null;
-  let last=-1,lastWarn='',lastMark;
+  let last=-1,lastWarn='',lastMark,lastCode;
   function path(...p){
     c.beginPath();c.moveTo(p[0],p[1]);
     for(let i=2;i<p.length;i+=2)c.lineTo(p[i],p[i+1]);
@@ -146,7 +148,7 @@ export function projector(deck){
       if(!(i%2)&&(dy<0||dy>59))text(String(round(v/(side<0?10:100))),x,y+dy,20);
     }
   }
-  function cue(position,f,selected,m){
+  function cue(position,f,selected,m,lock){
     ray.copy(position).sub(f.pos).applyQuaternion(inverse);
     const dist=ray.length();
     const scale=focal/max(.01,-ray.z);
@@ -155,21 +157,26 @@ export function projector(deck){
       if(!selected)return;
       const a=atan2(y,x);
       c.save();c.translate(cos(a)*160,sin(a)*166);c.rotate(a);
-      path(-11,-11,5,0,-11,11);c.restore();
+      path(-11,-11,5,0,-11,11);
+      if(lock)drawSeeker(c,-28,0,11,m,'#fff','#fff');
+      c.restore();
     }else{
       const r=selected?21:11;
       const base=selected&&m&&baseTarget(m);
       if(base){
         const h=r*1.4;
         path(x,y-h,x+h,y-h*.54,x+h,y+h*.54,x,y+h,x-h,y+h*.54,x-h,y-h*.54,x,y-h);
-      }else if(selected&&m&&(m.sandbox||m.id===3||m.id===5||m.id===7||m.strike&&m.phase>0&&m.phase<3||m.id===6&&m.phase===1)){
+      }else if(lock){
+        drawSeeker(c,x,y,27,m,'#fff','#fff');
+      }else if(selected&&m&&(m.storyFlight&&(m.button||m.aim||m.bomb||m.id===21&&m.index<2)||m.sandbox||m.id===3||m.id===5||m.id===7||m.strike&&m.phase>0&&m.phase<3||m.id===6&&m.phase===1)){
         circle(x,y,r);if(m.ready)circle(x,y,r+7);
         if(m.aim>.004){c.beginPath();c.arc(x,y,r+13,-Math.PI/2,Math.PI*(2*m.aim-.5));c.stroke()}
       }else path(x,y-r,x+r,y,x,y+r,x-r,y,x,y-r);
       if(base)text(base+' '+(dist/NM).toFixed(1),clamp(x,-125,125),y+(y>105?-47:47),20);
       else if(selected&&!m.air&&m.surfaceLabel)
         text(m.surfaceLabel+' '+(dist/NM).toFixed(1),clamp(x,-118,118),y+(y>105?-46:46),19);
-      else if(selected)text((dist/NM).toFixed(1),x,y+42,21);
+      else if(selected&&!m.storyFlight)text((dist/NM).toFixed(1),x,y+(lock?(y>60?-54:54):42),21);
+      if(lock)return y;
     }
   }
   return (f,m,w,cam)=>{
@@ -183,8 +190,8 @@ export function projector(deck){
     }else unis.sunBeam.value.set(0,0,0,0);
     // Collimation itself is evaluated at display rate. The source avionics
     // feed is allowed to refresh more slowly, like the two MFDs.
-    if(f===lastFlight&&f.time>0&&f.time>=last&&f.time-last<.029&&m.warning===lastWarn&&waypoint(f)===lastMark)return;
-    last=f.time;lastFlight=f;lastWarn=m.warning;lastMark=waypoint(f);
+    if(f===lastFlight&&f.time>0&&f.time>=last&&f.time-last<.029&&m.warning===lastWarn&&waypoint(f)===lastMark&&m.code===lastCode)return;
+    last=f.time;lastFlight=f;lastWarn=m.warning;lastMark=waypoint(f);lastCode=m.code;
     c.setTransform(1,0,0,1,cx,cy);
     c.shadowBlur=0;c.shadowColor='transparent';c.fillStyle='#000';c.fillRect(-cx,-cy,896,896);
     c.scale(layout,layout);
@@ -224,7 +231,7 @@ export function projector(deck){
       if(i%10===0)text(String(label/10).padStart(2,'0'),x,-302,24);
     }
     path(-10,-244,0,-257,10,-244);text(headingText(f.heading),0,-218,28);
-    const nav=guidance(f);
+    const nav=m.refueling?.target&&m.refueling.mark===waypoint(f)?null:guidance(f);
     if(nav){
       text(nav.arrived?'WP ARR':'WP '+nav.course,-116,-218,21);
       text(nav.nm+' NM',116,-218,21);
@@ -245,7 +252,8 @@ export function projector(deck){
     text(f.g.toFixed(1)+' G',-230,-175,23);
     text('M '+f.mach.toFixed(2),-221,175,24);
     text('R '+round(f.agl*FT),224,175,24);
-    text(f.gearTarget?'LDG':m.code?m.code.split(' ')[0]:m.target?'NAV':'CRUS',-193,217,22);
+    const lock=!f.grounded&&missileCue(m);
+    text(f.gearTarget?'LDG':lock?'MSL':m.code?m.code.split(' ')[0]:m.target?'NAV':'CRUS',-193,217,22);
     text(f.burner>.12?'AB':round(f.throttle*100)+'%',190,217,23);
     text(f.gear>.05||f.gearTarget?(f.gear>.99?'GEAR DN':'GEAR'):f.brake>.15?'BRAKE':'',0,255,22);
     if(m.prediction&&!f.grounded){
@@ -266,18 +274,37 @@ export function projector(deck){
       path(x-9,-154,x,-163,x+9,-154);
       text(m.ready?'DROP '+max(0,seconds+window).toFixed(1):!aligned?'ALIGN':seconds<0?'LATE':'IN '+max(0,seconds-window).toFixed(1),0,-188,22);
     }
+    let targetY;
     if(m.target&&!f.grounded&&(m.id!==4||f.agl>20)){
-      if(m.lead)cue(m.lead,f,false);
-      else if(m.id!==7&&m.path?.[m.index+1])cue(m.path[m.index+1],f,false);
-      cue(m.target,f,true,m);
+      if(m.lead&&(!m.storyFlight||m.lead!==m.target))cue(m.lead,f,false);
+      else if(m.id!==7&&m.id!==21&&m.path?.[m.index+1]&&(!m.storyFlight||m.target===m.path[m.index]))cue(m.path[m.index+1],f,false);
+      targetY=cue(m.target,f,true,m,lock);
     }else if(m.freeAim&&m.lead&&!f.grounded)cue(m.lead,f,false);
-    if(m.warning){
+    cam.userData.seekerOnGlass=targetY!==undefined;
+    // Keep the name, range and clock on the glass through off-axis turns.
+    if(m.storyFlight){
+      const {label}=m.storyFlight;
+      const status=lock&&!nav?m.storyFlight.status:sortieStatus(m,true);
+      if(lock&&!nav)text(sortieWeapon(m,true),122,-218,20);
+      if(status)text(status,0,m.drop&&m.button==='Release'?-137:-175,min(22,465/status.length));
+      if(m.target){
+        const name=label+' '+rangeLabel(f.pos.distanceTo(m.target));
+        text(name,0,211,min(21,350/name.length));
+      }
+    }
+    if(lock){
+      // Move the lock readout clear of low targets on the combiner.
+      const y=targetY>95?-134:151;
+      c.clearRect(-115,y-18,230,36);
+      text(lock==='LOCK'?'LOCK  FIRE':lock,0,y,29);
+    }
+    const warning=threatWarning(m);
+    if(warning){
       c.clearRect(-216,-100,432,50);
-      text(m.warning.replace(/  ·  .*/,''),0,-74,31);
-    }else if(m.sandbox&&m.incoming)text('MISSILE INBOUND',0,-74,27);
-    else if(m.sandbox&&m.threat>=1)text('ENEMY LOCK',0,-74,27);
-    else if(m.sandbox&&m.threat>.18)text('ENEMY LOCKING ON '+Math.floor(m.threat*100)+'%',0,-74,23);
-    else if(f.damage>.01)text('SYS '+round(100-f.damage*100),0,206,24);
+      const alert=m.storyFlight?warning.replaceAll('•','·'):
+        m.sandbox&&m.incoming&&!m.warning?'MISSILE INBOUND':warning.replace(/  ·  .*/,'');
+      text(alert,0,-74,m.storyFlight||m.sandbox?min(31,610/alert.length):31);
+    }else if(f.damage>.01)text('SYS '+round(100-f.damage*100),0,lock?-76:m.storyFlight?135:206,24);
     else if(m.id===5&&m.cooldown>0)text('WAIT '+m.cooldown.toFixed(1)+' S',0,209,21);
     else if(m.battle)text(battleWeapon(m,' '),0,209,21);
     else if(m.sandbox||m.freeAim||m.id===5||m.id===7)text(weaponLabel(m.loadout,m.id===5||m.air,' '),0,209,21);

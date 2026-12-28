@@ -17,6 +17,11 @@ function animate(piece,age,release,frame,level){
   const roll=pin?tilt*.17*swing:tilt*.53*t;
   const shrink=min(1,t*t*.33);
   const rollC=cos(roll),rollS=sin(roll);
+  // Yield at the blast first, then let the severed cable oscillate as
+  // tension runs out. Evaluate from strike time so replay seeks are exact.
+  const buckle=piece.deck?min(1,t*3.8)**2:0;
+  const whip=buckle*exp(-1.35*t)*sin(t*8);
+  const inward=min(1.6,width*.075)*buckle;
   for(const part of piece.parts){
     const pos=part.position,buf=pos.data||pos;
     const start=part.index?part.index.array[part.start]:part.start;
@@ -31,16 +36,35 @@ function animate(piece,age,release,frame,level){
     const hinge=part.pier?u:u+pin*width*.5;
     const px=x+c*hinge,pz=z+s*hinge,py=part.pier?0:level(hinge);
     const co=cos(q),si=sin(q),drop=part.pier?max(0,t-3)**2*5:4.905*(pin?release**2:t*t);
-    const kick=pin?0:phase*1.8*t;
+    const kick=pin||part.pier?0:phase*1.8*t;
     for(let i=start,k=0;i<end;i++,k+=3){
       const a=part.saved[k],b=part.saved[k+1],d=part.saved[k+2];
       if(age<=0){pos.setXYZ(i,a,b,d);continue}
       const along=(a-px)*c+(d-pz)*s,across=(d-pz)*c-(a-px)*s;
       // Suspension stays go slack before the slab reaches the water.
-      const h=b-py-(part.pier?0:.94*shrink*max(0,b-py-10));
-      const y=h*rollC-across*rollS,v=across*rollC+h*rollS+kick;
-      const r=along*co-y*si;
-      pos.setXYZ(i,px+r*c-v*s,py+along*si+y*co-drop,pz+r*s+v*c);
+      const height=b-py,cable=max(0,height-10);
+      let h=height,lateral=across,axial=along;
+      if(!part.pier){
+        h-=.94*shrink*cable;
+        if(buckle){
+          // Apply a continuous displacement field to the road, markings
+          // and fittings across all batches. Keep the bearing edge fixed.
+          const edge=max(-1,min(1,along/width*(pin?1:2)));
+          const torn=edge*edge,side=max(-1,min(1,across/6));
+          const crush=torn*inward;
+          // Sheared slab lip, racked lower chord and splayed parapet.
+          axial-=edge*crush*(.58+.32*side*phase);
+          h-=crush*(.51+.36*side*tilt);
+          lateral+=side*crush*(min(1,max(0,height))*.65-min(1,max(0,-height-2)*.22));
+          // The socket and hanger travel with their cable at the top.
+          lateral+=side*torn*whip*min(15,cable*.19);
+        }
+      }
+      const twist=part.pier?0:pin&&piece.deck?min(1,Math.abs(along)/width):1;
+      const rc=1+(rollC-1)*twist,rs=rollS*twist;
+      const y=h*rc-lateral*rs,v=lateral*rc+h*rs+kick;
+      const r=axial*co-y*si;
+      pos.setXYZ(i,px+r*c-v*s,py+axial*si+y*co-drop,pz+r*s+v*c);
     }
     // A culled bridge can spend the whole collapse off camera. Accumulate
     // one dirty interval per buffer until the next actual draw.
@@ -91,6 +115,7 @@ export function breakableSpan(start,end,count,level,row=-1,frame=[0,0,1,0]){
       const piece=pieces[i];
       if(piece.at!==Infinity)continue;
       piece.at=time;
+      piece.deck=row>=0||kind==='bridge';
       piece.pin=i===a&&i>0&&!pieces[i-1].down?-1:i===b&&i<count-1&&!pieces[i+1].down?1:0;
       damaged.push(piece);hit++;
     }

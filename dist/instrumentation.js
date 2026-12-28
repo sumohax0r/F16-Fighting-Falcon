@@ -1,3 +1,5 @@
+import {frameExcess} from './fidelity.js';
+
 // Count overruns in seconds. A long callback followed by a short one
 // cancels out on a 90 Hz or 120 Hz display. Clamp isolated outliers and
 // ignore long pauses. Stagger the reductions and the recovery so the two
@@ -8,7 +10,7 @@ function adaptiveBudget(scales,threshold,recover,settle){
   function sample(dt){
     if(!Number.isFinite(dt)||dt<=0||dt>.125)return;
     if(cooldown>0){cooldown-=dt;return}
-    debt=Math.max(0,debt+Math.min(.008,dt-.0173));
+    debt=Math.max(0,debt+frameExcess(dt));
     clear=debt>.008?Math.max(0,clear-.25):clear+dt;
     if(debt>=threshold){
       tier=Math.min(tier+1,scales.length-1);
@@ -20,8 +22,8 @@ function adaptiveBudget(scales,threshold,recover,settle){
   return {reset,sample,get scale(){return scales[tier]}};
 }
 
-export const cloudBudget=()=>adaptiveBudget([1,.78,.61],.023,6,.15);
-export const sceneryBudget=()=>adaptiveBudget([1,.90,.80,.71,.63],.033,8,.32);
+export const cloudBudget=()=>adaptiveBudget([1,.78,.61],.039,6,.15);
+export const sceneryBudget=()=>adaptiveBudget([1,.90,.80,.71,.63],.052,8,.32);
 
 // Keep the cadence anchored to the display. Drop old deadlines after
 // a stall instead of rendering a burst of catch-up frames.
@@ -83,7 +85,7 @@ export function performanceMeter(renderer){
     renderer.info.reset();
     beginTime=performance.now();
   }
-  function end(cloudWidth,sceneryWidth){
+  function end(cloudWidth,sceneryWidth,preset=''){
     if(active)gl.endQuery(ext.TIME_ELAPSED_EXT);
     cost+=performance.now()-beginTime;
     const elapsed=previous-first;
@@ -97,6 +99,7 @@ export function performanceMeter(renderer){
         output.textContent=fps+' FPS  '+width+'×'+height+'\n'+timing;
       }else{
         output.textContent=fps+' FPS    '+width+' × '+height+'\nGPU  '+busy+'\nCPU  '+cpu+' ms   '+calls+' draws   '+(triangles/1e6).toFixed(2)+'M tris'+(sceneryWidth&&sceneryWidth!==width?'\nScenery  '+sceneryWidth+' px wide':'')+(cloudWidth?'\nCloud traces  '+cloudWidth+' px wide':'');
+        if(preset)output.textContent+='\n'+preset;
       }
       first=previous;n=gpu=cost=samples=0;
     }

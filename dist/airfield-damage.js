@@ -37,7 +37,7 @@ export function airfieldDamage() {
         attr.needsUpdate=true;
       }
     }
-    for(const part of t.parts) collapse(part,phase);
+    for(const part of t.parts) collapse(part,phase,t);
   }
   function update(time) {
     for(const t of hits) {
@@ -75,6 +75,11 @@ export function airfieldDamage() {
       for(const t of targets) {
         if(t.broken||!t.boxes.some(box=>box.distanceToPoint(p)<=radius))continue;
         t.when=time;
+        // Store the contact in station coordinates, independent of the
+        // caller's mutable impact point and subsequent replay seeks.
+        t.x=p.x-airport.x;
+        t.y=p.y-airport.y;
+        t.z=p.z;
         t.duration=Math.min(1.8,.48+.048*t.shapes[0][4]);
         if(!hits.includes(t)){
           hits.push(t);
@@ -101,7 +106,7 @@ export function bindParts(mesh,items) {
     start=end;
   }
 }
-function collapse(part,phase) {
+function collapse(part,phase,impact) {
   const {mesh,start,end}=part,pose=mesh.instanceMatrix,tint=mesh.instanceColor;
   const finish=tint&&mesh.geometry.attributes.finish;
   part.initial??=pose.array.slice(start*16,end*16);
@@ -119,26 +124,59 @@ function collapse(part,phase) {
     }
     return;
   }
-  const f=phase*phase*(3-2*phase),burst=4*phase*(1-phase),burn=Math.min(1,.5+phase*2);
+  const m=pose.array,s=part.initial;
+  const box=mesh.geometry.type==='BoxGeometry',sphere=mesh.geometry.type==='SphereGeometry';
   for(let i=start;i<end;i++) {
-    const j=i-start,o=16*i,q=16*j,m=pose.array,s=part.initial;
-    const wave=Math.sin(17*i+3),skew=Math.cos(23*i+1),height=s[q+13];
-    // Shear beams outwards, scatter siding, settle roofs at slightly
-    // different heights. The same transforms drive projected shadows.
-    const squash=1-f*(.87+.072*wave);
-    for(let k=0;k<16;k+=4) {
-      const y=s[q+k+1];
-      m[o+k]=s[q+k]+y*f*.19*skew;
-      m[o+k+1]=y*squash;
-      m[o+k+2]=s[q+k+2]+y*f*.16*wave;
+    const j=i-start,o=16*i,q=16*j,height=s[q+13];
+    const dx=s[q+12]-impact.x,dz=s[q+14]-impact.z,dy=height-impact.y;
+    const distance=Math.sqrt(dx*dx+dy*dy+dz*dz);
+    const wave=Math.sin(17*i+3),skew=Math.cos(23*i+1);
+    // Propagate the failure across the footprint. Leave the apron and
+    // floor markings in place even as their finish blackens.
+    const delay=Math.min(.32,.004*distance);
+    const u=Math.max(0,(phase-delay)/(1-delay));
+    const r=box ? .5 : 1,h=sphere?1:.5;
+    const span=r*(Math.abs(s[q+1])+Math.abs(s[q+9]))+h*Math.abs(s[q+5]);
+    if(!u||height+span<.27){
+      for(let k=0;k<16;k++)m[o+k]=s[q+k];
+    }else{
+      const width=r*(Math.abs(s[q])+Math.abs(s[q+8]))+h*Math.abs(s[q+4]);
+      const depth=r*(Math.abs(s[q+2])+Math.abs(s[q+10]))+h*Math.abs(s[q+6]);
+      const loose=Math.max(width,depth,span)<1.2;
+      const inv=1/Math.sqrt(1+dx*dx+dz*dz);
+      const pushX=.76*dx*inv+.24*wave,pushZ=.76*dz*inv+.24*skew;
+      const fall=Math.min(1,u/.82),settle=Math.max(0,(u-.82)/.18);
+      const drop=fall*fall,slide=fall*(2-fall);
+      // Loose fittings tumble intact. Large members buckle downwind
+      // and sheet edges pitch into the wreck. Limit lateral travel to
+      // the four metres plus 10% height reserved by fieldParts.
+      const crush=loose?1:1-drop*(.86+.07*wave);
+      const shear=loose?0:.19*drop;
+      const turn=loose?slide*(2.7+wave)*Math.sign(pushX):0;
+      const c=Math.cos(turn),sn=Math.sin(turn);
+      const pitch=loose?0:drop*Math.min(.12,.85/(1+width+depth));
+      for(let k=0;k<12;k+=4){
+        const x=s[q+k],y=s[q+k+1],z=s[q+k+2];
+        m[o+k]=c*x-sn*y+shear*pushX*y;
+        m[o+k+1]=sn*x+c*y*crush+pitch*(wave*x+skew*z);
+        m[o+k+2]=z+shear*pushZ*y;
+      }
+      const scatter=slide*(loose?Math.min(2,.52*height):Math.min(4,.34*height));
+      m[o+12]=s[q+12]+scatter*pushX;
+      m[o+14]=s[q+14]+scatter*pushZ;
+      // Project the deformed shape onto the ground normal. This keeps
+      // overturned fittings grounded and gives the debris one short rebound.
+      const a=m[o+1],b=m[o+5],d=m[o+9];
+      const support=box ? .5*(Math.abs(a)+Math.abs(b)+Math.abs(d)):
+        sphere?Math.sqrt(a*a+b*b+d*d):Math.sqrt(a*a+d*d)+.5*Math.abs(b);
+      const lift=4*fall*(1-fall)*Math.min(loose?2.3:.46,height*.3);
+      const bounce=4*settle*(1-settle)*Math.min(loose ? .32 : .08,height*.09);
+      m[o+13]=Math.max(support,height*(1-drop)+support*drop)+lift+bounce;
     }
-    const scatter=f*Math.min(4,.37*height);
-    m[o+12]+=scatter*wave;
-    m[o+14]+=scatter*skew;
-    m[o+13]+=f*.15+burst*Math.min(1.8,height*.28);
     if(tint) {
-      for(let k=0;k<3;k++)tint.array[3*i+k]=part.colors[3*j+k]*(1-.94*burn)+burn*(.01+.007*wave);
-      finish.array[i]=0;
+      const burn=Math.min(1,u*5)*(.73+.21/(1+.04*distance)+.05*wave);
+      for(let k=0;k<3;k++)tint.array[3*i+k]=part.colors[3*j+k]*(1-burn)+burn*(.013+.006*skew);
+      finish.array[i]=u?0:part.types[j];
     }
   }
 }

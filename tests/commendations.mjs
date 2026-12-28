@@ -30,7 +30,8 @@ test('each mission has its own earnable ribbon, a matching challenge and a perma
   const perfectStrike={strike:{precision:1,passes:1,misses:0,hits:1,guidance:1,evidence:1}};
   const set=[null,{},{},{},{},{droneKill:true,shots:1},{frameLosses:0},{guidanceLoss:0},{},perfectStrike,perfectStrike,perfectStrike];
   const names=new Set();
-  for(let id=1;id<=11;id++){
+  for(let id=12;id<=19;id++)set[id]={storyFlight:{clean:true}};
+  for(let id=1;id<set.length;id++){
     const before=briefingReward(id,profile);
     assert.match(before,/Optional \+100 XP/);
     assert.equal(sortieBadge(id,profile),'');
@@ -43,13 +44,40 @@ test('each mission has its own earnable ribbon, a matching challenge and a perma
     assert.match(briefingReward(id,profile),/Best S/);
     assert.deepEqual(profile.career[id],{score:1000,ribbon:true});
   }
-  assert.equal(names.size,11);
+  assert.equal(names.size,19);
   const summary=careerSummary(JSON.parse(JSON.stringify(profile)));
   assert.equal(summary.rank,'Ace');
-  assert.equal(summary.ribbons,11);
-  assert.equal(summary.xp,12100);
+  assert.equal(summary.ribbons,19);
+  assert.equal(summary.xp,20900);
+  assert.match(careerHeader(profile),/19 \/ 19 ribbons/);
   assert.match(careerHeader(profile,[1,2,3,5,6,7,9,10,11,4]),/Northstar complete/);
   assert.doesNotMatch(careerHeader(profile),/undefined|NaN/);
+});
+
+test('rescues and second attempts earn partial skill credit, then clean runs award the difference once',()=>{
+  const challenges=new Set();
+  for(let id=12;id<=19;id++){
+    const profile=settings();
+    const recovered={storyFlight:{clean:false}},clean={storyFlight:{clean:true}};
+    const failed=finish(id,profile,clean,{failure:'Impact'});
+    assert.match(failed.report,/Next attempt/);
+    assert.doesNotMatch(failed.report,/undefined/);
+    assert.equal(careerSummary(profile).xp,0);
+    const first=finish(id,profile,recovered);
+    assert.match(first.report,/Ribbon challenge/);
+    assert.deepEqual(profile.career[id],{score:860,ribbon:false});
+    const goal=briefingReward(id,profile).match(/<span>([^<]+)<\/span>/)[1];
+    challenges.add(goal);
+    assert.ok(first.report.includes(goal));
+    const second=finish(id,profile,clean);
+    assert.match(second.report,/Ribbon earned/);
+    assert.match(second.report,/\+240 XP/);
+    assert.match(finish(id,profile,clean).report,/Ribbon retained/);
+    finish(id,profile,recovered);
+    assert.equal(careerSummary(profile).xp,1100);
+    assert.deepEqual(profile.career[id],{score:1000,ribbon:true});
+  }
+  assert.equal(challenges.size,8);
 });
 
 test('older completed courses retain credit but do not invent a grade or a ribbon',()=>{

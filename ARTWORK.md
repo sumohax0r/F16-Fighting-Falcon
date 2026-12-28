@@ -20,6 +20,20 @@ Use case: photorealistic-natural. Asset type: full-bleed background plate for th
 A single very large and incredibly realistic F-16C Fighting Falcon fighter jet airborne, seen up close from another aircraft just above it, stunning front three-quarter view looking back along the plane, its nose pointing toward the lower LEFT, tail toward upper RIGHT. It is banking, dramatically diagonal, revealing the upper surfaces. Perfectly composed with the F-16 biased toward the RIGHT of frame. Its dark conical nose tip is at approximately x=42% y=62%, the gleaming amber tinted bubble cockpit near x=61% y=43%, the single vertical tail at x=83% y=23%. The far wing extends left into the middle distance. The near wing with its wingtip missile sweeps out of frame on right. Hero aircraft dominates entire right 63% of the photo. Show an accurate military graphite-gray two-tone livery, dark grey radome, subtle panel lines, finely detailed fasteners, maintenance stencilling, pilot in flight helmet and oxygen mask under canopy, underwing fuel tanks, gear retracted, shadow in the single ventral chin intake. A few delicate wisps of wing vapor. Sharp telephoto air-to-air photography.
 Below is an awe-inspiring, very deep blue cold ocean fjord on the mountainous North Pacific coast, hazy craggy layers of snow-striped ridgelines in perspective, wisps of flying clouds for altitude, crisp blue high sky with dramatic billowing cumulus cloud tops. Low warm late afternoon light hits the canopy, nose and upper fuselage from high right with a spectacular golden glint and thin warm edge of light. Natural cinematic film grade with rich contrast between warm sunlit white billows in the upper right and deep blue-slate shadowed peaks to the left, subtle motion blur on the ground. The left third remains relatively dark, moody, soft and quiet in shadow as negative space for future menu. Precise believable photography, epic scale, no explosions, no firing, no additional planes, no visible UI or watermarks.
 
+## Terrain sources
+
+The relief grid uses a 25 m game spacing. [Survey samples](tools/fjord-dem.py) cover the Olympic Mountains, Mount Rainier, the Teton Range, Grand Canyon and the coast of Kauai. The generator blends selected sections into the original synthetic island. [Western waterways](tools/fjord-water.h) use reshaped parts of the Mississippi and the Suez and Panama canals. The [data credits](THIRD_PARTY_NOTICES.md#project-assets-and-external-resources) identify both sources.
+
+To rebuild from the repository root, install NumPy and Pillow for Python 3 and use a C++17 compiler with zlib. The first command downloads and checks pinned survey files. Players only download the processed height grid.
+
+```sh
+python3 tools/fjord-dem.py /tmp/fjord-dem
+c++ -O3 -ffast-math -std=c++17 tools/fjord.cpp -lz -o /tmp/build-fjord
+/tmp/build-fjord dist/fjord.bin tools/pass.csv /tmp/fjord-dem/ranges.bin
+```
+
+Check the byte count in `dist/assets.js` after regeneration and run `npm run build` to refresh the loading screens. Compiler math and random distributions can affect the exact output.
+
 ## Flight textures
 
 The [flight renderer](dist/atmosphere.js) generates four cloud layers from the [weather field](dist/cloud-noise.js) and clips them against terrain. The three sky studies below remain available as artwork references. The flight asset manifest excludes them.
@@ -47,3 +61,13 @@ Photorealistic natural aerial photography asset for a flight game. Extremely wid
 Created with ImageGen as a repeating cliff albedo surface in [dist/granite.png](dist/granite.png).
 
 Use case: photorealistic-natural. Asset type: seamless photographic rock diffuse texture for a 3D flight simulator. Generate a square, very high-resolution 2048 x 2048 PBR albedo texture of rugged coastal alpine granite mountain cliffs. Fill EVERY pixel edge-to-edge with real-looking dark cold gray massive granitic cliff stone. This is an orthographic camera, perpendicular to the vertical rock wall from about 500 metres away. The wall covers approximately 250 m across in world space. Should read as a true large scale vertical mountainside with long sweeping geological joints and layered erosion scars, steep slightly diagonal weathered fissures and smaller branching cracks, broken shelves of broad flat granite slabs, fine highlights where the rock has flaked, cool dark grey to warmer taupe colour variations. Very fine, intricate, tack sharp detail at every scale, with the main erosion streaks running roughly top to bottom. Even soft overcast lighting, minimal cast shadows. Moderate contrast. No giant unique features, no dominant patterns. For infinite tiling match all four edges. Natural continuous broad wall of a glacial fjord. Not a loose rubble pile, NO distant scenery, NO sky, NO snow, NO horizon, NO ground, crystals, boulders, hills, mountains in the distance, water, moss, vegetation, lichen, dirt, buildings, animals, people, text, bevel, framing, multiple panels or overlays. Just the photographic rock surface.
+
+## Mission photography and city review
+
+Story Mode uses the flight renderer. The shot list in [story-shots.js](tools/story-shots.js) stages the campaign aircraft, props, weather and terrain for the camera. These are still frames. The game loads the selected chapter's images when needed. The reader embeds the same WebPs and voice clips for offline use.
+
+- After changing the models, run `node tools/mission-light.mjs` to bake ambient shading. Use `--check` to verify the stored lighting. The first active mission requests this file once.
+- Run `node tools/story-frames.mjs --proof alder-night summit-night solana-night` to capture matching night approaches. Omit the suffix for day and use `-low` or `-wide` to review street alignment, neighbourhoods, shorelines and the transitions to forest. The proof folder stays outside the shipped game.
+- Run `node tools/story-frames.mjs --review convoy launcher buoy cutter tug station gate rescue airlift kite interceptor` to inspect the model finishes. Also check the actual story shots and a distance transition. Check for missing wheels, glass, contact shadows, hulls, wakes and aircraft markings. Both review modes accept a chapter number such as `10` and `10-end`.
+- Run `node tools/story-frames.mjs` for all 32 campaign shots, or add just the shot names that changed. Production captures use the flight camera at 3840 × 2160 before reduction to 2560 × 1440. Check the frames in the story menu and after-flight archive. Use `node tools/story-frames.mjs --check` to validate dimensions and WebP containers.
+- To regenerate the offline campaign brief, use `node tools/story-reader.mjs "The Ninth Channel.html"` with your preferred output path. The standalone reader does not ship in the game.

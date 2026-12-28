@@ -2,13 +2,20 @@ import {points as passLine} from './pass.js';
 import {carrier} from './airfields.js';
 import {baseTarget} from './battle-hud.js';
 import {ground} from './terrain.js';
+import {biomeWeights} from './biomes.js';
+import {regionStarts} from './region-starts.js';
+import {routes as regionalRoads} from './regional-roads.js';
+import {cities,cityPlan} from './skyline-plan.js';
 import {crosswind,crossPoint} from './field.js';
 import * as coast from './coast.js';
 import {clamp,headingText,NM,FT} from './flight.js';
 import {waypoint,guidance,setWaypoint,clearWaypoint} from './navigation.js';
+import {selectTanker} from './fuel-guide.js';
+import {activeTanker} from './atlas-hud.js';
 
 const tau = Math.PI*2, ink='#081b29', paper='#f4f8f6', amber='#ffbf45', ice='#98f5f4';
 const field={x:2000,z:0},cyan='#74efff';
+const fuelInk='#acffd1';
 const runwayEnds=[-1,1].map(side=>{
   const [x,z]=crossPoint(0,side*crosswind.half);
   return {x:crosswind.x+x,z};
@@ -17,6 +24,7 @@ const gates=['TIDE','INLET','ELBOW','SPIRE','PASS','NORTH'];
 const beacons=[[-1125,1750],[25,-1680],[1390,-7570],[2090,-9500]];
 const windFarms=[[-20000,-13000],[-3300,10300]];
 const span=102400, pixels=768;
+const wrap=(v,origin)=>v-span*Math.floor((v-origin)/span);
 let raster;
 
 // Hypsometric tints, indexed by elevation in meters. The bathymetric palette
@@ -40,8 +48,9 @@ for(let i=1;i<stops.length;i++){
 function relief(ctx,w,h,x,z,step,fine,offset=0){
   const stride=w+2,y=new Float32Array(stride*(h+2));
   for(let j=-1,i=0;j<=h;j++)for(let k=-1;k<=w;k++)y[i++]=ground(x+k*step,z+j*step);
-  const image=ctx.createImageData(w,h),rgb=image.data;
+  const image=ctx.createImageData(w,h),rgb=image.data,zone={};
   for(let row=0,out=0;row<h;row++){
+    const northing=wrap(z+row*step,-61200);
     for(let col=0,i=(row+1)*stride+1;col<w;col++,i++){
       const alt=y[i],land=alt>=0;
       const dx=(y[i+1]-y[i-1])*.5,dz=(y[i+stride]-y[i-stride])*.5;
@@ -57,9 +66,25 @@ function relief(ctx,w,h,x,z,step,fine,offset=0){
         if(level!==0&&distance<.76&&slope>.84)light*=1-(1-distance/.76)*(land?.25:.17);
         if(Math.abs(alt)/(slope+.1)<.85&&slope>1.1)light=land?1.49:1.15;
       }
-      rgb[out++]=tints[k]*light;
-      rgb[out++]=tints[k+1]*light;
-      rgb[out++]=tints[k+2]*light;
+      // Keep elevation bands and hillshade legible through the climate wash.
+      // The cached radar tile straddles both edges of the elevation survey.
+      biomeWeights(wrap(x+col*step,-40200),northing,zone);
+      let r=tints[k],g=tints[k+1],b=tints[k+2];
+      if(land){
+        const low=clamp(1-alt/2300,0,1);
+        const sand=zone.desert,ice=zone.frozen*low,trees=zone.forest*low;
+        const jungle=zone.tropical*low,rock=zone.alpine;
+        r+=56*sand+65*ice-32*trees-37*jungle-9*rock;
+        g+=9*sand+62*ice-14*trees+13*jungle;
+        b+=-21*sand+96*ice-12*trees+12*jungle+17*rock;
+      }else{
+        const reef=zone.tropical*clamp(1+alt/160,0,1);
+        g+=43*reef;
+        b+=21*reef+18*zone.frozen;
+      }
+      rgb[out++]=r*light;
+      rgb[out++]=g*light;
+      rgb[out++]=b*light;
       rgb[out++]=255;
     }
   }
@@ -107,10 +132,11 @@ const nautical=d=>(d/NM).toFixed(1)+' NM';
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const brg=(a,b)=>headingText(Math.atan2(b.x-a.x,a.z-b.z))+'°';
 const gateName=i=>String(i+1).padStart(2,'0')+' '+(gates[i]||'FIX');
+const altitude=p=>Math.round(p.y*FT).toLocaleString('en-US')+' FT';
 
 export function miniMap(c,f,m,x,y,r){
   warmChart();
-  const canyon=m.id===8||m.id===5;
+  const canyon=m.id===8||m.id===25||m.id===5;
   const scale=r/(canyon?3300:6*NM),len=scale*span;
   c.save();c.translate(x,y);c.lineJoin='round';
   c.beginPath();c.arc(0,0,r,0,tau);c.clip();
@@ -134,6 +160,10 @@ export function miniMap(c,f,m,x,y,r){
   for(const site of coast.landmarks||[]){
     const x=(site.x-f.pos.x)*scale,y=(site.z-f.pos.z)*scale;
     if(x*x+y*y<r*r)circle(c,x,y,2,null,'#a5ffe8b0',1);
+  }
+  for(const city of cities){
+    const x=(city.x-f.pos.x)*scale,y=(city.z-f.pos.z)*scale;
+    drawDistrict(c,city,x,y,scale,ice);
   }
   if(canyon){
     const j=Math.floor((m.station||0)/40);
@@ -163,8 +193,8 @@ export function miniMap(c,f,m,x,y,r){
       c.restore();
     }
   }
-  const mark=mapContact(m);
-  const path=(m.path?.length?m.path.slice(m.index):mark?[mark]:[]).map(point);
+  const {points,index}=mapRoute(m);
+  const path=points.slice(index).map(point);
   if(path.length){
     if(!canyon){line(c,ink,3.6,[0,0],...path);line(c,amber,1.8,[0,0],...path)}
     for(const [px,py] of path)circle(c,px,py,3,amber,ink,1);
@@ -173,6 +203,16 @@ export function miniMap(c,f,m,x,y,r){
     diamond(c,dx*factor,dz*factor,5,amber,ink);
   }
   const wp=waypoint(f);
+  if(m.tankers?.length){
+    const tracked=activeTanker(f,m)?.target;
+    for(const t of m.tankers){
+      const [tx,ty]=point(t.pos),d=Math.hypot(tx,ty);
+      if(d<15||d>r-7||t===tracked&&distance(t.pos,wp)*scale<14)continue;
+      const tint=t===tracked?cyan:fuelInk;
+      circle(c,tx,ty,4,ink,tint,1.4);
+      line(c,tint,1.75,[tx,ty],[tx+Math.sin(t.heading)*8,ty-Math.cos(t.heading)*8]);
+    }
+  }
   if(wp){
     const [dx,dz]=point(wp),k=Math.min(1,(r-8)/Math.max(1,Math.hypot(dx,dz)));
     c.setLineDash([4,4]);line(c,cyan,1.65,[0,0],[dx*k,dz*k]);c.setLineDash([]);
@@ -189,11 +229,21 @@ export function miniMap(c,f,m,x,y,r){
 
 // Select the smallest practical view that still contains the remaining route,
 // current position and, when nearby, the airfield. Never let altitude zoom it.
-function extent(f,m,w,h){
+function extent(f,m,w,h,fit=false){
   const all=[f.pos,...(m.path||[]).slice(m.index)];
   if(mapContact(m))all.push(mapContact(m));
   if(m.air&&m.sandbox&&m.lead)all.push(m.lead);
   if(waypoint(f))all.push(waypoint(f));
+  // Initially include a reachable donor without shrinking the whole
+  // route to a dot. Fit shows every active tanker in the patrol area.
+  if(m.tankers?.length){
+    if(fit)for(const t of m.tankers)all.push(t.pos);
+    else{
+      const nearest=activeTanker(f,m)?.target||m.tankers.reduce((a,b)=>
+        distance(a.pos,f.pos)<distance(b.pos,f.pos)?a:b);
+      all.push(nearest.pos);
+    }
+  }
   if(m.battle||!m.id&&distance(f.pos,field)<42000)all.push(carrier,field);
   if(distance(f.pos,field)<42000)all.push(field,{x:0,z:-7300});
   const xs=all.map(p=>p.x),zs=all.map(p=>p.z);
@@ -213,7 +263,7 @@ function grid(c,at,step,w,h){
   for(let i=x%spacing;i<w;i+=spacing){c.moveTo(i,0);c.lineTo(i,h)}
   for(let i=y%spacing;i<h;i+=spacing){c.moveTo(0,i);c.lineTo(w,i)}
   c.stroke();
-  for(const route of coast.roads||[]){
+  for(const route of [...coast.roads||[],...regionalRoads.map(r=>r.path)]){
     const dots=route.map(([x,z])=>at(x,z));
     line(c,'#372c28ba',3.3,...dots);line(c,'#e7c386',1.6,...dots);
   }
@@ -296,25 +346,97 @@ function labels(c,w,h,compact){
   const occupied=[h<340?[0,0,60,40]:[w-78,0,w,84],[0,h-54,202,h],[w-72,h/2-96,w,h/2+96]];
   if(w>610&&h>360)occupied.push([w-283,h-62,w,h]);
   function reserve(x,y,r){occupied.push([x-r,y-r,x+r,y+r])}
-  function text(s,x,y,color,primary=false,right=false){
+  function room(l,t,r,b){
+    return l>=12&&t>=8&&r<=w-12&&b<=h-10&&
+      !occupied.some(([x0,y0,x1,y1])=>l<x1+5&&r>x0-5&&t<y1+3&&b>y0-3);
+  }
+  function text(s,x,y,color,primary=false,right=false,hit=null){
     const size=(primary?19:16)-(compact?2:0);
     c.font='700 '+size+'px Cond, sans-serif';
-    const len=c.measureText(s).width,margin=primary?18:14;
+    const pair=Array.isArray(s),half=size*(pair?1.06:.56);
+    const len=pair?Math.max(...s.map(row=>c.measureText(row).width)):c.measureText(s).width;
+    const margin=hit?25:primary?18:14;
     const dx=right?1:-1;
     const candidates=[[dx*margin,0],[-dx*margin,0],[dx*margin,-24],[-dx*margin,-24],
       [dx*margin,24],[-dx*margin,24],[dx*margin,-41],[-dx*margin,-41]];
+    if(hit)for(const side of [1,-1]){
+      for(const v of pair?[42,61,88,116,148]:[33,61,88])candidates.push([0,v*side]);
+      for(const v of [61,85])candidates.push([margin,v*side],[-margin,v*side]);
+    }
+    if(pair)for(const gap of [48,84,120]){
+      for(const v of [0,35,-35,70,-70,105,-105])candidates.push([gap,v],[-gap,v]);
+    }
     for(const [xo,yo] of candidates){
-      const l=x+xo-(xo<0?len:0),t=y+yo-size*.56,b=t+size*1.12,r=l+len;
-      if(l<12||t<8||r>w-12||b>h-10)continue;
-      if(occupied.some(([x0,y0,x1,y1])=>l<x1+5&&r>x0-5&&t<y1+3&&b>y0-3))continue;
+      const l=xo?x+xo-(xo<0?len:0):clamp(x-len/2,12,w-12-len);
+      const t=y+yo-half,b=t+2*half,r=l+len;
+      if(!room(l,t,r,b))continue;
       occupied.push([l,t,r,b]);
-      if(Math.abs(yo)>5)line(c,'#dae9e4af',1.2,[x,y],[x+xo*.86,y+yo]);
-      label(c,s,l,y+yo,size,color);
+      if(hit)hit.box=[l,t,r,b];
+      if(Math.abs(yo)>5||Math.abs(xo)>margin)line(c,'#dae9e4af',1.2,[x,y],
+        [x+xo-Math.sign(xo)*3,y+yo+(xo?0:-Math.sign(yo)*half)]);
+      if(pair){
+        label(c,s[0],l,y+yo-size*.52,size,color);
+        label(c,s[1],l,y+yo+size*.52,size,color);
+      }else label(c,s,l,y+yo,size,color);
       return true;
     }
     return false;
   }
-  return {text,reserve};
+  return {text,reserve,room};
+}
+
+// Leave the pilot and landing sites selectable at close formation. If a
+// tanker would cover one of them, use a leader to its actual position.
+function tankerPins(m,selected,point,notes,w,h){
+  const pins=[];
+  for(const t of m.tankers||[]){
+    const [x,y]=point(t.pos);
+    if(x<0||y<0||x>w||y>h)continue;
+    let tx=x,ty=y;
+    for(const [dx,dy] of [[0,0],[0,-50],[0,50],[52,0],[-52,0],[-47,-47],[47,-47],[-47,47],[47,47],[-94,0],[94,0]]){
+      if(notes.room(x+dx-16,y+dy-16,x+dx+16,y+dy+16)){
+        tx=x+dx;ty=y+dy;break;
+      }
+    }
+    notes.reserve(tx,ty,16);
+    const active=t===selected;
+    pins.push({t,x,y,tx,ty,active,color:active?cyan:fuelInk});
+  }
+  return pins.sort((a,b)=>+b.active-+a.active);
+}
+function tankerSymbols(c,pins,notes,step){
+  for(const pin of pins){
+    const {x,y,tx,ty,active,color,t}=pin;
+    if(x!==tx||y!==ty)line(c,color,1.3,[x,y],[tx,ty]);
+    else{
+      // A short heading vector projects approximately ten seconds ahead.
+      const len=clamp(t.speed*10/step,25,64);
+      c.setLineDash([4,4]);
+      line(c,color,1.6,[x,y],[x+Math.sin(t.heading)*len,y-Math.cos(t.heading)*len]);
+      c.setLineDash([]);
+    }
+    // Fall back to a two-line tag before dropping altitude on phones.
+    const rows=[t.name.toUpperCase(),altitude(t.pos)];
+    if(!notes.text(rows.join('  ·  '),tx,ty,color,true,true,pin)&&
+       !notes.text(rows,tx,ty,color,false,true,pin))
+      notes.text(rows[0],tx,ty,color,true,true,pin);
+  }
+  for(const {tx,ty,active,color,t} of pins){
+    c.save();c.translate(tx,ty);c.rotate(t.heading);
+    circle(c,0,0,16,ink,color,active?3:1.4);
+    polygon(c,[[0,-13],[2,-10],[2,-4],[13,2],[13,4],[2,1],[1.5,7],[6,10],[6,11],
+      [0,10],[-6,11],[-6,10],[-1.5,7],[-2,1],[-13,4],[-13,2],[-2,-4],[-2,-10]],color);
+    c.restore();
+  }
+}
+function tankerAt(pins,px,py){
+  let nearest=null,best=23;
+  for(const {t,tx,ty,box} of pins){
+    const d=Math.hypot(tx-px,ty-py);
+    if(d<best){best=d;nearest=t}
+    if(box&&px>=box[0]&&px<=box[2]&&py>=box[1]-3&&py<=box[3]+3)return t;
+  }
+  return nearest;
 }
 function heights(c,box,w,h,at,notes){
   const peaks=[];
@@ -345,9 +467,7 @@ function symbols(c,f,m,box,w,h){
   const point=p=>at(p.x,p.z);
   const notes=labels(c,w,h,compact);
   const [px,py]=point(f.pos);
-  const mark=mapContact(m);
-  const points=m.path?.length?m.path:mark?[mark]:[];
-  const index=m.path?.length?m.index||0:0;
+  const {points,index}=mapRoute(m);
   const route=points.map(point);
   c.save();c.lineJoin='round';
   grid(c,at,step,w,h);
@@ -357,6 +477,11 @@ function symbols(c,f,m,box,w,h){
   const beam=Math.max(4,25/step);
   polygon(c,[[cx-beam,cy+size],[cx-beam,cy-size*.65],[cx,cy-size],[cx+beam,cy-size*.65],[cx+beam,cy+size]],ice,ink,2);
   notes.reserve(px,py,22);
+  const selected=activeTanker(f,m)?.target;
+  if(m.tankers?.length){
+    notes.reserve(ax,ay,12);notes.reserve(cx,cy,12);
+  }
+  const pins=tankerPins(m,selected,point,notes,w,h);
   if(m.battle){
     notes.text(compact?'RED  ·  CARRIER':'RED  ·  CARRIER  ·  360°',cx,cy,'#ff998f',true);
     notes.text(compact?'BLUE  ·  NORTH COAST':'BLUE  ·  NORTH COAST  ·  36 / 18',ax,ay,'#85dcff',true);
@@ -399,9 +524,12 @@ function symbols(c,f,m,box,w,h){
       }
       if(m.id===2)notes.text(gateName(i),x,y,color,true,i>=3);
       if(m.id===8)notes.text('PASS '+(i+1),x,y,color,true,i>=4);
+      if(m.id===25&&!active)notes.text('GATE '+(i+1),x,y,color,true,i>=4);
+      if(m.id===21&&!active)notes.text(['TENDER','SUPPLY SHIP','EXIT'][i],x,y,color,true);
       if(!baseTarget(m)&&(m.online||m.sandbox||m.id===3||m.id===5))notes.text(m.id===5?'DRONE':contactName(m),x,y,color,true);
       if(m.id===6)notes.text(['LOW','DISH','RIDGE','BAY','RELAY A','RELAY B','EXIT'][i],x,y,color,true,i>3);
       if(m.id===7)notes.text('JAMMER '+(i+1),x,y,color,true,i===1);
+      if(active&&m.storyFlight?.label&&!m.strike)notes.text(m.storyFlight.label,x,y,color,true);
     }
   }
   if(wp){
@@ -409,9 +537,15 @@ function symbols(c,f,m,box,w,h){
     c.setLineDash([10,7]);
     line(c,ink,5,[px,py],[x,y]);line(c,cyan,2.7,[px,py],[x,y]);
     c.setLineDash([]);
-    circle(c,x,y,13,null,ink,6);circle(c,x,y,13,null,cyan,3);
-    circle(c,x,y,3.5,cyan,ink,2);
-    notes.text('WP',x,y,cyan,true,true);
+    if(!selected){
+      circle(c,x,y,13,null,ink,6);circle(c,x,y,13,null,cyan,3);
+      circle(c,x,y,3.5,cyan,ink,2);
+      notes.text('WP',x,y,cyan,true,true);
+    }else if(distance(wp,selected.pos)/step>38){
+      // The moving join point and the tanker's own position are distinct.
+      diamond(c,x,y,8,cyan,ink);
+      notes.text('JOIN',x,y,cyan,true,true);
+    }
   }
   if(m.air&&m.sandbox&&m.lead&&!m.freeAim&&m.surfaceLabel){
     const [x,y]=point(m.lead);
@@ -421,6 +555,22 @@ function symbols(c,f,m,box,w,h){
   const right= ax<w-(compact?285:238);
   if(!m.battle)notes.text('NORTH COAST   36 / 18   11 / 29',ax+(right?34:-7),ay-12,ice,true,right);
   notes.reserve(ax,ay,1600/step);
+  tankerSymbols(c,pins,notes,step);
+  for(const city of cities){
+    const [u,v]=point(city),half=Math.max(4,720/step);
+    if(u<-half||u>w+half||v<-half||v>h+half)continue;
+    drawDistrict(c,city,u,v,1/step,ice);
+    notes.text(city.name.toUpperCase(),u,v,ice);
+  }
+  const [ferryX,ferryZ]=point({x:46400,z:-4875});
+  if(ferryX>0&&ferryX<w&&ferryZ>0&&ferryZ<h&&step<42)
+    notes.text('SUMMIT FERRY',ferryX,ferryZ,ice);
+  for(const {name,focus} of regionStarts){
+    if(!focus)continue;
+    const [u,v]=at(...focus);
+    if(u<8||u>w-8||v<8||v>h-8)continue;
+    if(notes.text(name.toUpperCase(),u,v,'#fff3cd'))circle(c,u,v,3,'#fff3cd',ink,1);
+  }
   if(!compact){
     for(const {name,x,z} of coast.landmarks||[]){
       const [u,v]=at(x,z);
@@ -438,6 +588,7 @@ function symbols(c,f,m,box,w,h){
   jet(c,px,py,f.heading,false);
   key(c,w,h,step);
   c.restore();
+  return pins;
 }
 
 // While moving, transform the last detailed survey with the map and fill
@@ -457,6 +608,12 @@ function background(c,box,w,h,detail){
 function mapContact(m){
   return m.target||(m.freeAim?m.lead:null);
 }
+function mapRoute(m){
+  const mark=mapContact(m),index=m.index||0;
+  // An escort or intercept can leave the planned route temporarily.
+  if(m.path?.length&&(!m.storyFlight||m.path[index]===mark))return {points:m.path,index};
+  return {points:mark?[mark]:[],index:0};
+}
 function contactName(m){
   return m.online||!m.sandbox?'CONTACT':m.air&&!m.freeAim?'JET':m.surfaceLabel||'SITE';
 }
@@ -470,18 +627,18 @@ export function drawMap(canvas,f,m,weather=''){
   const markPoint=mapContact(m),target=markPoint||(redHome?carrier:field);
   const name=!markPoint?(redHome?'CARRIER':'RWY 36'):objective?objective:m.online||m.sandbox||m.id===3?contactName(m):
     m.strike?(m.phase===3?'EXIT':m.phase===0?'GATE':m.strike.plan.label.toUpperCase()):m.id===2?gateName(m.index):m.id===8?'PASS '+(m.index+1):m.id===5?'DRONE':
-    m.id===6?(m.index===1?'DISH':'ROUTE'):m.id===7?'SHIP':'RWY 36';
+    m.id===6?(m.index===1?'DISH':'ROUTE'):m.id===7?'SHIP':m.storyFlight?.label||'RWY 36';
   pilot.textContent='HDG '+headingText(f.heading)+'°  ·  '+Math.round(f.pos.y*FT).toLocaleString('en-US')+' FT';
   fix.textContent=name+'  '+brg(f.pos,target)+'  /  '+nautical(distance(f.pos,target));
   sky.textContent=weather||'RWY 36 / 18   11 / 29';
 
-  let w,h,box,detail,frame,timer,crosshair=false;
+  let w,h,box,detail,frame,timer,crosshair=false,pins=[],selected,selectedCourse;
   let buffer=document.createElement('canvas');
   const pointers=new Map();
   function paint(){
     frame=null;
     background(c,box,w,h,detail);
-    symbols(c,f,m,box,w,h);
+    pins=symbols(c,f,m,box,w,h);
     if(crosshair){
       for(const [color,width] of [[ink,4],[cyan,2]])for(const d of [-1,1]){
         line(c,color,width,[w/2+6*d,h/2],[w/2+16*d,h/2]);
@@ -524,35 +681,46 @@ export function drawMap(canvas,f,m,weather=''){
     const dpr=Math.min(2,window.devicePixelRatio||1,Math.sqrt(5400000/(w*h)));
     canvas.width=Math.round(dpr*w);canvas.height=Math.round(dpr*h);
     c.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
-    refresh();
+    refresh();readout();
   }
   // Coordinates and input thresholds stay in CSS pixels. Preserve the world
   // point under the pointer or the pinch midpoint while changing scale.
   function move(x,y,dx,dy,factor=1){
-    const step=factor===1?box.step:clamp(box.step*factor,1,Math.max(span/Math.min(w,h),extent(f,m,w,h).step));
+    const step=factor===1?box.step:clamp(box.step*factor,1,Math.max(span/Math.min(w,h),extent(f,m,w,h,true).step));
     box.x+=x*(box.step-step)-dx*step;
     box.z+=y*(box.step-step)-dy*step;
     box.step=step;
     refresh();
   }
   function readout(){
-    const nav=guidance(f);
+    const nav=guidance(f),t=activeTanker(f,m)?.target,hasTankers=!!m.tankers?.length;
+    selected=t;selectedCourse=t&&headingText(t.heading);
     clear.hidden=!nav;
     status.classList.toggle('active',!!nav);
     if(nav){
       const {course,arrived,nm,point,ete}=nav;
-      status.textContent=arrived?'WP  ·  ARRIVED':'WP  '+course+'°  /  '+nm+' NM';
+      status.textContent=t?t.name.toUpperCase()+'  ·  '+altitude(t.pos)+(w<=980?'  ·  '+Math.round(t.ias)+' KT':''):
+        arrived?'WP  ·  ARRIVED':'WP  '+course+'°  /  '+nm+' NM';
       const small=document.createElement('small');
-      small.textContent=(ete?'ETE '+ete+'  ·  ':'')+'ELEV '+Math.round(point.y*FT).toLocaleString('en-US')+' FT';
+      small.textContent=t?'TANKER  '+selectedCourse+'°  ·  '+Math.round(t.ias)+' KT  ·  Match speed behind it':
+        (ete?'ETE '+ete+'  ·  ':'')+'ELEV '+altitude(point);
       status.append(small);
     }else if(padMode){
-      status.innerHTML='A to mark  ·  B to resume<small>Left stick to pan  ·  Triggers to zoom  ·  Y to clear</small>';
+      status.innerHTML=(hasTankers?'A to mark or select a tanker':'A to mark  ·  B to resume')+'<small>Left stick to pan  ·  Triggers to zoom  ·  Y to clear</small>';
+    }else if(hasTankers){
+      status.innerHTML='Mark a point or select an Atlas tanker<small>Fit shows all tankers  ·  Drag to pan  ·  Scroll or pinch to zoom</small>';
     }else{
       status.innerHTML='Tap or click to set a waypoint<small>Drag to pan  ·  Scroll or pinch to zoom</small>';
     }
     invalidate();
   }
   function mark(px,py){
+    if(m.tankers?.length){
+      // A keypress or a gamepad can pan and mark in the same frame.
+      if(frame!=null){cancelAnimationFrame(frame);paint()}
+      const t=tankerAt(pins,px,py);
+      if(t&&selectTanker(f,m,t.id)){readout();return}
+    }
     const x=box.x+px*box.step,z=box.z+py*box.step;
     if(Math.hypot(x-carrier.x,z-carrier.z)<Math.max(32,box.step*17))
       setWaypoint(f,carrier.x,carrier.z,carrier.y);
@@ -565,12 +733,18 @@ export function drawMap(canvas,f,m,weather=''){
       box.x=f.pos.x-w*box.step/2;
       box.z=f.pos.z-h*box.step/2;
       refresh();
-    }else if(key==='fit'){box=extent(f,m,w,h);refresh()}
+    }else if(key==='fit'){box=extent(f,m,w,h,true);refresh()}
     else move(w/2,h/2,0,0,key==='in'?1/1.5:1.5);
   }
   const lifetime=new AbortController();
   const listen=(el,type,fn,options={})=>el.addEventListener(type,fn,{...options,signal:lifetime.signal});
-  for(const b of panel.querySelectorAll('[data-chart]'))listen(b,'click',()=>action(b.dataset.chart));
+  for(const b of panel.querySelectorAll('[data-chart]')){
+    if(b.dataset.chart==='fit'&&m.tankers?.length){
+      b.title='Fit route and all tankers (Home)';
+      b.setAttribute?.('aria-label',b.title);
+    }
+    listen(b,'click',()=>action(b.dataset.chart));
+  }
   function coords(e){
     const rect=canvas.getBoundingClientRect();
     return {x:(e.clientX-rect.left)*w/rect.width,y:(e.clientY-rect.top)*h/rect.height};
@@ -584,6 +758,7 @@ export function drawMap(canvas,f,m,weather=''){
   let tap=false;
   listen(canvas,'pointerdown',e=>{
     if(e.button!==0||pointers.size>=2)return;
+    if(canvas.style)canvas.style.cursor='';
     if(padMode){padMode=false;readout()}
     e.preventDefault();canvas.focus({preventScroll:true});
     canvas.setPointerCapture(e.pointerId);
@@ -593,7 +768,13 @@ export function drawMap(canvas,f,m,weather=''){
   });
   function drag(e){
     const p=pointers.get(e.pointerId);
-    if(!p)return;
+    if(!p){
+      if(e.pointerType==='mouse'&&m.tankers?.length&&canvas.style){
+        const {x,y}=coords(e);
+        canvas.style.cursor=tankerAt(pins,x,y)?'pointer':'';
+      }
+      return;
+    }
     const q=coords(e),dx=q.x-p.x,dy=q.y-p.y;
     if(tap&&Math.hypot(dx,dy)<(e.pointerType==='touch'?8:5))return;
     tap=false;canvas.classList.add('panning');
@@ -664,13 +845,38 @@ export function drawMap(canvas,f,m,weather=''){
     },1000/30);
   }
   const observer=new ResizeObserver(resize);
-  resize();readout();
+  resize();
   observer.observe(canvas);
+  // Solo charts pause simulation. A multiplayer tanker keeps flying, so
+  // refresh its symbols without resampling the underlying terrain.
+  const trafficTimer=m.online&&m.tankers?.length?setInterval(()=>{
+    if(pointers.size)return;
+    const t=activeTanker(f,m)?.target;
+    if(t!==selected||t&&headingText(t.heading)!==selectedCourse)readout();
+    else invalidate();
+  },250):null;
   function dispose(){
     if(lifetime.signal.aborted)return;
     lifetime.abort();observer.disconnect();
-    clearInterval(padTimer);clearTimeout(timer);cancelAnimationFrame(frame);
+    clearInterval(padTimer);clearInterval(trafficTimer);clearTimeout(timer);cancelAnimationFrame(frame);
     canvas.width=canvas.height=1;detail=buffer=null;
   }
   return dispose;
+}
+
+function drawDistrict(c,city,x,y,scale,color){
+  c.save();c.strokeStyle=color;c.lineWidth=1.15;
+  if(720*scale<5){
+    c.beginPath();c.arc(x,y,2.45,0,Math.PI*2);c.stroke();
+  }else{
+    c.globalAlpha*=.69;
+    c.beginPath();
+    for(const {line,width} of cityPlan(city).roads){
+      if(width<8&&scale<.035)continue;
+      c.moveTo(x+line[0][0]*scale,y+line[0][1]*scale);
+      for(const [u,v] of line)c.lineTo(x+u*scale,y+v*scale);
+    }
+    c.stroke();
+  }
+  c.restore();
 }

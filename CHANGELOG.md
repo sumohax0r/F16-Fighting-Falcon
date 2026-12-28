@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.1.5 · Alpha
+
+- Play The Ninth Channel, a 15-chapter campaign, or choose from seven standalone missions.
+- Explore three cities, a desert canyon and a glacier. Watch for trees, towers and power lines on low passes.
+- Join Team Dogfight or King of the Hill in multiplayer.
+- Press N in Free Flight or multiplayer to find a tanker. Match its speed from behind to refuel in flight.
+- Fit six missiles or four bombs in the hangar. Mixed loads now track the correct weapon through release and impact.
+- Enemy fighters break pursuit to refuel and rearm after long chases.
+- Auto graphics starts on Ultra and remembers the highest of five presets that holds 50 FPS.
+- Mach vapor now sweeps aft. Shockwaves follow the blast, and airport beacons glow without black squares.
+- Select the version on the main menu to read past release notes.
+
 ## 0.1.3 · Alpha
 
 - Rebalanced Free Flight and co-op dogfights. Easy gives pilots more time to aim and dodge. Harder opponents evade and attack sooner.

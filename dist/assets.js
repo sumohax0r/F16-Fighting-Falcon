@@ -2,7 +2,7 @@
 // served from the browser cache. Expected lengths keep the denominator
 // stable when the server is streaming without Content-Length.
 export const flightAssets={
-  'fjord.bin':8548818,'granite.png':3895765,
+  'fjord.bin':8256314,'granite.png':3895765,
   'sfx/turbine.mp3':207884,'sfx/ignition.mp3':68012,'sfx/exhaust.mp3':228140,
   'sfx/northcoast.mp3':352076,'sfx/reheat.mp3':85436,'sfx/boom.mp3':85580
 };

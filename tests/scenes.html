@@ -1,4 +1,4 @@
-<!doctype html><html><meta charset="utf-8"><style>
+<!doctype html><html><meta charset="utf-8"><link rel="icon" href="data:,"><style>
 @font-face{font-family:Cond;src:url('../dist/fonts/barlow-condensed-latin-600-normal.woff2');font-weight:600}
 body{margin:0;background:#042030;color:white;font:14px system-ui}canvas{width:100%;height:100%;position:fixed;inset:0}nav{position:fixed;bottom:0;padding:4px;background:#112d}button{color:white;background:#245;border:none;padding:6px;margin:2px;cursor:pointer}button[aria-pressed=true]{background:#953}
 </style><canvas></canvas><nav>Starting</nav><output style="position:fixed;right:8px;top:10px;background:#021b28;padding:4px"></output>
@@ -14,11 +14,14 @@ import {ground} from '../dist/terrain.js';
 import {weather,blendWeather} from '../dist/atmosphere.js';
 import {outputSize} from '../dist/instrumentation.js';
 import {makeGraphics} from '../dist/visuals.js';
+import {profiles,legacyTier,setTier} from '../dist/fidelity.js';
 const nav=document.querySelector('nav'),canvas=document.querySelector('canvas');
 const params=new URLSearchParams(location.search),profile=params.get('profile')==='1';
 const quality=profile&&/^[012]$/.test(params.get('quality'))?Number(params.get('quality')):1;
 const requested=profile?Number(params.get('width')):0;
 const settings={quality,shake:true,weather:0,stats:false,adaptiveScenery:!params.has('fixed'),adaptiveClouds:params.get('adaptive')!=='0'};
+const tier=profile&&/^[0-4]$/.test(params.get('tier'))?Number(params.get('tier')):legacyTier(quality);
+setTier(settings,tier);
 const pacing=profile&&params.has('pace')?await import('./renderer/pacing.js'):null;
 const g=await makeGraphics(canvas,settings);
 const gl=profile?canvas.getContext('webgl2'):null;
@@ -35,7 +38,7 @@ await document.fonts.load('600 17px Cond');
 const result=document.querySelector('output');
 const perfData=document.getElementById('perfData');
 if(profile)result.style.cssText+=';white-space:pre;pointer-events:none;font-variant-numeric:tabular-nums';
-const cases=['Ramp','Runway','Grass','Wings','Sea','Rocks','Belly','Air','Cruise','Glass','Sky','Houses','Cockpit','Forest','Canyon','Slot','River','Falls','Bends','Bridge','Town','Farm','Dusk','Left','Right','Tops','Burn','Aft','Boom','Cone','Wet side','Parked','Rain','Clear top','Vessel','Impact','Outpost','Chase','Cover','Flash','Trail','Thin air','Slalom','Alpenglow','River HUD','Glow','Ridge','Profile','Skyline','Orbit','Summit','Front','Squall','Roll test','Climb','Entry','Inside','Exit','Above','Horizon','Apex','High deck','Cobalt','Coast','Pass light','Skins','Tear','Scraps','Diver','Shore','Sea glint','Open ocean','Title','Cloud deck','Traverse','Capture','Phone','Subtle','Cinematic','Spray','Wet lens','Rapids','Pool','Viaduct','Lines','Pressure','Plume','G glass','Forming','Cabin boom','Side boom','Echo','Flares','Evade','Enemy lock','Exhaust','Dry run','Speed','Subsonic','In glass','Sunward','Perf'];
+const cases=['Ramp','Runway','Grass','Wings','Sea','Rocks','Belly','Air','Cruise','Glass','Sky','Moonlight','Houses','Cockpit','Forest','Canyon','Slot','River','Falls','Bends','Bridge','Town','Farm','Dusk','Left','Right','Tops','Burn','Aft','Boom','Cone','Wet side','Parked','Rain','Clear top','Vessel','Impact','Outpost','Chase','Cover','Flash','Trail','Thin air','Slalom','Alpenglow','River HUD','Glow','Ridge','Profile','Skyline','Orbit','Summit','Front','Squall','Roll test','Climb','Entry','Inside','Exit','Above','Horizon','Apex','High deck','Cobalt','Coast','Pass light','Skins','Tear','Scraps','Diver','Shore','Sea glint','Open ocean','Title','Cloud deck','Traverse','Capture','Phone','Subtle','Cinematic','Spray','Wet lens','Rapids','Pool','Viaduct','Lines','Pressure','Plume','G glass','Forming','Cabin boom','Side boom','Echo','Flares','Evade','Enemy lock','Exhaust','Dry run','Speed','Subsonic','In glass','Sunward','Perf'];
 nav.textContent='';
 function render(name){
  if(profile&&settings.stats){settings.stats=false;g.stats.hide()}
@@ -43,12 +46,12 @@ function render(name){
    if(!photo)return;
    cancelAnimationFrame(current);
    const flying=profile&&params.has('motion');
-   if(!flying){settings.quality=2;resize()}
+   if(!flying){setTier(settings,4);resize()}
    const capture=document.createElement('canvas');
    capture.width=canvas.width;capture.height=canvas.height;
    const ctx=capture.getContext('2d');
    if(flying){frame();ctx.drawImage(canvas,0,0)}
-   else{photo(ctx);settings.quality=quality;resize()}
+   else{photo(ctx);setTier(settings,tier);resize()}
    const a=document.createElement('a');
    a.download='F-16-'+lastCase.replace(' ','-')+'.jpg';capture.toBlob(blob=>{
      const url=URL.createObjectURL(blob);
@@ -98,7 +101,7 @@ function render(name){
    if(pacing){
      for(const b of nav.querySelectorAll('button'))b.disabled=true;
      pacing.pace(gl,frame,g,result,lastCase,params)
-       .then(report=>result.textContent=report)
+       .then(report=>result.textContent=profiles[tier]+' · '+report)
        .catch(error=>result.textContent='Failed '+error.message)
        .finally(()=>{for(const b of nav.querySelectorAll('button'))b.disabled=false});
      return;
@@ -115,7 +118,7 @@ function render(name){
        const mean=values=>values.reduce((a,b)=>a+b,0)/values.length;
        const p95=values=>values[Math.ceil(values.length*.95)-1].toFixed(1);
        const summary=values=>mean(values).toFixed(1)+' ms avg  ·  '+p95(values)+' ms p95';
-       result.textContent=lastCase+'  ·  '+(gl?.drawingBufferWidth||canvas.width)+' × '+(gl?.drawingBufferHeight||canvas.height)+'  ·  Q'+quality+'  ·  '+times.length+' frames  ·  '+(1000/mean(times)).toFixed(1)+' fps'+
+       result.textContent=lastCase+'  ·  '+(gl?.drawingBufferWidth||canvas.width)+' × '+(gl?.drawingBufferHeight||canvas.height)+'  ·  '+profiles[tier]+'  ·  '+times.length+' frames  ·  '+(1000/mean(times)).toFixed(1)+' fps'+
          '\nFrame '+summary(times)+'\nJS '+summary(js)+'\n'+(perfData.textContent||'Timer unavailable');
        settings.stats=false;g.stats.hide();
        return;
@@ -154,7 +157,7 @@ function render(name){
  if(name==='Summit')start={pos:[9800,4200,1800],speed:171,hdg:29,pitch:-1};
  if(name==='Roll test')start={pos:[-1250,3550,1400],speed:255,hdg:32,pitch:5};
  if(name==='Squall')start={pos:[7210,6000,2900],speed:195,hdg:46,pitch:-6};
- if(name==='Sky')start={pos:[-1250,3880,1400],speed:230,hdg:32,pitch:8};
+ if(name==='Sky'||name==='Moonlight')start={pos:[-1250,3880,1400],speed:230,hdg:32,pitch:8};
  // One 316 m/s ascent through a measured, wind-advected cloud bank.
  const climb=({Climb:1750,Entry:2490,Inside:3090,Exit:4050,Above:4830})[name];
  if(climb)start={pos:[250,climb,13000-3*(climb-1750)],speed:Math.sqrt(100000),pitch:Math.atan(1/3)/RAD};
@@ -189,7 +192,7 @@ function render(name){
  if(name==='Chase')start=missions[5].start;
  if(name==='Wet side')x=-.56;
  if(name==='Wet side'||name==='Parked'||name==='Glass'||name==='Cockpit'||name==='Left'||name==='Right')view=1;
- settings.weather=['Glow','Ridge','Profile','Skyline','Front','Summit'].includes(name)?4:name==='Squall'?2:['Dusk','Alpenglow','Slalom','Sea glint'].includes(name)?1:['Glass','Parked','Wet side','Rain','Clear top','Flash','High deck'].includes(name)?2:0;
+ settings.weather=name==='Moonlight'?5:['Glow','Ridge','Profile','Skyline','Front','Summit'].includes(name)?4:name==='Squall'?2:['Dusk','Alpenglow','Slalom','Sea glint'].includes(name)?1:['Glass','Parked','Wet side','Rain','Clear top','Flash','High deck'].includes(name)?2:0;
  const w=weather(settings.weather);
  const f=new Flight({...start,throttle:.6},ground,()=>{});f.time=climb?28+(climb-1750)*.01:28;
  if(dash){f.throttle=f.burner=1;f.distance=7800;f.sync()}

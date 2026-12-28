@@ -1,7 +1,10 @@
-import {clamp,DEG,RAD,FT,NM,headingText,position} from './flight.js';
+import {sortieMissiles,sortieStatus,sortieWeapon,threatWarning} from './sortie-hud.js';
+import {missileCue,drawSeeker} from './seeker.js';
+import {clamp,DEG,RAD,FT,NM,rangeLabel,headingText,position} from './flight.js';
 import {direction,gateStations,gateHalfWidth} from './pass.js';
 import {miniMap} from './chart.js';
 import {guidance,waypointCue} from './navigation.js';
+import {activeTanker,drawTankerGuide} from './atlas-hud.js';
 import {weaponLabel,weaponCode} from './payload.js';
 import {baseTarget,battleWeapon,battleCue} from './battle-hud.js';
 const {round,floor,sin,cos,abs,PI,min,max,tan}=Math;
@@ -27,7 +30,7 @@ function stickCue(c,{x,y,dx,dy,radius,dead}){
   c.restore();
 }
 import {drawStrikeOptics} from './strike-optics.js';
-export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
+export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,readability=0){
   c.clearRect(0,0,W,H);
   const cockpit=view===1,small=H<600||W<720;
   const scale=clamp(min(H/810,W/1280),.7,1.42);
@@ -35,13 +38,22 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
   if(flash>.01){c.fillStyle='rgba(215,229,255,'+flash*.056+')';c.fillRect(0,0,W,H)}
   if(hide)return;
   if(drawStrikeOptics(c,W,H,f,m,input,touch))return;
-  const actors=m.networkFrame?.actors;
-  if(cockpit&&!actors){if(input.drag)stickCue(c,input.drag);return}
+  const actors=m.networkFrame?.actors,story=m.storyFlight;
+  const lock=!f.grounded&&missileCue(m);
+  const race=m.id===8||m.id===25;
+  const status=touch?sortieStatus(m):story?.status,warning=f.grounded?m.warning:threatWarning(m);
+  const contacts=story??(m.opposition?.run?m.opposition:null);
+  const tanker=activeTanker(f,m);
+  const showTanker=tanker&&!warning&&!m.incoming&&!m.rescue&&!f.crashed&&!input.weaponCamera;
+  if(cockpit&&showTanker)drawTankerGuide(c,W,H,f,tanker,camera,{
+    cockpit,bounds:touch&&input.bounds,scale,readability,contact:m.target
+  });
+  if(cockpit&&!actors&&!contacts&&!lock){if(input.drag)stickCue(c,input.drag);return}
   c.save();
   const ink='#9fffb4',amber='#ffca57',danger='#ff7652';
   // A thin underprint keeps symbols legible over snow. Blurring every
   // tick, character and radar element forced a separate filter per draw.
-  const edge='#03111bb0';
+  const edge=readability?'#000':'#03111bb0';
   const mid=W*.5;
   const bounds=touch&&input.bounds,portrait=bounds&&H>=W;
   const safe=bounds?max(bounds.left,bounds.right):0;
@@ -53,15 +65,30 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
   const scoreY=min(H*.842,actionTop-14);
   const statusY=!bounds?min(H*.8,actionTop-14,m.sandbox&&!f.grounded?scoreY-17:H):
     portrait?H-bounds.stack-bounds.key-24:H-bounds.bottom-bounds.key-14;
-  const radio=bounds&&m.transmission&&f.time<=m.until;
+  const radio=bounds&&m.transmission&&f.time<=(m.captionUntil??m.until);
   const font=max(13,S(17)),thick=clamp(scale*1.65,1.22,2.35);
   c.textAlign='center';c.textBaseline='middle';c.lineJoin='round';
   c.strokeStyle=c.fillStyle=ink;c.lineWidth=thick;
+  const face=size=>'600 '+size+'px Cond,sans-serif';
+  function measure(t,size){
+    c.font=face(size);
+    return c.measureText(t)?.width??t.length*size*.58;
+  }
   function text(t,x,y,size=font,color=ink,align='center'){
-    c.font='600 '+size+'px Cond,sans-serif';c.textAlign=align;
+    c.font=face(size);c.textAlign=align;
     x=round(x);y=round(y);
-    c.fillStyle='#03111be6';c.fillText(t,x+.6,y+1);
+    c.strokeStyle=readability?'#000':'#03111bf2';c.lineWidth=max(2.5,size*(readability?.30:.21));
+    c.strokeText(t,x,y);
     c.fillStyle=color;c.fillText(t,x,y);
+  }
+  function caption(t,x,y,size,color){
+    if(readability===2)size=round(size*(small?1.15:1.3));
+    const width=measure(t,size),fit=min(1,(W-24)/width);
+    const half=width*fit/2+6;
+    x=clamp(x,half,W-half);
+    c.fillStyle=readability?'#000':'#03111bc9';
+    c.fillRect(x-half,y-size/2-3,half*2,size+6);
+    text(t,x,y,size*fit,color);
   }
   function path(coords,color=ink,line=thick){
     c.beginPath();
@@ -83,11 +110,39 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
   // The selected pilot already has a lock cue. Other aircraft get a small
   // ally chevron or hostile diamond. Keep names apart in tight formations.
   const base=baseTarget(m);
+  const labels=[];
+  if(lock){
+    // Keep other callsigns off the selected contact and its range.
+    const [x,y]=screen(m.target);
+    if(temp.z>=-1&&temp.z<=1){
+      const half=max(37,S(54));
+      for(const dy of [-1,0,1])labels.push({x,y:y+dy*max(18,S(21)),half});
+      // A helmet cue stays over the selected aircraft during turns,
+      // even in modes without a separate list of nearby actors.
+      const r=max(10,S(14));
+      if(cockpit&&!camera.userData.seekerOnGlass&&x>r&&x<W-r&&y>H*.1&&y<H*.62)
+        drawSeeker(c,x,y,r,m,m.ready?ink:amber,ink);
+    }
+  }
+  function contactName(name,x,y,size,color){
+    if(readability===2)size=round(size*1.15);
+    const half=measure(name,size)/2+4;
+    if(x<half||x>W-half)return;
+    // A second row keeps short callsigns visible in a compact formation.
+    for(let row=0;row<2;row++,y-=size+5){
+      if(y<H*.12+size)return;
+      if(lock&&cockpit&&abs(x-mid)<H*.107+half&&y>H*.44&&y<H*.54)continue;
+      if(labels.some(p=>abs(p.x-x)<p.half+half&&abs(p.y-y)<size+4))continue;
+      labels.push({x,y,half});
+      text(name,x,y,size,color);
+      return;
+    }
+  }
   let selected;
   if(actors&&m.playerId!=null&&m.team){
-    const labels=[],r=max(4,S(6));
+    const r=max(4,S(6));
     for(const actor of actors){
-      if(!actor.alive||actor.id===m.playerId)continue;
+      if(actor.kind==='missile'||actor.kind==='tracer'||!actor.alive||actor.id===m.playerId)continue;
       if(!base&&actor.id===m.targetId&&m.target&&!f.grounded){selected=actor;continue}
       const p=right.fromArray(actor.pos),range=p.distanceToSquared(camera.position);
       if(range>20000**2)continue;
@@ -96,10 +151,69 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
       const ally=actor.team===m.team,col=ally?'#74eaff':'#ff866c';
       if(ally)path([x-r,y-r,x,y-2*r,x+r,y-r],col,1.8);
       else path([x,y-r,x+r,y,x,y+r,x-r,y,x,y-r],col,1.65);
-      if(actor.name&&!small&&range<3600**2&&x>64&&x<W-64&&
-          !labels.some(p=>abs(p[0]-x)<S(113)&&abs(p[1]-y)<S(24))){
-        text(actor.name.slice(0,13),x,y-r*2-S(10),max(11,S(13)),col);
-        labels.push([x,y]);
+      if(actor.name&&!small&&range<3600**2)
+        contactName(actor.name.slice(0,13),x,y-r*2-S(10),max(12,S(13)),col);
+    }
+  }
+  // Keep identification on the visor even when looking away from the glass.
+  // Offset the symbols above the airframes so they never hide a close pass.
+  if(contacts){
+    const r=max(5,S(7));
+    for(const actor of contacts.actors){
+      if(actor.kind==='missile'||actor.kind==='tracer'||actor.hidden||actor.kind==='beacon'&&actor!==contacts.beacons?.[m.index])continue;
+      const [x,y]=screen(actor.pos);
+      if(!(temp.z>=-1&&temp.z<=1&&x>r&&x<W-r&&y>H*.15&&y<H*(cockpit?.62:.84)))continue;
+      const color=actor.hostile?danger:'#74eaff';
+      // A launcher's aim point is raised above its base. The target
+      // readout already names it, just as for a selected aircraft.
+      const selectedContact=m.target&&(actor.pos===m.target||
+        actor.label===contacts.label&&(actor===contacts.seeker?.target||
+          actor.pos.distanceToSquared(m.target)<=15**2));
+      if(selectedContact&&lock)continue;
+      let h=y-(selectedContact?max(32,S(42)):r*2.5);
+      if(lock&&cockpit&&!actor.hostile&&abs(x-mid)<H*.107&&h>H*.44&&h<H*.54)
+        h=y+r*2.5;
+      if(actor.hostile)path([x,h-r,x+r,h,x,h+r,x-r,h,x,h-r],color,1.8);
+      else path([x-r,h,x,h-r,x+r,h],color,2);
+      if(actor.label&&h<y&&(!selectedContact||actor.label!==contacts.label)&&h>H*.16)
+        contactName(actor.label,x,h-r-max(9,S(11)),max(12,S(14)),color);
+    }
+  }
+  const timedGate=race&&m.target&&m.station!=null&&m.index<gateStations.length;
+  if(timedGate){
+    // Draw the lateral edges of the real gate, including its vertical
+    // limit. Dissolve near the aircraft to keep the next turn visible.
+    const s=gateStations[m.index],distance=s-m.station;
+    const alongView=dir.set(0,0,-1).applyQuaternion(camera.quaternion);
+    const gate=direction(s,right);
+    if(distance>30&&distance<2300&&alongView.dot(gate)>.25){
+      c.save();
+      c.globalAlpha=clamp((distance-30)/200)*clamp((2300-distance)/680);
+      for(const sign of [-1,1]){
+        const edge=up.copy(m.target);
+        edge.x+=gate.z*sign*gateHalfWidth;edge.z-=gate.x*sign*gateHalfWidth;
+        const high=screen(edge.setY(m.target.y+89));
+        const notch=screen(edge.setY(m.target.y));
+        const low=screen(edge.setY(m.target.y-101));
+        if(temp.z>1)continue;
+        const len=clamp(13000/distance,6,16);
+        path([...high,...low], '#ffc16e94',3);
+        path([high[0]+sign*len,high[1],...high],amber,2);
+        path([notch[0],notch[1]-len*.68,notch[0]+len*.65*sign,notch[1],notch[0],notch[1]+len*.68],amber,2.4);
+      }
+      c.restore();
+    }
+    if(story?.board&&distance>10){
+      const [x,y]=screen(m.target),r=max(12,S(16)),color=m.ready?ink:amber;
+      if(temp.z>=-1&&temp.z<=1&&x>0&&x<W&&y>0&&y<H){
+        // A camera body and lens distinguish a timing board from a turn gate.
+        path([x-r,y-r*.68,x-r*.5,y-r*.68,x-r*.3,y-r,x+r*.3,y-r,x+r*.5,y-r*.68,
+          x+r,y-r*.68,x+r,y+r*.68,x-r,y+r*.68,x-r,y-r*.68],color,2);
+        circle(x,y,r*.38,color);
+        if(m.aim>0){
+          c.beginPath();c.arc(x,y,r+7,-PI*.5,PI*(2*m.aim-.5));
+          c.strokeStyle=ink;c.lineWidth=3;c.stroke();
+        }
       }
     }
   }
@@ -119,7 +233,10 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     mid-max(bounds.right+bounds.nav,bounds.left+min(W*.27,320))-17:W);
   const headingTape=W>650&&topWidth>68;
   const headingBox=max(46,S(62));
-  const warningY=portrait?max(H*.248,headingY+(headingTape?42:30)):H*.248;
+  const nav=tanker?null:guidance(f);
+  const storyY=headingY+(headingTape?max(35,S(36)):23)+(nav?max(17,S(20)):0);
+  const warningY=status?max(H*.248,storyY+max(23,S(30))):
+    portrait?max(H*.248,headingY+(headingTape?42:30)):H*.248;
   if(headingTape){
     path([mid-topWidth,headingY+14,mid+topWidth,headingY+14],ink,1.3);
     for(let i=Math.ceil((hdeg-36)/2.5)*2.5;i<=hdeg+36;i+=2.5){
@@ -162,7 +279,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     if(bounds||!touch||H>356||side<0)text(sub,v,bh*.5+max(12,S(16)),max(11,S(14)));
     c.restore();
   }
-  const lowLevel=m.id===5||m.id===8||m.id===6||m.id===7;
+  const lowLevel=m.id===5||race||m.id===21||m.id===6||m.id===7||m.id===18;
   const alt=round(f.alt*FT),rad=round(f.agl*FT);
   tape(-1,f.ias,10,'KT','M '+f.mach.toFixed(2));
   tape(1,lowLevel?rad:alt,lowLevel?50:100,lowLevel?'RALT':'FT',lowLevel?'MSL '+alt:'R '+rad);
@@ -203,7 +320,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     c.restore();
     c.save();c.globalAlpha=clamp(1-1.7*orbit);
     const r=max(6,S(9));
-    if(nearMark(cx,fy,r*5)&&m.id!==8){
+    if(nearMark(cx,fy,r*5)&&(!race||story?.board)){
       c.fillStyle=ink;c.beginPath();c.arc(cx,fy,2,0,PI*2);c.fill();
     }else{
       circle(cx,fy,r);path([cx-r*2.6,fy,cx-r,fy]);path([cx+r,fy,cx+r*2.6,fy]);path([cx,fy-r,cx,fy-r*1.9]);
@@ -227,10 +344,11 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     text(f.g.toFixed(1)+' G',x,y-S(26),font,ink,'left');
     const rate=round(f.climb*FT*60/50)*50;
     text((rate>0?'+':'')+rate+' FPM',W-pad,y-S(26),font,ink,'right');
-    if(m.id===5||m.id===7||m.strike||m.sandbox||m.freeAim){
+    const stores=sortieWeapon(m);
+    if(stores||m.id===5||m.id===7||m.strike&&!story||m.sandbox||m.freeAim){
       const tx=x+2,ty=y-S(59);
-      const air=m.id===5||m.air||m.baseMode==='missile',ammo=m.loadout?.[air?'missiles':'bombs']??max(0,(m.id===5?4:2)-m.shots);
-      const label=onlineWeapon||(m.loadout?weaponLabel(m.loadout,air):weaponCode(null,air)+' × '+ammo);
+      const air=stores?sortieMissiles(m):m.id===5||m.air||m.baseMode==='missile',ammo=m.loadout?.[air?'missiles':'bombs']??max(0,(m.id===5?4:2)-m.shots);
+      const label=stores||onlineWeapon||(m.loadout?weaponLabel(m.loadout,air):weaponCode(null,air)+' × '+ammo);
       path([tx,ty,tx+8,ty-3,tx+41,ty-3,tx+46,ty-7,tx+46,ty+7,tx+41,ty+3,tx+8,ty+3,tx,ty]);
       text(label,W-pad,ty,max(14,S(18)),ammo&&(!m.online||!m.cooldown)?ink:amber,'right');
     }
@@ -246,7 +364,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     text(m.code,x+5,y+size+10,12,m.ready?'#8dff96':ink,'left');
     if(size>115){
       const distance=f.pos.distanceTo(m.sensor);
-      text((distance/NM).toFixed(1)+' NM',x+size-4,y+size+10,11,ink,'right');
+      text(rangeLabel(distance),x+size-4,y+size+10,11,ink,'right');
     }
     c.restore();
   }
@@ -275,15 +393,17 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
       x=mid+r*cos(ang);y=H/2+r*sin(ang);
       c.save();c.translate(x,y);c.rotate(ang);
       path([-10,-9,3,0,-10,9],amber,3);c.restore();
-    }else{
+    }else if(!active||!story?.board){
       const r=active?max(14,S(19)):max(7,S(9));
       if(active&&base){
         // Leave the predicted impact visible inside the objective outline.
         const h=r*1.2;
         path([x,y-h,x+h,y-h*.54,x+h,y+h*.54,x,y+h,x-h,y+h*.54,x-h,y-h*.54,x,y-h],m.ready?ink:amber,2);
-      }else if(active&&(m.sandbox||m.id===3||m.id===5||m.id===7||m.id===6&&m.phase===1)){
+      }else if(active&&lock){
+        drawSeeker(c,x,y,r,m,m.ready?ink:amber,ink);
+      }else if(active&&(story&&(m.button||m.aim||m.bomb||m.id===21&&m.index<2)||m.sandbox||m.id===3||m.id===5||m.id===7||m.id===6&&m.phase===1)){
         const green='#85ffad',col=m.ready||m.bomb||m.active&&m.aim>0?green:amber;
-        if(m.id===5||m.id===3||m.air)path([x-r,y-r,x+r,y-r,x+r,y+r,x-r,y+r,x-r,y-r],col,1.8);
+        if(m.id===5||m.id===3||m.air||sortieMissiles(m))path([x-r,y-r,x+r,y-r,x+r,y+r,x-r,y+r,x-r,y-r],col,1.8);
         else for(const s of [-1,1])for(const v of [-1,1])path([x+s*r*.5,y+v*r,x+s*r,y+v*r,x+s*r,y+v*r*.5],col,2.15);
         if(m.aim>.002){
           c.strokeStyle=green;c.lineWidth=3;
@@ -293,19 +413,29 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
       else path([x,y-r,x+r,y,x,y+r,x-r,y,x,y-r],active?amber:'#ffffffae',active?2.4:1.7);
     }
     if(active){
-      const offset=max(28,S(36)),flip=bottomRow&&y+offset>clearY-12;
+      const offset=lock?max(34,S(43)):max(28,S(36)),flip=bottomRow&&y+offset>clearY-12;
+      if(lock){
+        const name=story?.label||selected?.name?.slice(0,16)||'';
+        const cue=lock+'  '+rangeLabel(f.pos.distanceTo(p));
+        if(name&&!far&&!flip)caption(name,x,y-offset,max(12,S(14)),ink);
+        caption((name&&(far||flip)?name+'  ':'')+cue,x,y+(flip?-offset:offset),max(13,S(16)),m.ready?ink:amber);
+        return;
+      }
       if(selected?.name&&!far&&!flip)text(selected.name.slice(0,16),x,y-offset,max(12,S(15)),danger);
       const phase=m.air&&(selected||m.foe)?.servicePhase;
       const jet=phase==='return'?'RTB  ':phase==='approach'?'LANDING  ':phase==='refuel'?'REFUEL  ':phase==='launch'?'LAUNCH  ':'JET  ';
       const kind=m.sandbox?(m.air?jet:(m.surfaceLabel||'SITE')+'  '):m.id===5?'DRONE  ':m.strike?(m.phase===3?'EXIT  ':m.phase===0?'GATE  ':'SITE  '):'';
-      const type=base?base+'  ':m.ready&&m.aim>=1?(m.drop?'DROP  ':'LOCK  '):kind;
-      const label=m.id===4?'RWY 36':type+(delta.length()/NM).toFixed(1)+' NM';
-      text(label,x,y+(flip?-offset:offset),max(12,S(15)),base&&m.ready?ink:amber);
+      const type=story?.label?story.label+'  ':base?base+'  ':m.ready&&m.aim>=1?(m.drop?'DROP  ':'LOCK  '):kind;
+      const label=m.id===4?'RWY 36':type+rangeLabel(f.pos.distanceTo(p));
+      const readout=story?caption:text;
+      readout(label,x,y+(flip?-offset:offset),max(12,S(15)),(base||story)&&m.ready?ink:amber);
     }
   }
   // A personal waypoint has its own heading bug and a cyan ring. Draw it
   // below weapon, route and warning symbols, without changing selection.
-  const nav=guidance(f);
+  if(showTanker)drawTankerGuide(c,W,H,f,tanker,camera,{
+    cockpit,bounds,scale,readability,contact:m.target,headingY,headingTape
+  });
   if(nav){
     const color='#74efff',r=max(9,S(13));
     if(!nav.arrived){
@@ -327,7 +457,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
       }
     }
     const info=nav.arrived?'WP  ARRIVED':'WP  '+nav.course+'°   '+nav.nm+' NM'+(!compact&&nav.ete?'   '+nav.ete:'');
-    if(!compact||!m.warning&&!m.incoming)
+    if(!compact||!warning&&!m.incoming)
       text(info,mid,headingY+(headingTape?max(35,S(36)):23),max(13,S(16)),color);
   }
   if(m.prediction&&!f.grounded){
@@ -350,7 +480,8 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
   }
   if(m.drop&&!m.bomb&&m.button==='Release'){
     const {steer,seconds,window,aligned}=m.drop;
-    const y=bounds?max(H*.305,m.warning||m.incoming?warningY+44:headingY+(nav?60:40)):H*.305;
+    const row=warning||m.incoming?warningY+max(46,S(58)):status?storyY+max(42,S(51)):headingY+(nav?60:40);
+    const y=bounds||story?max(H*.305,row):H*.305;
     const col=m.ready?ink:amber,w=S(74),x=mid+w*clamp(steer,-2,2)*.5;
     path([mid-w,y,mid+w,y],col,1.2);
     for(const side of [-1,1])path([mid+side*w*.5,y-6,mid+side*w*.5,y+6],col,1.5);
@@ -358,36 +489,16 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     const cue=m.ready?'RELEASE   '+max(0,seconds+window).toFixed(1)+' S':!aligned?'ALIGN':seconds<0?'LATE':'IN   '+max(0,seconds-window).toFixed(1)+' S';
     text(cue,mid,y-S(26),font,col);
   }
-  if(m.id===8&&m.target&&m.station!=null&&m.index<gateStations.length){
-    // Draw the lateral edges of the real gate, including its vertical
-    // limit. Dissolve near the aircraft to keep the next turn visible.
-    const s=gateStations[m.index],distance=s-m.station;
-    const alongView=dir.set(0,0,-1).applyQuaternion(camera.quaternion);
-    const gate=direction(s,right);
-    if(distance>30&&distance<2300&&alongView.dot(gate)>.25){
-      c.save();
-      c.globalAlpha=clamp((distance-30)/200)*clamp((2300-distance)/680);
-      for(const sign of [-1,1]){
-        const edge=up.copy(m.target);
-        edge.x+=gate.z*sign*gateHalfWidth;edge.z-=gate.x*sign*gateHalfWidth;
-        const high=screen(edge.setY(m.target.y+89));
-        const notch=screen(edge.setY(m.target.y));
-        const low=screen(edge.setY(m.target.y-101));
-        if(temp.z>1)continue;
-        const len=clamp(13000/distance,6,16);
-        path([...high,...low], '#ffc16e94',3);
-        path([high[0]+sign*len,high[1],...high],amber,2);
-        path([notch[0],notch[1]-len*.68,notch[0]+len*.65*sign,notch[1],notch[0],notch[1]+len*.68],amber,2.4);
-      }
-      c.restore();
-    }
+  if(timedGate){
+    const distance=gateStations[m.index]-m.station;
     if(m.lead)target(m.lead,false);
     if(distance>340)target(m.target,true);
   }else if(m.target&&!f.grounded && (m.id!==4||f.agl>22)){
     if(m.lead)target(m.lead,false);
-    else if(m.id!==7&&m.path?.[m.index+1])target(m.path[m.index+1],false);
+    else if(m.id!==7&&m.id!==21&&m.id!==22&&m.path?.[m.index+1]&&(!story||m.target===m.path[m.index]))target(m.path[m.index+1],false);
     target(m.target,true);
   }else if(m.freeAim&&m.lead&&!f.grounded)target(m.lead,false);
+  if(status)caption(status,mid,storyY,max(14,S(17)),m.ready?ink:amber);
   if(m.sandbox&&!f.grounded){
     const stats=[];
     if(touch)stats.push(onlineWeapon||weaponLabel(m.loadout,m.air));
@@ -401,26 +512,21 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch){
     }
     if(!radio&&(!touch||!fault))
       text(stats.join('   '),mid,bounds?statusY:touch?H*.729:scoreY,max(12,S(15)));
-    if((m.incoming||m.threat>.18)&&!m.warning){
-      const y=warningY;
-      const alert=m.incoming?'MISSILE  ·  BANK + PULL 6 G':
-        m.threat>=1?'ENEMY LOCK  ·  BREAK HARD':'ENEMY LOCKING ON  '+Math.floor(m.threat*100)+'%';
-      box(mid,y,m.incoming?max(234,S(284)):max(205,S(256)),max(23,S(32)),danger);
-      text(alert,mid,y,max(14,S(17)),danger);
-    }
   }
   if(fault){
     const state=f.flameout?(f.relight>0?'AUTO RELIGHT':'ENGINE OUT'):f.damage>.002?'AIRFRAME  '+round(100*(1-f.damage))+'%':'HIGH LOAD';
     text(state,mid,bounds?clearY:min(H*.738,statusY-17),font,danger);
   }
-  if(m.warning==='LOW ALTITUDE'&&!small){
+  if(warning==='LOW ALTITUDE'&&!small){
     const x=W-rail-max(39,S(52)),y=cyTape-H*.193-max(17,S(26));
     box(x,y,max(92,S(120)),max(19,S(24)),amber);
     text('LOW ALTITUDE',x,y,max(12,S(15)),amber);
-  }else if(m.warning){
+  }else if(warning){
     const y=warningY;
-    box(mid,y,max(145,S(218)),max(25,S(34)),danger);
-    text(m.warning,mid,y,max(13,S(17)),danger);
+    const size=max(13,S(17));
+    const width=story||m.opposition?.run||m.sandbox?min(W-12,max(145,warning.length*size*.57+24)):max(145,S(218));
+    box(mid,y,width,max(25,S(34)),danger);
+    text(warning,mid,y,size,danger);
   }
   c.restore();
   if(input.drag)stickCue(c,input.drag);

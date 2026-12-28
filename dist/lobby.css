@@ -298,3 +298,8 @@ body.touchDevice:has(#orders:not([hidden]))>#patchNotice.inFlight{display:none}
 @media(max-width:520px){
   #matchMenu .ownerActions{grid-template-columns:1fr}
 }
+
+.contestStatus{margin-top:2px;padding:.4em .55em;background:#041524e8;color:#ffdf92;
+  font:600 clamp(12px,1vw,18px)/1.1 Cond,sans-serif;text-transform:uppercase;font-variant-numeric:tabular-nums}
+.contestStatus[data-control=blue]{color:#79d4ff}
+.contestStatus[data-control=red]{color:#ff8b7f}

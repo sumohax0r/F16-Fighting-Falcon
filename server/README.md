@@ -168,10 +168,10 @@ A paused match still counts as active during a server update. The host can resum
 
 Hold **E** for **1.25 seconds** while airborne to eject manually. Release early to cancel. A shootdown or severe breakup can also trigger automatic ejection. A manual ejection counts as one aircraft loss and awards no points. If the server already registered an enemy kill, the attacker keeps that point.
 
-At altitude you can steer in freefall until the parachute deploys automatically near the terrain. Low ejections trigger deployment as soon as the seat separates. Steer with **Left** and **Right** or **A** and **D**. Use **Up** to dive and **Down** to flare. Hold **Shift**, gamepad **LT** or the touch controls **Spread out** in freefall and **Airbrake** under the canopy to slow your descent. Level the canopy before landing on clear, flat ground or the flight deck. Avoid water, steep slopes, tall trees and structures. A passing jet or projectile can collapse the canopy without awarding a second kill.
+Steer the parachute with **Left** and **Right** or **A** and **D**. Use **Up** to dive and **Down** to flare. Hold **Shift**, gamepad **LT** or the **Airbrake** touch control to slow your glide and descent. Level the canopy before landing on clear, flat ground or the flight deck. Avoid water, steep slopes, tall trees and structures. A passing jet or projectile can collapse the canopy without awarding a second kill.
 
 - **Safe landing** activates the beacon and starts a **3-second** respawn timer.
-- **Cutaway** starts a **5-second** timer without activating the beacon. In freefall or under a fully open canopy, hold **X** or gamepad **B** for **1.25 seconds**. On touch, use **Hold to skip** in freefall or **Hold to cut** under the canopy. Releasing early or entering deployment cancels the hold.
+- **Cutaway** starts a **5-second** timer without activating the beacon. Once the canopy opens fully, hold **X**, gamepad **B** or **Hold to cut** on touch for **1.25 seconds**. Release early to cancel.
 - **Pilot loss** starts a **12-second** timer. This includes a failed landing or a crash without ejection. The server sets a descent deadline from the ejection altitude, allowing for a fully braked descent to sea level.
 - **Relaunch** puts Blue on the North Coast runway and Red on the carrier. Protection lasts up to 12 seconds after the first flight update. It ends early if the jet exceeds 75 m/s or starts retracting its gear.
 
@@ -195,7 +195,7 @@ Send `POST /multiplayer/pause` or `POST /multiplayer/resume` with the host's bea
 
 Team frames include `battle` (compact index 8) with base HP, point limit, bombs per pilot, airborne base strikes, winner and victory reason (`base` or `points`). Compact index 7 remains the victory flag. A base strike uses `POST /multiplayer/fire` with target `base:bomb` or `base:missile`. An optional fresh `pose` follows the same validation as a flight update. The server calculates impact from the accepted pose. Clients that omit recovery support keep the legacy five-second airborne respawn.
 
-During ejection, flight updates include `recovery: true`, `crashed: true` and a separate `rescue` pose. Compact actor index 18 carries `[status, pos, heading, bank, deploy, brake, flare, time, openAt, freefall, dive]` on current clients. Older clients can omit trailing fields. For AI pilots returning to service, index 19 holds the service phase. The client sends `cutting: true` in the rescue pose throughout a cutaway hold and repeats `status: "cut"` on completion until acknowledged. The room measures the hold independently and checks the deployment time, position, sequence and pilot life before starting the return timer.
+During ejection, flight updates include `recovery: true`, `crashed: true` and a separate `rescue` pose. Compact actor index 18 carries `[status, pos, heading, bank, deploy, brake, flare]`. The client sends `cutting: true` in the rescue pose throughout a cutaway hold and repeats `status: "cut"` on completion until acknowledged. The room measures the hold independently and checks the deployment time, position, sequence and pilot life before starting the return timer.
 
 Run the local tests from the project root with Node 24. Integration tests open loopback listeners.
 

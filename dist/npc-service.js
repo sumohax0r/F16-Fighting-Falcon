@@ -11,6 +11,18 @@ const radius=1370,final=2750,cruise=285,landing=74;
 const home=(x,z)=>hypot(x-carrier.x,z-carrier.z)<hypot(x-airport.x,z-airport.z)?carrier:airport;
 const cruiseCost=fuelFlow(.6,0)/cruise;
 const economySpeed=235,economyPower=.48;
+// Count only active pursuit. Switching targets or briefly losing contact
+// must not buy another full patrol. Offset a flight's returns so its wingmen
+// don't all break off together (90–114 s, or 27–34.2 km at high speed).
+function recall(a,dt,target){
+  if(!target)return '';
+  a.engagementTime+=dt;
+  a.engagementDistance+=a.speed*dt;
+  const seconds=90+((a.slot||0)*7)%25;
+  if(a.engagementTime>=seconds-1e-7)return 'time';
+  if(a.engagementDistance>=seconds*300-1e-5)return 'distance';
+  return '';
+}
 // A short horizontal trip can still need several turns to descend from
 // altitude. Include that distance and stagger reserve calls in a squadron.
 function reserve(a,x,y,z,field){
@@ -77,7 +89,7 @@ function inbound(a,s,ground,y,dt){
     if(!a.speed&&serviceAt(a)){a.servicePhase='refuel';s.wait=5}
     return;
   }
-  // An empty magazine with ample fuel warrants a fast dash between turns.
+  // A jet with ample fuel can make a fast dash between turns.
   // Allow room to brake before the next bank or the start of final.
   const straight=s.d>=s.first?s.second-s.d:0;
   const dash=straight>0&&a.fuel>875+cruiseCost*left;
@@ -147,7 +159,7 @@ function rejoin(a,x,y,z,ground,target,dt){
   x+=vx*step*cos(pitch);z+=vz*step*cos(pitch);
   pose(a,x,max(y+step*sin(pitch),ground(x,z)+145),z,heading,pitch,dt);
   if(range<3800&&(!target||abs(y-(target.y??target[1]))<4200)){
-    a.servicePhase='';a.sortie=null;
+    a.servicePhase='';a.sortie=null;a.burner=0;
   }
 }
 
@@ -167,11 +179,13 @@ function outboundBudget(a,target){
 export function stepNpcService(a,dt,ground,target){
   const p=a.pos,x=p.x??p[0],y=p.y??p[1],z=p.z??p[2];
   a.servicePhase??='';a.fuel??=coreFuel;a.gear??=0;
+  a.engagementTime??=0;a.engagementDistance??=0;a.serviceReason??='';
   if(!(dt>0)||a.servicePhase==='lost')return !!a.servicePhase;
   if(a.servicePhase==='refuel'){
     if(serviceAt(a)&&((a.sortie.wait-=dt)<=0)){
       a.fuel=coreFuel;
       if(a.ammo!=null)a.ammo=4;
+      a.engagementTime=a.engagementDistance=0;a.serviceReason='';
       // Stay parked if the contact has flown beyond this jet's radius.
       if(target&&outboundBudget(a,target))a.servicePhase='launch';
     }
@@ -199,7 +213,9 @@ export function stepNpcService(a,dt,ground,target){
   a.fuel=max(0,a.fuel-dt*fuelFlow(throttle,burner,g));
   if(fighting||rejoining){
     const field=home(x,z);
-    if(a.fuel<=reserve(a,x,y,z,field)||a.ammo===0)pattern(a,x,y,z,field);
+    const due=fighting?recall(a,dt,target):'';
+    const reason=a.ammo===0?'ammo':a.fuel<=reserve(a,x,y,z,field)?'fuel':due;
+    if(reason){a.serviceReason=reason;pattern(a,x,y,z,field)}
     else if(fighting)return false;
   }
   a.burner=fighting?0:burner;

@@ -1,7 +1,10 @@
 // Property damage operates on the existing district meshes. Keep only
 // index spans until impact, then save the affected triangles for replay.
 import * as T from './three.module.js';
+import {registerSolids} from './solids.js';
+import {districtGrid} from './district-solids.js';
 import {damageTrees,resetTrees,traceTrees} from './blowdown.js';
+import {collapse,fallProfile} from './collapse.js';
 import {airborne} from './airborne.js';
 const {abs,min,max,floor,sin,cos}=Math;
 let town;
@@ -34,8 +37,8 @@ export function traceScenery(a,b){
   const wall=traceBuildings(a,b);
   return traceTrees(a,wall||b)??wall;
 }
-function traceBuildings(a,b){
-  if(!town||min(a.y,b.y)>315)return null;
+export function traceBuildings(a,b){
+  if(!town||min(a.y,b.y)>town.ceiling)return null;
   const x=b.x-a.x,y=b.y-a.y,z=b.z-a.z;
   if(!Number.isFinite(x+y+z))return null;
   let i=floor(a.x/64),j=floor(a.z/64),nearest=Infinity,hit;
@@ -46,8 +49,9 @@ function traceBuildings(a,b){
   while(true){
     const cell=town.cells.get(i*65536+j);
     if(cell)for(const item of cell){
-      if(!item.parts||item.destroyed||min(a.y,b.y)>item.eaves+item.rise)continue;
-      const t=entry(item,a,x,y,z);
+      if(!item.parts||item.destroyed)continue;
+      let t=min(a.y,b.y)>item.eaves+item.rise?Infinity:entry(item,a,x,y,z);
+      if(item.crown)for(const cap of item.crown)t=min(t,entry(cap,a,x,y,z));
       if(t<nearest){nearest=t;hit=item}
     }
     if(min(tx,tz)>min(1,nearest))break;
@@ -61,6 +65,10 @@ function traceBuildings(a,b){
 
 function affected(b,p,radius){
   if(!b.parts||b.destroyed)return false;
+  if(b.crown)for(const cap of b.crown)if(inBlast(cap,p,radius))return true;
+  return inBlast(b,p,radius);
+}
+function inBlast(b,p,radius){
   const x=p.x-b.x,z=p.z-b.z;
   const u=abs(x*b.dx+z*b.dz),v=abs(z*b.dx-x*b.dz);
   const roof=b.eaves+b.rise*max(0,1-v/b.d);
@@ -75,6 +83,7 @@ function change(event,broken){
   let dirty=false;
   for(const b of event.hits){
     b.destroyed=broken;
+    b.onBreak?.(broken);
     if(b.light){
       b.lightY??=b.light[1];
       b.light[1]=broken?b.bottom:b.lightY;
@@ -114,7 +123,7 @@ export function damageScenery(p,radius=35,time=0,report){
   return trees+damageBuildings(p,radius,time,report);
 }
 function damageBuildings(p,radius,time,report){
-  if(!town||p.y-radius>315||!Number.isFinite(p.x+p.y+p.z+radius)||radius<0)return 0;
+  if(!town||p.y-radius>town.ceiling||!Number.isFinite(p.x+p.y+p.z+radius)||radius<0)return 0;
   const targets=new Set();
   for(let i=floor((p.x-radius)/64);i<=floor((p.x+radius)/64);i++)
     for(let j=floor((p.z-radius)/64);j<=floor((p.z+radius)/64);j++){
@@ -123,13 +132,21 @@ function damageBuildings(p,radius,time,report){
     }
   if(!targets.size)return 0;
   const hits=[...targets],batch=town.batch(),chunks=[];
-  for(const b of hits)wreck(batch,b,town.ground,p,chunks);
+  const targetsInBlast=hits.map(b=>{
+    const fall=b.kind==='car'||b.kind==='ship'||b.kind==='viaduct'||b.wreck?null:fallProfile(b,p,town.ground);
+    wreck(batch,b,town.ground,p,chunks,fall);
+    return {b,fall};
+  });
   const rubble=new T.Mesh(batch.geometry(),town.mat);
   rubble.name='Scorched lots';
-  const ash=smoke(hits,time);
+  const ash=smoke(targetsInBlast,time);
   town.parent.add(rubble,ash);
   airborne(ash);
   const event={hits,time,rubble,ash,applied:false,tumble:tumblingSlabs(rubble.geometry,chunks)};
+  event.collapse=collapse(rubble,targetsInBlast,town.mat);
+  const debris=districtGrid();
+  debris.add(rubble.geometry,chunks);
+  event.removeSolid=registerSolids('wreck',(a,b,r)=>event.applied?debris.hit(a,b,r):Infinity);
   town.history.push(event);
   change(event,true);
   if(report)for(const b of hits)report(b.kind);
@@ -142,6 +159,8 @@ export function resetScenery(){
   for(const event of town.history){
     change(event,false);
     town.parent.remove(event.rubble,event.ash);
+    event.removeSolid();
+    event.collapse?.release();
     event.rubble.geometry.dispose();
     event.ash.geometry.dispose();
     event.ash.material.dispose();
@@ -151,7 +170,12 @@ export function resetScenery(){
 
 export function connectDamage(cells,parent,ground,uniforms,common,batch,mat){
   resetScenery();
-  const state=town={cells,parent,ground,uniforms,common,batch,mat,history:[]};
+  let ceiling=0;
+  for(const cell of cells.values())for(const b of cell){
+    ceiling=max(ceiling,b.eaves+b.rise);
+    if(b.crown)for(const cap of b.crown)ceiling=max(ceiling,cap.eaves);
+  }
+  const state=town={cells,parent,ground,uniforms,common,batch,mat,ceiling,history:[]};
   uniforms.street.value.onUpdate=()=>{state.uploaded=true};
   return (camera,time)=>{
     for(const event of state.history){
@@ -159,6 +183,7 @@ export function connectDamage(cells,parent,ground,uniforms,common,batch,mat){
       change(event,age>=-1e-4);
       const d=event.rubble.geometry.boundingBox.distanceToPoint(camera.position);
       event.rubble.visible=event.applied&&d<4200;
+      event.collapse?.update(event.rubble.visible?age:-1);
       if(event.rubble.visible&&event.tumble)event.tumble(max(0,age));
       event.ash.visible=event.applied&&age<65&&d<7400;
       event.ash.material.uniforms.age.value=max(0,age);
@@ -168,10 +193,11 @@ export function connectDamage(cells,parent,ground,uniforms,common,batch,mat){
 
 // Orient broken slabs and blackened structural members in the original
 // lot frame. Scatter and tilt are seeded, including after a replay seek.
-function wreck(batch,b,ground,origin,chunks){
+function wreck(batch,b,ground,origin,chunks,fall){
+  if(b.wreck)return b.wreck(batch,b,ground,origin,chunks);
   let seed=(b.x*317+b.z*59)|0;
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  if(b.kind==='ship'){
+  if(b.kind==='ship'||b.kind==='viaduct'&&ground(b.x,b.z)<0){
     // The marina is at sea level. Leave low floating fragments between
     // the piers, without projecting a foundation onto the seabed.
     for(let i=0;i<12;i++){
@@ -219,10 +245,14 @@ function wreck(batch,b,ground,origin,chunks){
       const [x,y,z]=P(0,mound*.33,0);
       const bearing=Math.atan2(z-origin.z,x-origin.x)+.57*sin(3.9*i+u);
       const reach=min(12,b.w+b.d)*(beam?.39:.67+.26*sin(v));
-      const above=max(.8,b.eaves+.44*b.rise-y)*(.65+.28*cos(u));
+      // Tall facades shed chips at the strike, then kick out lower slabs
+      // when the crown reaches the plinth. Keep their arcs below the roof.
+      const startY=fall?min(b.eaves+.44*b.rise,origin.y,fall.base+38):b.eaves+.44*b.rise;
+      const above=max(.8,startY-y)*(.65+.28*cos(u));
+      const delay=fall?fall.delay+(i%12===0?fall.span*.69:.14*random()):0;
       const speed=beam?7.8:10+5*sin(1.7*v);
       const duration=(speed+Math.sqrt(speed*speed+19.62*above))/9.81;
-      chunks.push({start:3*start,end:3*batch.vertexCount,x,y,z,above,speed,duration,
+      chunks.push({start:3*start,end:3*batch.vertexCount,x,y,z,above,speed,duration,delay,
         dx:reach*cos(bearing),dz:reach*sin(bearing),bearing,spin:(beam?3.4:7.2)*cos(u)});
     }
   }
@@ -253,11 +283,12 @@ function tumblingSlabs(geometry,chunks){
     if(last===age)return;
     let dirty=false;
     for(const c of chunks){
-      if(age>=c.duration&&last>=c.duration)continue;
+      const t=age-(c.delay||0);
+      if(t>=c.duration&&last-(c.delay||0)>=c.duration)continue;
       dirty=true;
-      if(age>=c.duration){array.set(c.rest,c.start);continue}
-      const remaining=1-age/c.duration;
-      const lift=c.above+age*(c.speed-4.905*age);
+      if(t<0||t>=c.duration){array.set(c.rest,c.start);continue}
+      const remaining=1-t/c.duration;
+      const lift=c.above+t*(c.speed-4.905*t);
       matrix.makeRotationFromEuler(euler.set(c.spin*remaining,c.bearing*remaining,4.12*remaining));
       matrix.setPosition(c.x-c.dx*remaining,c.y+lift,c.z-c.dz*remaining);
       for(let k=0;k<c.rest.length;k+=3){
@@ -273,18 +304,30 @@ function tumblingSlabs(geometry,chunks){
 // One transparent draw per impact for all affected lots. The simulation
 // clock drives both lingering plumes and the initial outward dust cloud.
 function smoke(hits,time){
-  const pos=[],motion=[],uv=[],index=[];
+  const pos=[],motion=[],uv=[],index=[],timing=[];
   let seed=floor(time*1903);
   const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  for(const b of hits){
+  for(const {b,fall} of hits){
     const car=b.kind==='car',size=car?2:min(11,(b.w+b.d)*.63);
-    const y=b.kind==='ship'?0:b.kind==='boathouse'||b.kind==='tower'?b.bottom:town.ground(b.x,b.z);
-    for(let i=0;i<(car?7:19);i++){
+    const y=b.kind==='viaduct'?b.bottom:b.kind==='ship'?0:b.kind==='boathouse'||b.kind==='tower'?b.bottom:town.ground(b.x,b.z);
+    // Three separate fronts: impact, progressive floor failure and a
+    // heavier perimeter billow on landing. All use one particle draw.
+    const count=car?7:fall?Math.min(94,34+floor(fall.height*.22)):19;
+    for(let i=0;i<count;i++){
       const k=pos.length/3,s=(i+.34*rand())/(car?7:19),r=.64+.69*rand();
-      const x=b.x+(rand()-.5)*b.w,z=b.z+(rand()-.5)*b.d;
+      let x=b.x+(rand()-.5)*b.w,z=b.z+(rand()-.5)*b.d;
+      let h=y+size*.28,delay=0,dust=i<4?1:0;
+      if(fall&&i>=19){
+        const a=i*2.39996,f=(i-19)/(count-19);
+        const w=b.w*cos(a),d=b.d*sin(a);
+        x+=w*b.dx-d*b.dz;z+=d*b.dx+w*b.dz;
+        const q=f<.68?f+.14:.9+.12*rand();
+        h+=max(0,fall.height*(.62-q*q))*(f<.68?.46:0.);
+        delay=fall.delay+fall.span*q;dust=1;
+      }
       for(let j=0;j<4;j++){
-        pos.push(x,y+size*.28,z);
-        motion.push(s,size,r,i<4?1:0);
+        pos.push(x,h,z);timing.push(delay);
+        motion.push(s,size,r,dust);
         uv.push(j%2,j>>1);
       }
       index.push(k,k+1,k+2,k+1,k+3,k+2);
@@ -293,6 +336,7 @@ function smoke(hits,time){
   const geo=new T.BufferGeometry();
   geo.setIndex(index);
   geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+  geo.setAttribute('timing',new T.Float32BufferAttribute(timing,1));
   geo.setAttribute('motion',new T.Float32BufferAttribute(motion,4));
   geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   geo.computeBoundingSphere();geo.boundingSphere.radius+=193;
@@ -301,13 +345,14 @@ function smoke(hits,time){
     vertexShader:town.common+`
       uniform float age;
       attribute vec4 motion;
+      attribute float timing;
       varying vec2 q;
       varying vec4 plume;
       void main(){
         float dust=motion.w;
         float scale=motion.y;
         float t=fract(age*.067+motion.x);
-        float phase=mix(t,min(1.,age*.27),dust);
+        float phase=mix(t,min(1.,max(0.,age-timing)*.27),dust);
         float fade=smoothstep(0.,.12,phase)*(1.-smoothstep(.54,1.,phase));
         fade*=smoothstep(.0,.61,age)*(1.-smoothstep(26.,65.,age));
         if(dust<.5&&t>age*.067)fade=0.;

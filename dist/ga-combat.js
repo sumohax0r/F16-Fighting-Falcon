@@ -6,6 +6,8 @@ import {beginDamage,finishDamage,confirmedKill,flushDamage} from './ga-damage.js
 const sessions=new WeakMap();
 const weapons=new Map([
   ['missile','missile'],['missileLite','missile_lite'],['missileHeavy','missile_heavy'],['rocketPod','rocket_pod'],
+  ['missileSprint','missile_sprint'],['missileCruise','missile_cruise'],
+  ['bombLaser','bomb_laser'],['bombLaserHeavy','bomb_laser_heavy'],
   ['bomb','bomb'],['bombLite','bomb_lite'],['bombGlide','bomb_glide'],['bombHeavy','bomb_heavy'],['bombXL','bomb_xl']
 ]);
 const targets=new Map();
@@ -13,7 +15,7 @@ for(const [label,kinds] of Object.entries({
   aircraft:['air','aircraft'],drone:['drone'],ship:['ship'],radar:['radar'],
   car:['car','cart','tractor','truck'],train:['train'],tree:['tree'],bridge:['bridge'],
   building:['apartment','barn','boathouse','commercial','hangar','house','office',
-    'shop','silo','station','terminal','tower','warehouse','workshop'],
+    'shop','silo','station','terminal','tower','lighthouse','warehouse','workshop'],
   power_line:['power lines'],airfield_fixture:['gate','mast','sign','windsock'],
   parked_aircraft:['parked jet'],fuel_tank:['fuel tank'],cargo:['cargo'],terrain:['terrain'],water:['water']
 }))for(const kind of kinds)targets.set(kind,label);
@@ -87,6 +89,11 @@ export function combatEvent(m,event,frame){
   s.latest=event.id;
   const own=event.from===m.playerId;
   if(!own&&event.to!==m.playerId)return;
+  if(event.type==='baseCity'&&own){
+    emit(s,'weapon_impact',{weapon_type:event.kind==='bomb'?'bomb':'missile',aim_mode:'manual',target_type:'building'});
+    emit(s,'item_destroyed',{item_type:'building',items_destroyed:event.properties||1});
+    return;
+  }
   if(own&&['baseBomb','baseMissile','baseHit','baseMiss'].includes(event.type)){
     const weapon={weapon_type:event.kind==='bomb'?'bomb':'missile',aim_mode:'manual'};
     if(event.type==='baseHit'||event.type==='baseMiss'){

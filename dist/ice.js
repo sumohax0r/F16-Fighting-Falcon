@@ -37,14 +37,28 @@ const fragmentShader=`
     // A single narrow exhaust plume rolls out into the paired wing
     // vortices before the two cores spread back into diffuse cirrus.
     float roll=smoothstep(.024,.113,age)*(1.-smoothstep(.21,.54,age));
-    float tube=abs(core-(.245+.28*(a.b-.5)+.19*(b.r-.5)));
+    float radius=.245+.28*(a.b-.5)+.19*(b.r-.5);
+    float tube=abs(core-radius);
     float strands=1.-smoothstep(.017,.26,tube);
     float lace=.84*(a.g-.5)+.78*(b.a-.5)+.47*(b.b-.5);
     float density=clamp(.71+lace*(.58+age*1.24),0.,1.);
-    float alpha=mix(veil*veil,.31*veil*veil+.69*strands,roll)*s.w*density;
+    // Resolve the frozen exhaust spine, the two tight vortex centres
+    // and a peeling outer sheet. Fade narrow features below a pixel.
+    float detail=1.-smoothstep(.045,.21,fwidth(x));
+    float spine=(1.-smoothstep(.018,.155,core))*(1.-smoothstep(.012,.091,age));
+    float thread=(1.-smoothstep(.009,.071,tube))*roll;
+    float sheet=1.-smoothstep(.015,.105,abs(core-radius-.18-.21*(b.b-.5)));
+    sheet*=smoothstep(.07,.24,age)*(1.-smoothstep(.36,.82,age));
+    float profile=mix(veil*veil,.31*veil*veil+.69*strands,roll);
+    profile+=detail*(.21*spine+.22*thread+.18*sheet);
+    // Sublimation opens gaps first in dry pockets along the margins,
+    // leaving drifting fragments as the older wake disperses.
+    float dry=smoothstep(.09,.39,.5-b.g+.34*(.5-a.r)+.22*core);
+    float erosion=dry*smoothstep(.16,.73,age);
+    float alpha=min(1.,profile)*s.w*density*(1.-erosion);
     alpha*=1.-smoothstep(.76,1.,abs(u));
     if(alpha<.003)discard;
-    gl_FragColor=vec4(tint*(.89+.19*b.r+.15*strands*roll),alpha);
+    gl_FragColor=vec4(tint*(.89+.19*b.r+.15*strands*roll+.11*detail*(spine+thread)),alpha);
     #include <colorspace_fragment>
   }`;
 export function iceWake(scene,noise){
@@ -87,12 +101,12 @@ export function iceWake(scene,noise){
       if(input.replay&&input.trace)input.trace(f.time-lifetime,f.time,append);
     }
     if(!f.crashed)append(f,w);
-    mesh.visible=n>2&&active>f.time;
+    const t=f.time+(f.crashTime||0);
+    mesh.visible=n>2&&active>t;
     if(!mesh.visible)return;
     material.uniforms.nearPlane.value=camera.near;
     tint.copy(w.ambient).multiplyScalar(.64);
     tint.r+=w.sunlight.r*.51;tint.g+=w.sunlight.g*.51;tint.b+=w.sunlight.b*.51;
-    const t=f.time+(f.crashTime||0);
     let used=0;
     previous.copy(f.pos);
     for(let i=0;i<n;i++){
@@ -119,7 +133,8 @@ export function iceWake(scene,noise){
         p[index]=pt.x+side.x*offset;
         p[index+1]=pt.y+side.y*offset;
         p[index+2]=pt.z+side.z*offset;
-        st[j]=sign;st[j+1]=s.dist;st[j+2]=fraction;st[j+3]=i===n-1?0:alpha;
+        st[j]=sign;st[j+1]=s.dist;st[j+2]=fraction;
+        st[j+3]=i===n-1||(!i&&f.crashed)?0:alpha;
       }
     }
     geo.setDrawRange(0,Math.max(0,used-2)*3);

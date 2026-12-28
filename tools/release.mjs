@@ -3,6 +3,7 @@
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {embedHistory} from './release-history.mjs';
 import {validBuildId} from '../server/updates.mjs';
 
 const source=fileURLToPath(new URL('../',import.meta.url));
@@ -61,14 +62,24 @@ function withNotes(text,version,target,notes){
 
 export async function prepareRelease(args,{root=source,request=fetch}={}){
   const dryRun=args.includes('--dry-run');
-  const items=args.filter(arg=>arg!=='--dry-run').map(arg=>arg.trim());
+  const targets=args.filter(arg=>arg.startsWith('--target='));
+  if(targets.length>1)throw Error('Specify only one target version.');
+  const requested=targets[0]?.slice('--target='.length);
+  const items=args.filter(arg=>arg!=='--dry-run'&&!arg.startsWith('--target=')).map(arg=>arg.trim());
   if(!items.length||items.some(s=>!s||s.startsWith('--')||s.length>200||/[\p{Cc}\p{Zl}\p{Zp}]/u.test(s)))
     throw Error('Provide a brief changelog. Use one quoted line per change, up to 200 characters each.');
   const notes=[...new Set(items.map(s=>'- '+s))];
   const read=file=>readFileSync(join(root,file),'utf8');
   const manifest=read('package.json'),pkg=JSON.parse(manifest);
   const {build,version:live}=await liveVersion(pkg.homepage,request);
-  const target=nextPatch(live),local=pkg.version;
+  const next=nextPatch(live),local=pkg.version;
+  // An explicitly numbered Alpha may skip an unpublished patch. Keep
+  // automatic increments and the same live-build/retry guards otherwise.
+  const target=requested??next;
+  const series=live.slice(0,live.lastIndexOf('.')+1);
+  if(!target.startsWith(series)||!/^(0|[1-9]\d*)$/.test(target.slice(series.length))||
+      BigInt(target.slice(series.length))<BigInt(next.slice(series.length)))
+    throw Error('The target must be a higher patch in the live release series.');
   if(local!==live&&local!==target)throw Error('Checkout version must match '+live+' or its pending patch '+target+'.');
   const html=read('dist/index.html'),readme=read('README.md'),log=read('CHANGELOG.md');
   const label=/\[Alpha ([\d.]+)\]\(CHANGELOG\.md\)/g;
@@ -78,11 +89,12 @@ export async function prepareRelease(args,{root=source,request=fetch}={}){
     throw Error('Expected a dev checkout with matching package, homepage and README versions.');
 
   const change=part=>part.replace(local,target);
+  const updatedLog=withNotes(log,local,target,notes);
   const edits=[
     ['package.json',manifest,manifest.replace(field,change)],
-    ['dist/index.html',html,html.replace(badge,change)],
+    ['dist/index.html',html,embedHistory(html.replace(badge,change),updatedLog)],
     ['README.md',readme,readme.replace(label,change)],
-    ['CHANGELOG.md',log,withNotes(log,local,target,notes)]
+    ['CHANGELOG.md',log,updatedLog]
   ].filter(([,before,after])=>before!==after);
   if(!dryRun){
     const written=[];

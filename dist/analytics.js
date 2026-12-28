@@ -37,7 +37,7 @@ function allow(names,fields=''){
 }
 function values(key,choices){labels[key]=new Set(choices.split(' '))}
 const mission='mission_id game_mode ';
-const weapons='missile missile_lite missile_heavy rocket_pod bomb_lite bomb bomb_glide bomb_heavy bomb_xl';
+const weapons='missile missile_lite missile_heavy missile_sprint missile_cruise rocket_pod bomb_laser bomb_laser_heavy bomb_lite bomb bomb_glide bomb_heavy bomb_xl';
 allow('flight_start',mission+'location_id weather_id camera_view surface');
 allow('flight_progress',mission+'distance_miles nautical_miles flight_seconds afterburner_seconds airborne_seconds supersonic_seconds');
 allow('flight_end',mission+'end_reason peak_speed_mph peak_altitude_ft peak_mach peak_g takeoffs landings crashes respawns');
@@ -70,12 +70,12 @@ allow('feedback_submit','result');
 values('result','sent failed');
 allow('flight_result','mission_id won');
 allow('personal_best','mission_id seconds');
-values('menu','free_flight missions loadout settings graphics flight controls audio aircraft pause weather location mixer install');
+values('menu','free_flight story missions loadout settings graphics flight controls audio aircraft pause weather location mixer install');
 values('setting','theme menu_sound motion_blur enemies difficulty targets target_type stats native_resolution flight_limit adaptive_scenery adaptive_clouds touch '+
   'location weather volume music_volume lobby_music flight_music mute assist invert radio shake quality view hints fullscreen');
 values('preset','ultralight dogfight bombing_run long_range');
 values('rail','tip outer inner');
-values('store',weapons+' tank_lite tank tank_xl recon empty');
+values('store',weapons+' tank_lite tank tank_xl recon jammer empty');
 values('guide','keyboard mouse_touch gamepad');
 values('control','tilt_request joystick recenter');
 values('action','in out aircraft fit clear camera speed photo clean bookmark playback seek');
@@ -102,7 +102,7 @@ allow('room_round_end',room+' room_result round_seconds');
 allow('multiplayer_menu','room_action');
 allow('room_queue','queue_stage queue_reason queue_seconds');
 allow('room_error','room_action room_error_type');
-values('room_mode','coop teams');
+values('room_mode','coop teams dogfight hill');
 values('room_access','private public');
 values('room_role','host pilot');
 values('room_scenario','low high sea');

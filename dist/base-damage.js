@@ -14,7 +14,9 @@ const aprons=[
   [342,-1124,10,0],[338,225,12,.19],[-293,-330,9,.39],
   [344,791,11,.57],[-208,125,10,.78],[346,-410,13,.91],[0,12,26,.999]
 ];
-const smokeCount=13,faces=smokeCount+4;
+const smokeCount=13,coreCount=3,jetCount=6,cinderCount=12;
+const jetStart=smokeCount+coreCount,cinderStart=jetStart+jetCount;
+const faces=1+cinderStart+cinderCount;
 
 // One immutable instance stream per damaged base. The server clock drives
 // all ascent and turbulence. Each successive damage tier enables another
@@ -56,11 +58,41 @@ function fires(landscape,base,sites,volume){
           p.xz+=vec2(q.x,-q.y)*radius*vec2(1.32,2.4);
           v=modelViewMatrix*vec4(p,1.);
           effect=vec4(seed.x,-1.,0.,.84);
+        }else if(index>=${jetStart}.){
+          // Local fuel pockets at the edge of the pool. Cinders drift
+          // downwind out of these same pockets with the larger plume.
+          bool cinder=index>=${cinderStart}.;
+          float pocket=mod(index-${jetStart}.,${jetCount}.);
+          float a=seed.x+6.2831853*pocket/${jetCount}.;
+          vec2 radial=vec2(cos(a),sin(a));
+          float salt=seed.x+index*3.481;
+          float t=fract(salt+clock*((cinder?.48:1.26)+.23*sin(salt)));
+          float life=smoothstep(0.,.14,t)*(1.-smoothstep(.48,1.,t));
+          float rise=cinder?t*(6.4-3.9*t):.26+t*(.92+.32*cos(a));
+          vec2 wind=vec2(.27*site.w,-.15);
+          vec2 curl=vec2(sin(salt+5.*t),cos(salt));
+          p.xz+=radius*(radial*(.53+.13*sin(a*4.))+wind*rise*t+.12*t*curl);
+          p.y+=radius*rise;
+          v=modelViewMatrix*vec4(p,1.);
+          float lod=1.-smoothstep(80.,180.,-v.z/radius);
+          if(lod<=0.){gl_Position=vec4(2.,2.,2.,1.);return;}
+          float scale=radius*(cinder?.024:.36-.18*t);
+          if(cinder){
+            // Follow the projected velocity as the ember arcs over.
+            float lift=6.4-7.8*t;
+            vec2 drift=wind*(rise+t*lift)+.12*curl+.6*t*vec2(curl.y,-curl.x);
+            vec2 speed=(modelViewMatrix*vec4(drift.x,lift,drift.y,0.)).xy;
+            vec2 axis=length(speed)>.001?normalize(speed):vec2(0.,1.);
+            v.xy+=scale*(q.x*vec2(axis.y,-axis.x)+q.y*axis*(1.+.48*length(speed)));
+          }else{
+            v.xy+=q*scale*vec2(1.,1.78);
+          }
+          effect=vec4(salt+t*.55,cinder?2.:1.,t,life*lod*smoothstep(.1,.7,-v.z/radius));
         }else{
           bool flame=index>=${smokeCount}.;
           float salt=seed.x+index*4.967;
           float t=fract(clock*(flame?.93:.078)+seed.x+
-                        (flame?(index-${smokeCount}.)/3.:index/${smokeCount}.));
+                        (flame?(index-${smokeCount}.)/${coreCount}.:index/${smokeCount}.));
           float life=smoothstep(0.,.11,t)*(1.-smoothstep(.52,1.,t));
           float spread=t*(flame?.38:1.65);
           float rise=radius*t*(flame?2.15:26.);
@@ -87,7 +119,7 @@ function fires(landscape,base,sites,volume){
     fragmentShader:`
       precision highp sampler3D;
       uniform sampler3D volume;
-      uniform float fog;
+      uniform float fog,clock;
       uniform vec3 haze;
       varying vec2 q;
       varying vec4 effect;
@@ -96,18 +128,34 @@ function fires(landscape,base,sites,volume){
         float r=dot(q,q);
         if(r>=1.||effect.w<.003) discard;
         vec3 coord=vec3(q*.265,effect.x);
+        if(effect.y>.5&&effect.y<1.5){
+          // Draw fuel upward through the flame and pinch its upper edge.
+          coord.y-=effect.z*.48;
+          coord.x*=1.+.72*max(0.,q.y);
+        }
         vec3 roll=texture(volume,coord).rgb;
         float detail=texture(volume,coord*2.97+roll*.14).g;
         float shape=dot(roll,vec3(.66,.09,.22))+.37*detail;
         float density=smoothstep(.12,.75,shape-r*.71)*(1.-smoothstep(.6,1.,r));
         vec3 col;
         if(effect.y<-.5){
-          col=vec3(.017,.012,.009);
-          density=1.-smoothstep(.05,.79,r+.41*(.6-shape));
+          // Static blast scar with a jagged lip, radial spalling and
+          // glowing seams inside the carbonised pool. Only heat flickers.
+          float scar=length(q*vec2(1.,1.62))+.26*(.55-shape);
+          float lip=1.-smoothstep(.015,.087,abs(scar-.44));
+          float rays=sin(atan(q.y+.00001,q.x)*17.+detail*4.+effect.x);
+          float split=smoothstep(.89,1.,rays)*(1.-smoothstep(.42,.82,scar));
+          float hot=(1.-smoothstep(.12,.51,scar))*smoothstep(.51,.74,shape+.18*split);
+          col=vec3(.017,.012,.009)+vec3(.13,.104,.082)*lip*detail*(1.-split);
+          col+=vec3(1.84,.19,.009)*hot*(.81+.19*sin(effect.x+detail*8.+clock*5.));
+          density=max(split,1.-smoothstep(.05,.79,r+.41*(.6-shape)));
         }else if(effect.y<.5){
           col=vec3(.031,.029,.028)+vec3(.082,.088,.098)*(.58+.49*q.y+detail)*r;
           col+=vec3(2.,.27,.012)*(1.-smoothstep(.05,.27,effect.z))*density;
           density*=.82;
+        }else if(effect.y>1.5){
+          col=mix(vec3(5.,1.86,.27),vec3(.88,.074,.008),effect.z);
+          density=1.-smoothstep(.04,.87,r);
         }else{
           float heat=smoothstep(.29,.89,shape-.52*r-.26*effect.z);
           col=vec3(.96,.062,.008)+vec3(4.1,1.47,.24)*heat*heat;

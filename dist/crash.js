@@ -228,16 +228,35 @@ function patch(parent,uniforms,mode){
 }
 
 function fragments(parent){
-  // A buckled triangle of skin, folded along an off-centre rib.
+  // Torn skin, rolled seam and flanged stiffener share one instance transform.
+  const xyz=[],tones=[];
+  function face(a,b,c,value){
+    xyz.push(...a,...b,...c);
+    for(let i=0;i<3;i++)tones.push(value,value,value);
+  }
+  function strip(a,b,c,d,value){
+    face(a,b,c,value);face(a,c,d,value);
+  }
+  const a=[-1,0,-.58],b=[-.26,.34,-.92],c=[.98,.11,-.64],
+    d=[.34,-.12,.62],e=[-.73,.15,.96],f=[.05,-.34,.75];
+  face(a,c,b,.68);face(a,d,c,1);face(a,e,d,.85);face(e,f,d,.52);
+  // Exposed metal at the curled leading edge.
+  const lip=[-.26,.59,-.89];
+  strip(a,b,lip,[-.97,.14,-.56],1.88);
+  strip(b,c,[.93,.32,-.6],lip,1.55);
+  // Channel under the diagonal crease, twisted open at the fracture.
+  const left=[-.95,-.36,-.55],right=[.31,-.58,.63];
+  strip(a,d,right,left,.41);
+  strip(left,right,[.47,-.63,.51],[-.86,-.36,-.67],1.44);
+  // Two peeled tabs with a shear notch between them.
+  const notch=[.66,-.005,-.01];
+  face(c,notch,[1.08,.37,-.21],1.32);
+  face(notch,d,[.65,-.51,.43],.71);
   const src=new T.BufferGeometry();
-  src.setAttribute('position',new T.Float32BufferAttribute([
-    -1,0,-.58, -.26,.34,-.92, .98,.11,-.64,
-    -1,0,-.58, .98,.11,-.64, .34,-.12,.62,
-    -1,0,-.58, .34,-.12,.62, -.73,.15,.96,
-    -.73,.15,.96, .34,-.12,.62, .05,-.34,.75
-  ],3));
+  src.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+  src.setAttribute('color',new T.Float32BufferAttribute(tones,3));
   src.computeVertexNormals();
-  const material=new T.MeshStandardMaterial({color:0xffffff,metalness:.53,roughness:.41,side:T.DoubleSide});
+  const material=new T.MeshStandardMaterial({vertexColors:true,metalness:.53,roughness:.41,side:T.DoubleSide});
   const shards=new T.InstancedMesh(src,material,86);
   shards.name='spinning skin fragments';shards.frustumCulled=false;shards.instanceMatrix.setUsage(T.DynamicDrawUsage);
   const palette=[0x242521,0x626769,0x8c9397,0x29211b,0x413730,0x3c4b53];
@@ -256,7 +275,7 @@ export function createCrash(scene){
   const glare=sheet(fx,'firelight',16,puffVertex,glowFragment,uni,16,true);
   const streaks=sheet(fx,'splash and embers',540,streakVertex,streakFragment,uni,17);
   const q=new T.Quaternion(),pose=new T.Object3D();
-  const groundTilt=new T.Quaternion(),surfaceNormal=position();
+  const groundTilt=new T.Quaternion(),surfaceNormal=position(),restRotation=new T.Quaternion();
   const p=position(),v=position(),focus=position(),center=position(),trail=position();
   const pieces=[],flares=[],wisps=[];
   let sequence;
@@ -545,25 +564,48 @@ export function createCrash(scene){
       if(!s.air)glare.emit(p,.16+.038*sin(29*t),r*.47,r*.32,0,0,0,1.21,.29,.062);
     }
     let active=0;
-    for(const part of pieces){
+    for(let index=0;index<pieces.length;index++){
+      const part=pieces[index];
       const age=t-part.start;
       if(age<0)continue;
       const d=drag(age,part.dragK);
       p.copy(part.origin).addScaledVector(part.velocity,d);
       p.y-=4.905*age*age;
       const floorY=baseAt(p.x,p.z);
-      let spinTime=age;
+      let spinTime=age,settle=0;
       if(p.y<floorY){
         if(s.water)continue;
-        const fall=max(0,(floorY-p.y)*.02);
-        p.y=floorY+part.size*.16+abs(sin(fall*19))*part.size*exp(-fall*5);
+        const penetration=floorY-p.y;
+        const fall=penetration/max(2,9.81*age-part.velocity.y*exp(-age*part.dragK));
+        settle=smooth(fall*2.5);
+        p.y=floorY+part.size*(.28+abs(sin(fall*19))*exp(-fall*5));
         spinTime-=fall;
+        if(s.blast&&part.size>.38&&fall<.16){
+          // Sparks fan out as the spar makes its first ground contact.
+          for(let j=-1;j<=1;j++){
+            const angle=part.spin+j*.87;
+            streaks.emit(p,1-fall/.16,8*cos(angle),4-18*fall,8*sin(angle),.029,.022,4,1.45,.16);
+          }
+        }
       }
       pose.position.copy(p);
       pose.quaternion.setFromAxisAngle(part.axis,spinTime*part.spin);
+      if(settle>0){
+        restRotation.setFromAxisAngle(up,part.spin);
+        if(part.size>.38){
+          aimAtSurface(q,p.x,p.z);
+          restRotation.premultiply(q);
+        }
+        pose.quaternion.slerp(restRotation,settle);
+      }
       pose.scale.set(part.size,part.size*.45,part.size*part.scale);
       pose.updateMatrix();shards.setMatrixAt(active++,pose.matrix);
       if(s.blast&&age<1.88&&part.size>.38){
+        // Residual fuel burns at the peeled tab, then gutters out on landing.
+        trail.set(.65,-.51,.43).applyMatrix4(pose.matrix);
+        const flame=part.size*(.67+.12*sin(31*age+index));
+        fire.emit(trail,(1-settle)*clamp(1.6-age)*.88,flame,flame*1.68,
+          part.spin+age,0,3,age*.6,index,.79-.32*age);
         // Fuel-smudged trails follow the individual tumbling panels.
         for(let j=1;j<=4;j++){
           const d=age-j*.059;

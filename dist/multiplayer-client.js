@@ -8,7 +8,7 @@ export const respawnTimes=[0,3,5,10,15,30,60,120];
 
 // Decode the opt-in compact-1 layout from server/frames.mjs. All numbers
 // and vectors use the original JSON precision and no previous frame.
-export function unpackFrame([match,time,blue,red,rows,rounds,log,won,battle]){
+export function unpackFrame([match,time,blue,red,rows,rounds,log,won,battle,contest,cityDamage]){
   const idAt=ref=>typeof ref==='number'?rows[ref][0]:ref;
   const actors=rows.map(([id,name,flags,pos,rot,speed,burner,gear,life,respawn,target,lock,cooldown,kills,deaths,ammo,service,refills,rescue,servicePhase])=>({
     id,name,team:flags&1?'red':'blue',npc:!!(flags&2),pos,rot,speed,burner,gear,
@@ -16,16 +16,19 @@ export function unpackFrame([match,time,blue,red,rows,rounds,log,won,battle]){
     ...(ammo==null?{}:{ammo,service,refills}),
     ...(servicePhase?{servicePhase}:{}),
     ...(flags&8?{relaunch:true}:{}),
+    ...(flags>>4?{grace:flags>>4}:{}),
     ...(rescue?{rescue:{status:rescue[0],pos:rescue[1],heading:rescue[2],bank:rescue[3],deploy:rescue[4],
       ...(rescue.length>5&&{brake:rescue[5],flare:rescue[6]}),
       ...(rescue.length>7&&{time:rescue[7],freefall:rescue[9],dive:rescue[10],openAt:rescue[8]})}}:{})
   }));
   const shots=rounds.map(([id,from,to,pos,rot])=>({id,from:idAt(from),to:idAt(to),pos,rot}));
-  const events=log.map(([id,time,type,from,to,pos,kind,roundId])=>({id,time,type,from:idAt(from),to:idAt(to),pos,
-    ...(kind?{kind,roundId}:{})}));
+  const events=log.map(([id,time,type,from,to,pos,kind,roundId,properties])=>({id,time,type,from:idAt(from),to:idAt(to),pos,
+    ...(kind?{kind,roundId}:{}),...(properties?{properties}:{})}));
   const frame={match,time,actors,shots,events,scores:{blue,red}};
   if(won===true)frame.won=true;
   if(battle)frame.battle=battle;
+  if(contest)frame.contest=contest;
+  if(cityDamage)frame.cityDamage=cityDamage;
   return frame;
 }
 
@@ -50,14 +53,22 @@ function interpolate(a,b,t){
 const tidy=text=>text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
 export const playerBuild=globalThis.document?.querySelector?.('meta[name="falcon-build"]')?.content||'dev';
 const admissions=new Set(['create','join','claim','start']);
+// Room frames normally arrive every 100 ms. Stop aiming well before the
+// server's two-second inactive cutoff, even when uploads still succeed.
+const staleMs=750;
 export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=()=>{},onError=()=>{},onExit=()=>{},base='/multiplayer/'}={}){
   const root=base.replace(/\/*$/,'/');
   let session=null,pending=null;
   const net={id:null,pin:null,room:null,frame:null,queue:null,messages:[],
+    get reconnecting(){
+      return !!session&&net.room?.phase==='playing'&&!net.room.paused&&!net.frame?.won&&
+        (session.offline||session.resuming||performance.now()-session.received>=staleMs);
+    },
+    recovery:0,
     list:async()=> (await request('list')).rooms,
     create(name,{aiCount=defaultAI.aiCount,aiRespawn=defaultAI.aiRespawn,difficulty=defaultAI.difficulty,...options}={}){
       const room={separation:defaultSeparation,...options,name};
-      if(room.mode!=='teams')Object.assign(room,{aiCount,aiRespawn,difficulty});
+      if(!room.mode||room.mode==='coop')Object.assign(room,{aiCount,aiRespawn,difficulty});
       return enter('create',room);
     },
     join:(name,code,pin='')=>enter('join',{name,code:code.trim().toUpperCase(),pin}),
@@ -73,6 +84,7 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
     // for the next state interval can move the plane an entire deck width.
     async fire(target,f){
       if(net.room?.paused)throw Object.assign(new Error('The match is paused'),{status:409});
+      if(!net.frame||net.reconnecting)throw Object.assign(new Error('Waiting for live targets'),{status:409});
       return command('fire',{target,life:me()?.life,
         ...(f&&session?{pose:flightPose(f,target,null,true)}:{})});
     },
@@ -139,11 +151,12 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
     const frame=message.compact?unpackFrame(message.compact):message.frame;
     if(room&&(!net.room||room.version>net.room.version)){
       if(room.phase!==net.room?.phase||room.match!==net.room.match){
-        s.previous=net.frame=null;s.sent=-Infinity;s.resuming=false;
+        s.previous=net.frame=null;s.sent=-Infinity;s.resuming=false;s.received=performance.now();
       }else if(!!room.paused!==!!net.room.paused){
         // Server time stops, but performance.now keeps advancing. Drop the
         // blend underway and let the first live pose replace the still.
         s.previous=null;s.sent=-Infinity;s.resuming=!room.paused;
+        s.received=performance.now();
       }
       net.pin=room.admin===net.id?pin??null:null;
       const previous=team();
@@ -156,7 +169,10 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
     if(frame&&frame.match===net.room?.match&&net.room.phase==='playing'&&
        (!net.frame||frame.time>net.frame.time||
         frame.time===net.frame.time&&!net.frame.won&&(frame.won||net.room.paused))){
-      s.previous=net.room.paused||s.resuming?null:net.frame;
+      const snap=net.reconnecting;
+      if(snap)net.recovery++;
+      s.previous=net.room.paused||snap?null:net.frame;
+      s.offline=false;
       s.resuming=false;s.received=performance.now();net.frame=frame;
       onFrame(frame);
     }
@@ -164,6 +180,16 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
   async function listen(s){
     let delay=300;
     while(session===s){
+      s.abort=new AbortController();
+      const opened=performance.now();
+      let lastData=opened;
+      // A half-open fetch may never finish. Pauses and lobbies have only
+      // five-second heartbeats, so watch bytes instead of simulation time.
+      const watchdog=setInterval(()=>{
+        const now=performance.now();
+        const playing=net.room?.phase==='playing'&&!net.room.paused&&!net.frame?.won;
+        if(now-lastData>12000||playing&&now-Math.max(s.received,opened)>2000)s.abort.abort();
+      },500);
       try{
         const response=await request('stream',null,s,true);
         const reader=response.body.getReader(),decoder=new TextDecoder();
@@ -171,6 +197,7 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
         while(session===s){
           const {done,value}=await reader.read();
           if(done)break;
+          lastData=performance.now();
           pending+=decoder.decode(value,{stream:true});
           let i;
           while((i=pending.indexOf('\n'))>=0){
@@ -183,8 +210,9 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
         if(error.status===401||error.status===404){
           clear(s,'disconnected',error.status);onError(new Error('Disconnected from the room. Join again.'));return;
         }
-      }
+      }finally{clearInterval(watchdog)}
       if(session!==s)return;
+      s.offline=true;
       await new Promise(resolve=>setTimeout(resolve,delay));
       delay=Math.min(delay*2,3500);
     }
@@ -302,6 +330,7 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
     return start?{...start,pos:[...start.pos]}:null;
   }
   function sample(){
+    if(net.reconnecting)return null;
     const b=net.frame,a=session?.previous;
     if(!a||!b||net.room?.paused)return b;
     const t=Math.min(1,(performance.now()-session.received)/Math.max(1,1000*(b.time-a.time)));

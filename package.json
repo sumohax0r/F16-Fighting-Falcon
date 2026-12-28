@@ -1,8 +1,8 @@
 {
   "name": "f-16-fighting-falcon",
-  "version": "0.1.3",
+  "version": "0.1.5",
   "private": true,
-  "description": "A browser-based F-16 flight game with a ten-mission campaign, free flight and multiplayer for up to ten pilots.",
+  "description": "A browser-based F-16 flight game with a 15-chapter story, repeatable missions, free flight and multiplayer for up to ten pilots.",
   "license": "MIT",
   "type": "module",
   "engines": {

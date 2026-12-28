@@ -101,6 +101,7 @@ test('a rushed first drop misses, leaves a physical impact and can be recovered 
     }
   }
   assert.ok(missed);
+  assert.ok(f.time<330);
   assert.ok(!f.failure,f.failure);
   assert.ok(m.done,m.text);
   assert.equal(s.passes,2);
@@ -162,4 +163,59 @@ test('the mountain emplacement loads on demand, reflects damage and is reusable 
   update(sortie(0));assert.equal(group.visible,false);
   update(sortie(11));assert.equal(group.position.y,height);
   assert.equal(scene.children.length,1);
+});
+
+for(const lead of [1.65,.3])test('Blind Spot queues a single command '+lead+' s before green and drops on a real solution',()=>{
+  const {f,m,s}=mission(9),dt=1/30;
+  let pressed=false,queued=false;
+  for(let i=0;i<240/dt&&!m.done&&!f.failure;i++){
+    const u=s.optics?strikeControls(f,m,slew(s),dt):steer(f,m);
+    if(!pressed&&s.canQueue&&s.releaseIn-s.window<=lead){
+      assert.equal(m.ready,false);
+      pressed=m.action=true;
+    }
+    advance(f,m,u,dt);
+    if(s.queued){
+      queued=true;
+      assert.equal(m.shots,0);
+    }
+  }
+  assert.ok(pressed&&queued);
+  assert.ok(m.done,f.failure||m.text);
+  assert.equal(m.shots,1);
+  assert.equal(s.hits,1);
+  assert.ok(s.precision>.65);
+});
+
+test('leaving the sensor cancels a queued drop, and a late press keeps both bombs for the shorter retry',()=>{
+  const {f,m,s}=mission(9),dt=1/30;
+  let warned=false,cancelled=false,late=false,green=0,minimum=Infinity;
+  for(let i=0;i<300/dt&&!m.done&&!f.failure;i++){
+    if(s.passes===1&&s.queued){
+      toggleStrikeView(m);
+      cancelled=true;
+    }else if(s.pilotView)toggleStrikeView(m);
+    const u=s.optics?strikeControls(f,m,slew(s),dt):steer(f,m);
+    if(s.passes===1&&!warned&&s.releaseIn<=2.5)warned=m.action=true;
+    else if(warned&&!cancelled&&!s.canQueue)assert.equal(m.button,'Override');
+    if(s.canQueue&&!cancelled){
+      assert.ok(warned);
+      assert.equal(m.button,'Release');
+      m.action=true;
+    }
+    if(s.passes===1&&m.ready&&!green)green=f.time;
+    if(green&&f.time-green>=.8&&!late){
+      assert.equal(m.text,'Release window closed');
+      late=m.action=true;
+    }
+    if(s.passes===2&&m.ready)m.action=true;
+    advance(f,m,u,dt);
+    if(s.passes===1)assert.equal(m.loadout.bombs,2);
+    minimum=Math.min(minimum,f.agl);
+  }
+  assert.ok(cancelled&&late);
+  assert.ok(m.done,f.failure||m.text);
+  assert.ok(minimum>100);
+  assert.equal(m.shots,1);
+  assert.equal(s.passes,2);
 });

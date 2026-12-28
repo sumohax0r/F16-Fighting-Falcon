@@ -2,11 +2,17 @@
 // launches, contacts, scoring and life transitions. Units match Flight.
 import {readFileSync} from 'node:fs';
 import {gunzipSync} from 'node:zlib';
+import {gradeRoutes} from '../dist/regional-roads.js';
+import {gradeCities,trafficHeight} from '../dist/skyline-plan.js';
 import {serviceAt,airport,carrier,gearY,onDeck} from '../dist/airfields.js';
 import {difficultyTier,duelSkill,hostileTrack} from '../dist/difficulty.js';
+import {advanceLock} from '../dist/seeker.js';
 import {stepNpcService} from '../dist/npc-service.js';
 import {cutDelay,beaconDelay,lossDelay,cutHoldSeconds,seatSeconds,deploySeconds,fallScale,fastestFallTime,maxDescentSeconds} from '../dist/rescue-limits.js';
+import {AirContest} from './air-contest.mjs';
+import {limits,reloadTime,returnGrace} from '../dist/air-contest.js';
 import {BaseBattle} from './base-battle.mjs';
+import {CityStrikes} from './city-strikes.mjs';
 const magazine=4,serviceSeconds=5;
 
 const {abs,atan2,cos,floor,hypot,max,min,round,sin}=Math;
@@ -92,6 +98,8 @@ export function relief(file){
     if(z===2448)runway=row[1688];
   }
   if(runway!==35||![0,1,4].includes((bytes.length-cursor)/1048576))throw new Error('Incomplete terrain survey');
+  gradeCities(terrain,1024,100,402,612);
+  gradeRoutes(terrain,1024,100,402,612);
   return (x,z)=>terrain[((floor(z/100)+612)&1023)*1024+((floor(x/100)+402)&1023)];
 }
 
@@ -136,8 +144,10 @@ function breakTurn(s,b,offset){
 }
 export class Match{
   constructor(room,ground){
-    this.match=room.match;this.ground=ground;this.time=0;
+    this.match=room.match;this.ground=ground;
+    this.trafficFloor=(x,z)=>trafficHeight(x,z,ground(x,z));this.time=0;
     this.actors=new Map();this.events=[];this.shots=[];this.serial=0;
+    this.cityStrikes=new CityStrikes();
     this.descending=new Set();
     this.won=false;this.paused=false;
     this.tier=difficultyTier(room.difficulty);
@@ -145,6 +155,7 @@ export class Match{
     this.aiLockSeconds=2.4*this.skill.fireDelay;
     this.aiRespawn=aiRespawns.includes(room.aiRespawn)?room.aiRespawn:5;
     this.scores={blue:0,red:0};
+    this.contest=Object.hasOwn(limits,room.mode)?new AirContest(room.mode,scenarios[room.scenario]):null;
     this.battle=room.mode==='teams'?new BaseBattle():null;
     const [x,y,z]=scenarios[room.scenario],group={blue:0,red:0};
     const add=(id,name,team,npc=false)=>{
@@ -174,11 +185,12 @@ export class Match{
   }
   reset(a){
     if(!a.npc)Object.assign(a,{ammo:magazine,service:0,refills:0,base:null});
-    else Object.assign(a,{ammo:magazine,fuel:undefined,servicePhase:'',sortie:null,pitch:0});
+    else Object.assign(a,{ammo:magazine,fuel:undefined,servicePhase:'',sortie:null,pitch:0,
+      engagementTime:0,engagementDistance:0,serviceReason:''});
     if(this.battle)a.bombs=2;
     a.warning=null;a.breakAt=-Infinity;a.lastIncoming=-Infinity;a.interceptor=null;
     this.descending.delete(a);
-    const relaunch=!!(a.recovery&&a.life),heading=relaunch?0:a.spawn.hdg*Math.PI/180;
+    const relaunch=!!(!this.contest&&a.recovery&&a.life),heading=relaunch?0:a.spawn.hdg*Math.PI/180;
     Object.assign(a,{relaunch,canopy:null,protectedUntil:0,pos:relaunch?launchPoint(a):[...a.spawn.pos],
       heading,rot:attitude(heading),speed:relaunch?0:a.spawn.speed,
       life:a.life+1,alive:true,respawn:0,gear:relaunch?1:0,burner:0,target:null,designated:null,
@@ -195,16 +207,22 @@ export class Match{
     this.events.push({id:++this.serial,time:this.time,type,from,to,pos:rounded(pos)});
   }
   down(victim,attacker=null){
-    if(!victim.alive||(this.battle&&this.won))return;
+    if(!victim.alive||((this.battle||this.contest)&&this.won))return;
     // Voluntary bailouts cost one aircraft. Only an opposing pilot can
     // receive kill credit, and only for the first loss of this life.
     if(attacker?.team===victim.team)attacker=null;
     victim.alive=false;victim.deaths++;victim.respawn=victim.npc?this.aiRespawn:victim.recovery?lossDelay:5;
     victim.downAt=this.time;
     victim.lock=0;victim.target=null;
-    if(attacker){attacker.kills++;this.scores[attacker.team]++}
+    // Hits resolve after the lock pass. Never publish a ready lock on
+    // an aircraft that was destroyed later in the same tick.
+    for(const a of this.actors.values())if(a.target===victim.id){a.target=null;a.lock=0}
+    if(attacker){
+      attacker.kills++;
+      if(this.contest?.mode!=='hill')this.scores[attacker.team]++;
+    }
     this.event(attacker?'kill':'crash',attacker?.id??victim.id,victim.id,victim.pos);
-    if(attacker)this.battle?.finish(this,attacker.team);
+    if(attacker)(this.battle||this.contest)?.finish(this,attacker.team);
     if(victim.npc&&!this.aiRespawn){
       for(const a of this.actors.values())if(a.npc&&a.alive)return;
       this.won=true;
@@ -292,7 +310,7 @@ export class Match{
     // gap between updates (including an interrupted connection), but keep
     // only a small jitter allowance after each accepted packet. An idle
     // pilot cannot bank excess distance by sending stationary updates.
-    if((this.battle&&this.won)||b.life!==a.life||b.seq<=a.seq)return true;
+    if(((this.battle||this.contest)&&this.won)||b.life!==a.life||b.seq<=a.seq)return true;
     if(!a.alive){
       a.seq=b.seq;
       if(b.rescue)this.recover(a,b.rescue);
@@ -319,10 +337,11 @@ export class Match{
     if(a.updated===null){
       a.npcReadyAt=this.time+awareness;
       if(a.relaunch)a.protectedUntil=this.time+12;
+      else if(this.contest&&a.life>1)a.protectedUntil=this.time+returnGrace;
     }
     a.relaunch=false;
     if(b.recovery||b.rescue)a.recovery=true;
-    if(a.protectedUntil&&(b.speed>75||b.gear<.95))a.protectedUntil=0;
+    if(!this.contest&&a.protectedUntil&&(b.speed>75||b.gear<.95))a.protectedUntil=0;
     if(a.updated!==null&&this.time-a.updated<.5)this.sweep(a.pos,b.pos,7);
     a.credit=min(160,a.credit-travelled);a.seq=b.seq;a.updated=this.time;
     a.pos=b.pos;a.rot=unit(b.rot);a.speed=b.speed;a.gear=b.gear;a.burner=b.burner;
@@ -351,7 +370,7 @@ export class Match{
       if(d<best){best=d;target=other}
     }
     const previous=this.descending.size?[...a.pos]:null;
-    if(stepNpcService(a,dt,this.ground,target?.pos)){
+    if(stepNpcService(a,dt,this.trafficFloor,target?.pos)){
       a.lock=0;a.target=null;a.warning=null;a.breakAt=-Infinity;
       a.rot=attitude(a.heading,a.pitch,-atan2(a.turn*a.speed,9.81));
       if(previous)this.sweep(previous,a.pos,7);
@@ -391,19 +410,19 @@ export class Match{
     let goal=max(200,q[1]+74*sin(this.time*.6)/skill.aim);
     for(let i=1;i<=13;i++){
       const ahead=i*85;
-      goal=max(goal,this.ground(p[0]+dx*ahead,p[2]+dz*ahead)+175);
+      goal=max(goal,this.trafficFloor(p[0]+dx*ahead,p[2]+dz*ahead)+175);
     }
     const pitch=clamp(atan2(goal-p[1],max(530,best*.62)),-.37,.65);
     a.pitch=pitch;
     p[0]+=dx*step*cos(pitch);p[2]+=dz*step*cos(pitch);
-    p[1]=max(this.ground(p[0],p[2])+135,p[1]+step*sin(pitch));
+    p[1]=max(this.trafficFloor(p[0],p[2])+135,p[1]+step*sin(pitch));
     if(previous)this.sweep(previous,p,7);
     a.rot=attitude(a.heading,pitch,-atan2(a.turn*a.speed,9.81));
   }
   track(a,dt){
     // Reacquire during the final part of reload. This preserves the firing
     // cadence without advertising a firm lock several seconds too early.
-    const seconds=a.npc?this.aiLockSeconds:!this.battle&&this.tier===0?.65:.85;
+    const seconds=a.npc?this.aiLockSeconds:!this.battle&&!this.contest&&this.tier===0?.65:.85;
     if(!a.ammo||(a.npc?a.servicePhase||a.cooldown>=seconds:a.base)){a.target=null;a.lock=0;return}
     const f=direction(a.rot);
     let target=null,best=-Infinity;
@@ -439,14 +458,20 @@ export class Match{
       }
       if(a.lock+dt/seconds>.3)target.interceptor=a;
     }
-    a.lock=min(1,a.lock+dt/seconds);
-    if(target.npc&&before<.4&&a.lock>=.4&&(!target.warning||this.time-target.warning.time>4))
+    a.lock=advanceLock(a.lock,dt,true,seconds);
+    if(target.npc&&!target.servicePhase&&before<.4&&a.lock>=.4&&(!target.warning||this.time-target.warning.time>4))
       target.warning={time:this.time,side:Math.sign(target.turn)||1};
     if(a.npc&&a.lock===1&&!a.cooldown)this.fire(a.id,target.id,a.life);
   }
   fire(id,to,life,pose){
     if(this.paused)return false;
     const a=this.actors.get(id),b=this.actors.get(to);
+    // An explicit choice to rejoin early cannot double as a launch.
+    if(this.contest&&to==='contest:engage'){
+      if(this.won||!a?.alive||a.life!==life||a.updated===null||this.time-a.updated>=2)return false;
+      a.protectedUntil=0;
+      return true;
+    }
     if(this.battle&&(to==='base:bomb'||to==='base:missile')){
       // A single network interval can shift a release by half the deck's
       // width. A fresh pose follows the same sequence and movement checks
@@ -461,7 +486,7 @@ export class Match{
     if(!a.npc)this.track(a,0);
     if(a.target!==to||!a.ammo||a.base)return false;
     a.ammo--;
-    a.cooldown=a.npc?6*this.skill.fireDelay:3;a.lock=0;
+    a.cooldown=a.npc?6*this.skill.fireDelay:this.contest&&!a.ammo?reloadTime:3;a.lock=0;
     const range=dist(a.pos,b.pos),duration=clamp(range/1550,1.15,3.4);
     const axis=unit(b.pos.map((x,i)=>x-a.pos[i]));
     const course=direction(b.rot);
@@ -492,6 +517,12 @@ export class Match{
     const {pointing,crossing:drift,turn}=s.seeker??versusPilot;
     const aim=b.pos.map((x,i)=>x+pointing*t*s.lead[i]-drift*crossing[i]-turn*(.48*offset[i]+.6*s.decoy[i]));
     const p=s.origin.map((x,i)=>x+(aim[i]-x)*t);
+    const wall=this.cityStrikes.strike(s.pos,p,this.time);
+    if(wall){
+      this.sweep(s.pos,wall,5);
+      this.event('miss',s.from,b.id,wall);
+      return false;
+    }
     const [dx,dy,dz]=p.map((x,i)=>x-s.pos[i]);
     this.sweep(s.pos,p,5);
     s.rot=attitude(atan2(dx,-dz),atan2(dy,hypot(dx,dz)));s.pos=p;
@@ -503,7 +534,7 @@ export class Match{
     return false;
   }
   step(dt){
-    if(this.paused||this.battle&&this.won)return;
+    if(this.paused||(this.battle||this.contest)&&this.won)return;
     this.time+=dt;
     for(const a of this.actors.values()){
       if(!a.alive){
@@ -522,6 +553,7 @@ export class Match{
       a.credit=min(a.credit+dt*830,16*830);
       a.cooldown=max(0,a.cooldown-dt);
       if(a.npc)this.fly(a,dt);
+      if(this.contest&&!a.ammo&&!a.cooldown)a.ammo=magazine;
       this.track(a,dt);
     }
     // A final hit may end the match partway through this list. Discard
@@ -529,6 +561,7 @@ export class Match{
     const airborne=this.shots.filter(s=>this.advance(s,dt));
     if(!this.won)this.shots=airborne;
     this.battle?.step(this,dt,attitude);
+    this.contest?.step(this,dt);
     while(this.events.length&&this.events[0].time<this.time-5)this.events.shift();
   }
   frame(){
@@ -536,6 +569,8 @@ export class Match{
       id:a.id,name:a.name,team:a.team,npc:a.npc,pos:rounded(a.pos,a.relaunch?100:10),rot:rounded(a.rot,10000),
       speed:a.npc?sec(a.speed):a.speed,burner:sec(a.burner),gear:sec(a.gear),alive:a.alive,life:a.life,
       respawn:sec(a.respawn),target:a.target,
+      ...(this.contest&&a.alive&&a.life>1&&(a.updated===null||this.time<a.protectedUntil)&&
+        {grace:a.updated===null?returnGrace:Math.ceil(a.protectedUntil-this.time)}),
       lock:floor((a.npc?hostileTrack(a.lock,this.aiLockSeconds):a.lock)*100)/100,
       cooldown:Math.ceil(a.cooldown*100)/100,kills:a.kills,deaths:a.deaths,
       ...(!a.npc&&{ammo:a.ammo,service:floor(a.service*10)/10,refills:a.refills}),
@@ -548,6 +583,8 @@ export class Match{
     }));
     const shots=this.shots.map(s=>({id:s.id,from:s.from,to:s.to,pos:rounded(s.pos),rot:rounded(s.rot,10000)}));
     return {match:this.match,time:this.time,actors,shots,events:this.events,scores:this.scores,
-      ...(this.battle&&{battle:this.battle.frame(this.actors)}),...(this.won&&{won:true})};
+      ...(this.contest&&{contest:this.contest.frame()}),
+      ...(this.battle&&{battle:this.battle.frame(this.actors)}),...(this.won&&{won:true}),
+      ...(this.cityStrikes.history.length&&{cityDamage:this.cityStrikes.history})};
   }
 }

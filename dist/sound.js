@@ -2,24 +2,55 @@
 // Decoding is deferred until the user enables audio. An unavailable asset doesn't stop flight.
 const clip = value => Math.min(1, Math.max(0, value));
 import {flightResource} from './assets.js';
+import {dialogue} from './dialogue.js';
+import {storyScript,evidenceLine} from './story-script.js';
 import {ignitionSeconds,burnoutSeconds} from './rescue-limits.js';
 const recording = key => flightResource('sfx/' + key + '.mp3')
   .then(response => response.ok ? response.arrayBuffer() : null).catch(() => null);
 // Start and duration in the controller recording, in seconds.
 const transmissions = {
-  free:      [  .25, 3.99],
-  departure: [ 4.54, 4.00],
-  cruise:    [ 8.84, 3.14],
-  chase:     [12.28, 3.65],
-  final:     [16.23, 3.55],
-  mach:      [20.08, 2.72],
-  done:      [23.10, 2.20],
-  landed:    [25.60, 1.53],
+  free:      [  .97, 3.27],
+  departure: [ 5.21, 3.33],
+  cruise:    [ 9.51, 2.47],
+  chase:     [12.92, 3.01],
+  final:     [16.95, 2.83],
+  mach:      [20.08, 1.65],
+  done:      [24.31,  .99],
+  landed:    [25.60,  .75],
   terrain:   [27.43,  .90],
   contact:   [28.63, 3.15],
   gearDown:  [32.08, 1.20],
   airborne:  [33.58, 1.67],
 };
+
+// Mission recordings load at the briefing. Share the tower radio bus
+// so terrain warnings can interrupt the ground crews and muting stops both.
+const relayCalls = {
+  relayIntro: [0, 3.78],
+  relayLost:  [4, 3.08],
+  relay6:     [7.3, 2.68],
+  relay9:     [10.2, 2.28],
+  relay1:     [12.70, 2.47],
+  relay2:     [15.39, 2.89],
+  relay3:     [18.50, 2.61],
+  relay4:     [21.33, 2.71],
+  relay5:     [24.26, 2.55],
+  relay7:     [27.03, 2.04],
+  relay8:     [29.29, 3.54],
+  relay10:    [33.05, 2.73],
+};
+
+const towerReturn = {
+  satoFinal: [0,2.93],
+  satoChair: [3.15,3.0],
+  satoHome:  [6.37,.93],
+};
+const radioPacks = {
+  4:{file:'sato',cues:towerReturn},
+  18:{file:'relay',cues:relayCalls},
+};
+const missionVoice=new Map([...Object.values(radioPacks),...dialogue].flatMap(pack=>
+  Object.keys(pack.cues).map(name=>[name,pack])));
 
 // Remove encoder padding and splice in the time domain with an equal-power overlap.
 function seamless(ctx, audio) {
@@ -46,11 +77,19 @@ function airNoise(ctx) {
   return buffer;
 }
 
-// One headset receiver, three states. It loses the gaps as the radar
+// Some missions simulate their own missiles. Read the live projectile,
+// never the launcher's survival or the current HUD caption.
+export function missileTarget(m,f){
+  const s=m.storyFlight;
+  if(m.incoming||s?.inbound?.player&&!s.inbound.hidden||s?.flights?.some(r=>r.victim===f&&!r.missile.hidden))return 'pilot';
+  if(s?.actors.some(a=>a.kind==='missile'&&a.hostile&&!a.hidden))return 'escort';
+}
+
+// One headset receiver. It loses the gaps as the radar
 // settles on us. Only a confirmed launch gets a continuous fast warble.
 export function receiverCue(ctx,stage) {
   const rate=24000,tau=2*Math.PI;
-  const seconds=[0,1.52,1.0,1.0][stage];
+  const seconds=[0,1.52,1.0,1.0,1.35][stage];
   const buffer=ctx.createBuffer(1,Math.round(rate*seconds),rate);
   const data=buffer.getChannelData(0);
   const smooth=x=>{x=clip(x);return x*x*(3-2*x)};
@@ -75,6 +114,12 @@ export function receiverCue(ctx,stage) {
       // continuously, while the source gain handles onset and release.
       const phase=tau*812*t+.11*Math.sin(tau*63*t);
       wave=.73*Math.sin(phase)+.21*Math.sin(2*phase)+.13*Math.sin(3*phase)+.115*Math.sin(tau*821*t)+.087*air;
+    }else if(stage===4){
+      // Paired descending distress chirps with room for a crew call.
+      const x=t<.225?t:t-.225;
+      const env=smooth(x/.009)*smooth((.16-x)/.045);
+      const phase=tau*((t<.225?1390:1030)*x-390*x*x);
+      wave=env*(Math.sin(phase)+.23*Math.sin(2*phase)+.08*air);
     }else{
       // A rapid change in pulse rate bends the carrier, then cuts away
       // sharply on each cycle. Leave a little signal in the trough.
@@ -85,7 +130,7 @@ export function receiverCue(ctx,stage) {
     }
     data[i]=Math.tanh(1.24*wave);
   }
-  return {buffer,level:[0,.144,.108,.16][stage]};
+  return {buffer,level:[0,.144,.108,.16,.15][stage]};
 }
 
 // Short, scattered pressure step for a weapon detonation.
@@ -170,12 +215,13 @@ export function createSound() {
   const turbine = recording('turbine'), exhaust = recording('exhaust'), ignition = recording('ignition');
   const reheat = recording('reheat'), shockwave = recording('boom');
   const tower = recording('northcoast');
-  let controller, onAir, duck, waiting, enabled = true;
+  const recordings=new Map(),voiceLoads=new Map();
+  let controller, onAir, duck, waiting, enabled = true, radioLevel = 1;
   let pressure, boom, lastBoom = -10, lastBlast = -10;
   let motor, rail = -1, lastLock = -1;
   let helmet, drops, shower, oxygen, effort = 0, boost = 0;
   let nextBreath = 0, nextFlex = 0, lastLoad = 0;
-  let lastWarning = -10;
+  let lastWarning = -10, lastGlass = -10;
   let lastPanel = -1, panelNumber = 0, brakeNumber = 0;
   let cold = false, started = -10, nextPuff = 0, relit = -10;
   let lastTouch = -10, buckle = -10;
@@ -348,27 +394,80 @@ export function createSound() {
     });
     decode(tower, audio => {
       controller = audio;
-      if (waiting && ctx.currentTime - waiting.time < 4) transmit(waiting.name);
+      if (waiting && Object.hasOwn(transmissions,waiting.name)) resumeRadio(4);
     });
+  }
+  function resumeRadio(age) {
+    const cue = waiting;
+    waiting = null;
+    if (cue && ctx.currentTime - cue.time < age) transmit(cue.name,cue.skip,cue.caption);
+  }
+  function prepareRadio(id) {
+    const pack=radioPacks[id];
+    if(pack)return loadVoices(pack);
+    const chapter=storyScript[id-26];
+    if(chapter){
+      const lines=[chapter.order,...chapter.calls,...chapter.scene];
+      if(id===35)lines.push(evidenceLine);
+      const cast=new Set(lines.map(line=>missionVoice.get(line.join(' · '))).filter(Boolean));
+      return Promise.all([...cast].map(loadVoices));
+    }
+    if(id===20||id===22||id===25){
+      const sorties=dialogue.find(p=>p.file==='sorties');
+      if(sorties)return loadVoices(sorties);
+    }
+  }
+  function loadVoices(pack) {
+    if (!ctx || !enabled || !level || recordings.has(pack)) return;
+    if (!voiceLoads.has(pack)) {
+      const file = fetch(new URL('./radio/'+pack.file+'.mp3',import.meta.url))
+        .then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
+      voiceLoads.set(pack,decode(file, audio => {
+        recordings.set(pack,audio);
+        if (waiting && missionVoice.get(waiting.name)===pack) resumeRadio(2);
+      }).finally(() => voiceLoads.delete(pack)));
+    }
+    return voiceLoads.get(pack);
   }
   function volume(value) {
     level = clip(value);
+    if (!level) silence();
     if (master) master.gain.setTargetAtTime(level, ctx.currentTime, .016);
   }
 
   // Start each cue on its first attack. Fade and retire the old source on
   // the audio clock, including during a pause, when frames stop arriving.
   const receiverCues=[];
-  let receiver,warningMode=0;
-  function warn(threat=0,inbound=false){
+  let receiver,preview,warningMode=0;
+  // Audition a single receiver cycle without touching the active lock or
+  // the engine mix, even when Settings is opened during an online match.
+  function audition(stage){
+    if(!ctx)return;
+    const t=ctx.currentTime;
+    if(preview){
+      preview.output.gain.cancelScheduledValues(t);
+      preview.output.gain.setTargetAtTime(0,t,.007);
+      preview.node.stop(t+.045);
+      preview=null;
+    }
+    if(!level||![1,2,3,4].includes(stage))return;
+    const {buffer,level:strength}=receiverCues[stage]??=receiverCue(ctx,stage);
+    const output=gain(0,effects),node=source(buffer,1,output);
+    output.gain.setTargetAtTime(strength,t,.006);
+    output.gain.setTargetAtTime(0,t+buffer.length/buffer.sampleRate-.04,.008);
+    preview={node,output};
+    node.onended=()=>{if(preview?.node===node)preview=null;node.disconnect();output.disconnect()};
+  }
+  function warn(threat=0,inbound=false,escort=false){
     // A live missile takes priority even if the shooter's lock meter resets.
     const locked=threat>=(warningMode===2?.95:1);
-    const mode=inbound?3:locked?2:threat>=(warningMode?.18:.32)?1:0;
+    const mode=inbound?3:locked?2:escort?4:threat>=(warningMode?.18:.32)?1:0;
     if(mode===warningMode)return;
     const t=ctx.currentTime;
     // Clear a little space under the headset. Radio and missile
     // effects bypass this dip, and the engine returns gradually.
-    receiverBed.gain.setTargetAtTime([1,.97,.86,.74][mode],t,mode>warningMode?.03:.16);
+    const levels=[1,.97,.86,.74,.92];
+    receiverBed.gain.setTargetAtTime(levels[mode],t,levels[mode]<levels[warningMode]?.03:.16);
     if(receiver){
       receiver.output.gain.setTargetAtTime(0,t,.007);
       receiver.node.stop(t+.05);
@@ -756,14 +855,48 @@ export function createSound() {
     duck.gain.cancelScheduledValues(t);
     duck.gain.setTargetAtTime(1, t, .22);
   }
-  function radio(active) {
-    enabled = !!active;
+  function radio(active,value=radioLevel) {
+    radioLevel=Number.isFinite(value)?clip(value):1;
+    enabled = !!active && radioLevel>0;
     if (!enabled) silence();
+    else if(onAir)onAir.output.gain.setTargetAtTime(radioLevel,ctx.currentTime,.025);
   }
-  function transmit(name) {
-    if (!enabled) return;
+  function speechLength(name){
+    return missionVoice.get(name)?.cues[name]?.[1]??0;
+  }
+  // The caption is always available, even when a take is missing or radio is off.
+  function speak(name,skip=0,caption){
+    if(ctx&&missionVoice.has(name))transmit(name,skip,caption);
+  }
+  // Buffer source offsets are relative to the start of the take, excluding
+  // the receiver click. Repeated pauses must accumulate the elapsed words.
+  function speechPosition(){
+    const cue=waiting&&missionVoice.has(waiting.name)?waiting:onAir;
+    if(!cue)return null;
+    const length=speechLength(cue.name)||(['free','departure','cruise','chase','final'].includes(cue.name)&&transmissions[cue.name][1]);
+    if(!length)return null;
+    const skip=cue.skip+(cue===onAir?Math.max(0,ctx.currentTime-cue.start):0);
+    if(skip+.02>=length)return null;
+    return {name:cue.name,skip,caption:cue.caption};
+  }
+  function resumeSpeech({name,skip,caption}){
+    if(ctx)transmit(name,skip,caption);
+  }
+  function transmit(name,skip=0,caption) {
+    if (!enabled || !level || caption&&!caption.current()) return;
     const now = ctx.currentTime;
-    if (!controller) { waiting = { name, time: now }; return; }
+    const pack = missionVoice.get(name);
+    const buffer = pack ? recordings.get(pack) : controller;
+    // A new signal can supersede a missed one. Never drown out PULL UP.
+    if (pack && (onAir?.name === 'terrain' || waiting?.name === 'terrain')) {
+      if(caption&&onAir?.name==='terrain')waiting={name,time:now,skip,caption};
+      return;
+    }
+    if (!buffer) {
+      waiting = { name, time: now, skip, caption };
+      if (pack) loadVoices(pack);
+      return;
+    }
     if (name === 'terrain') {
       if (now - lastWarning < 3.9) return;
       lastWarning = now;
@@ -772,14 +905,18 @@ export function createSound() {
       if (onAir.name !== 'terrain') waiting = { name, time: now };
       return;
     }
+    const interrupted=name==='terrain'?speechPosition():null;
     silence();
-    const [offset, duration] = transmissions[name];
+    if(interrupted?.caption)waiting={...interrupted,time:now};
+    const [start, length] = (pack?.cues ?? transmissions)[name];
+    const offset=start+skip,duration=length-skip;
+    if(duration<=.02)return;
     const t = Math.max(now + .026, name === 'mach' ? lastBoom + .92 : 0);
     const end = t + duration + .077;
-    const output = gain(1, effects);
+    const output = gain(radioLevel, effects);
     const voice = gain(.97, output);
     const speech = ctx.createBufferSource();
-    speech.buffer = controller;
+    speech.buffer = buffer;
     speech.connect(voice);
     speech.start(t + .077, offset, duration);
     // Receiver squelch on both ends, with a low, continuous open-channel hiss.
@@ -790,17 +927,17 @@ export function createSound() {
     duck.gain.cancelScheduledValues(now);
     duck.gain.setTargetAtTime(.41, t-.025, .042);
     duck.gain.setTargetAtTime(1, end, .21);
-    onAir = { output, speech, name };
+    onAir = { output, speech, name, skip, start:t+.077, caption };
+    caption?.started(end-now);
     speech.onended = () => {
       if (onAir?.speech !== speech) return;
       onAir = null;
-      if (waiting && ctx.currentTime - waiting.time < 3.5) transmit(waiting.name);
-      else waiting = null;
+      resumeRadio(3.5);
     };
   }
   function play(name, index, wing, sink) {
     if (!ctx) return;
-    if (Object.hasOwn(transmissions, name)) return transmit(name);
+    if (Object.hasOwn(transmissions, name) || missionVoice.has(name)) return transmit(name);
     const t = ctx.currentTime + .004;
     switch (name) {
       case 'silence':
@@ -820,6 +957,12 @@ export function createSound() {
           spray(t + .024, 860, 570, .26, .002, .003, .041, .7);
           tone(t + .023, 289, 195, .045, .003, .044);
         }
+        break;
+      case 'tapeSpring':
+        // Short friction chirp followed by the spring settling in the carrier.
+        spray(t,2400,1370,.12,.006,.13,.11,.8);
+        tone(t+.023,1260,2090,.038,.047,.054,effects,'triangle');
+        tone(t+.096,1870,825,.029,.036,.09,effects,'triangle');
         break;
       case 'select':
         latch(t, .52);
@@ -921,6 +1064,17 @@ export function createSound() {
       case 'splashDrone':
         detonation(t);
         break;
+      case 'tankerOn':
+        latch(t,.67);
+        spray(t+.05,830,250,.20,.026,.35,.37,1.25);
+        tone(t+.1,612,612,.056,.086,.13);
+        tone(t+.235,918,918,.052,.068,.18);
+        break;
+      case 'tankerOff':
+        latch(t,.45);
+        spray(t+.03,540,1200,.18,.015,.14,.24,1.33);
+        tone(t+.07,775,460,.045,.07,.16);
+        break;
       case 'roomReady':
         // A soft rising chime, independent of music and radio volume.
         tone(t, 700, 706, .082, .046, .22);
@@ -956,6 +1110,20 @@ export function createSound() {
         tone(t + .27, 83, 43, .18, .012, .66, flight);
         spray(t + .27, 131, 389, 2.31, .034, .066, 1.05, .65, flight);
         break;
+      case 'glass': {
+        // Group a street's worth of pane hits into short, irregular cascades.
+        // The flight bus already follows the camera into the insulated cockpit.
+        if(t-lastGlass<.21)break;
+        lastGlass=t;
+        const side=pan(Math.random()*.96-.48,flight);
+        spray(t,3850,900,.46,.001,.023,.23,.72,side);
+        for(let i=0;i<5;i++){
+          const hz=2100+Math.random()*4050;
+          const at=t+.023*i+Math.random()*.019;
+          tone(at,hz,hz*.89,.036/(1+i*.38),.004,.095+Math.random()*.18,side);
+        }
+        break;
+      }
       case 'panel':
       case 'brakeTear': {
         const brake = name==='brakeTear', count=brake?brakeNumber:panelNumber;
@@ -1036,7 +1204,7 @@ export function createSound() {
     if (!ctx) return;
     const t = ctx.currentTime;
     if(state.paused||state.crashed||state.failure||state.grounded)warn();
-    else warn(state.threat,state.incoming);
+    else warn(state.threat,state.incoming,state.escortUnderFire);
     const { speed = 0, throttle = 0, burner = 0, gear = 0, g = 1, alt = 0, storm = 0,
             rain = 0, mist = 0, climb = 0,
             brake = 0, grounded = false, stall = 0, roll = 0, engine = 1, damage = 0 } = state;
@@ -1158,5 +1326,5 @@ export function createSound() {
     smooth(combustion.fader, .54 + .83 * rpm + 1.35 * flame - 1.61 * burn, .116);
     smooth(combustion.hz, 72 + 61 * rpm + 22 * flame);
   }
-  return { start, play, volume, update, radio, music };
+  return { start, play, volume, update, radio, music, audition, prepareRadio, speak, speechLength, speechPosition, resumeSpeech, stopSpeech:silence };
 }

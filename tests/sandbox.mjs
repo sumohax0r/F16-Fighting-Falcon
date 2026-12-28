@@ -13,6 +13,7 @@ import {reloadWeapons,showReload} from '../dist/reload.js';
 import {launch,flyMissile} from '../dist/operations.js';
 import {onStrike} from '../dist/worldDamage.js';
 import {configureSandbox,missions,sortie,tick} from '../dist/missions.js';
+import {practiceRecap} from '../dist/sandbox.js';
 
 const both={enemies:true,targets:true};
 function practice(options=both,kit={},terrain=()=>-180,start=missions[0].start){
@@ -280,7 +281,9 @@ test('cover cancels even a confirmed lock, and an intervening ridge catches an a
   ridge=(m.foe.pos.z+f.pos.z)*.5;
   step();
   assert.ok(!m.incoming&&!m.threat);
-  assert.equal(m.dodges,1);
+  assert.equal(m.lockBreaks,1);
+  assert.equal(m.launchesFaced,0);
+  assert.equal(m.dodges,0);
   ridge=Infinity;
   for(let i=0;i<30*60&&!m.incoming;i++)step();
   assert.ok(m.incoming);
@@ -291,7 +294,12 @@ test('cover cancels even a confirmed lock, and an intervening ridge catches an a
   assert.equal(m.impacts.at(-1).kind,'ground');
   assert.equal(m.impacts.at(-1).serial,shot.serial);
   assert.equal(m.tags,0);
-  assert.equal(m.dodges,2);
+  assert.equal(m.dodges,1);
+  assert.equal(m.launchesFaced,1);
+  const records={1:60},recap=practiceRecap(m,records);
+  assert.match(recap.summary,/Locks broken 1 · Missiles evaded 1\/1 · New best 1/);
+  assert.ok(!practiceRecap(m,records).improved);
+  assert.deepEqual(records,{1:60,'practice-evaded-1':1});
 });
 for(const side of [-1,1])test('a timely hard bank beats the shot, a gentle turn or late roll cannot, side '+side,()=>{
   for(const [delay,roll,pitch,evaded] of [[0,.25,.08,false],[.8,1,0,true],[1.75,1,.4,true],[2.65,1,.9,false]]){
@@ -301,6 +309,13 @@ for(const side of [-1,1])test('a timely hard bank beats the shot, a gentle turn 
     assert.equal(f.damage>0,!evaded);
     assert.equal(m.dodges,Number(evaded));
     assert.equal(m.tags,Number(!evaded));
+    if(!evaded){
+      const recap=practiceRecap(m,{});
+      assert.match(recap.tip,/Bank hard and pull/);
+      if(roll===1){
+        assert.ok(m.lastMissileHit.response>=delay&&m.lastMissileHit.response<delay+.2);
+      }else assert.match(recap.tip,/No hard maneuver/);
+    }
     if(evaded){
       assert.ok(Math.abs(f.bank)>1);
       assert.ok(side*(f.pos.x-shot.origin.x)>10,'the flight path actually turned');
@@ -343,16 +358,16 @@ test('hard pulls without a confirmed lock never release flares, even with jets n
   configureSandbox(m,{targets:true});
   assert.ok(!m.flares.length&&!m.incoming&&!m.threat);
 });
-test('shaking the chaser during acquisition scores a dodge without releasing flares',()=>{
+test('breaking acquisition counts separately without a missile evasion or flares',()=>{
   const {m,f,step}=practice({enemies:true});
   let start,breaking=false;
-  step(27,(f,m)=>{
+  for(let i=0;i<27*60&&!m.lockBreaks;i++)step(1/60,(f,m)=>{
     if(m.threat>.32)start??=f.time;
     if(m.threat>0&&f.g>=6)breaking=true;
-    if(!start||m.dodges)return {};
+    if(!start)return {};
     return {roll:f.time-start<.57?1:0,pitch:.96};
   });
-  assert.ok(breaking&&m.dodges===1&&m.tags===0&&!f.damage&&!m.flares.length);
+  assert.ok(breaking&&m.lockBreaks===1&&!m.dodges&&!m.launchesFaced&&!m.tags&&!f.damage&&!m.flares.length);
 });
 test('relaxing a negative-G break stops further pairs even with a shot still incoming',()=>{
   const {f,m,step}=incoming();

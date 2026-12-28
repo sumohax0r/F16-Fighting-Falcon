@@ -11,6 +11,7 @@ button{display:flex;align-items:center;justify-content:center;gap:.8em;border:1p
 button:hover,select:hover{background-color:#243444ed;border-color:#dceaf58a}
 button:active{transform:scale(.978)}
 button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+[data-pad-focus]:focus{outline:3px solid var(--accent)!important;outline-offset:-3px}
 [hidden]{display:none!important}.icon{width:1.25em;height:1.25em;flex-shrink:0}
 #world,#hud,#flight,#menu,#shade,#loading{position:fixed;inset:0;width:100%;height:100%}
 #world,#hud,#flight{touch-action:none}
@@ -58,6 +59,17 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 #startProgress::-webkit-progress-value{background:var(--accent);transition:width .14s linear}
 #startProgress::-moz-progress-bar{background:var(--accent)}
 #loading .loadLine{justify-content:center;font-variant-numeric:tabular-nums}
+#startBytes,#flightBytes{display:inline-block;white-space:nowrap;min-width:16ch}
+#startBytes:not(:empty)::before,#flightBytes:not(:empty)::before{content:"· "}
+@media(max-width:480px){
+  #startSize{transform:none}
+  #startBytes{display:block;min-height:1.2em}
+  #startBytes:not(:empty)::before{content:none}
+}
+@media(max-width:340px){
+  #flightBytes{display:block;min-height:1.2em}
+  #flightBytes:not(:empty)::before{content:none}
+}
 #startScene:has(#retryView:not([hidden])){z-index:3}
 #startScene:has(#retryView:not([hidden])) .startCopy{display:flex;flex-direction:column;height:auto;gap:16px;padding:25px;background:#041421ed;max-width:90vw}
 #startScene:has(#retryView:not([hidden])) #startStatus{align-self:stretch;white-space:normal}
@@ -326,7 +338,9 @@ kbd,.key{display:inline-block;font:500 .83rem Mono,monospace;min-width:28px;text
 #trigger.ready kbd{background:#143427;color:white}
 #trigger:active{transform:translateX(-50%) scale(.97)}
 #orders{position:absolute;bottom:15%;left:50%;transform:translateX(-50%);width:max-content;max-width:54%;background:linear-gradient(90deg,#06142191,#061421e8 16%,#061421e8 84%,#06142191);padding:7px 22px;display:flex;gap:12px;align-items:center;border-radius:3px;text-shadow:0 1px 3px #03101c}
-#orders b{color:#83cafa}
+#orders b{color:#83cafa;white-space:nowrap}
+.touchDevice #orders span::before{content:attr(data-speaker);color:#83cafa}
+@media (max-height:580px),(max-width:730px){#orders span::before{content:attr(data-speaker);color:#83cafa}}
 #orders span{font-size:clamp(15px,1.18vw,19px)}
 .touchDevice #trigger{left:auto;transform:none;right:calc(4% + 59px);bottom:calc(6% + 100px);min-width:84px;padding:5px 9px;touch-action:manipulation}
 .touchDevice #trigger kbd{display:none}

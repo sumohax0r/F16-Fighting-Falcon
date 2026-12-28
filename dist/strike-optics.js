@@ -20,7 +20,7 @@ function slew(s,d,input,dt){
   const {aim,target,screenUp:r}=s;
   const x=input.slewX??0,y=(input.slewY??0)-(input.throttle||0);
   const length=max(1,hypot(x,y));
-  const range=hypot(target.x-aim.x,target.z-aim.z);
+  const range=min(hypot(target.x-aim.x,target.z-aim.z),s.hatch?aim.distanceTo(s.hatch):Infinity);
   const rate=((s.refining?19:30)+89*clamp((range-20)/115))*(input.level?.36:1)/length;
   d.dx=damp(d.dx,x*rate,18,dt);
   d.dy=damp(d.dy,y*rate,18,dt);
@@ -99,18 +99,20 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
   const white='#effaf8',mint='#8af7bf',amber='#ffd280',ink='#041519';
   const locked=clamp(m.aim||0),tracked=locked>=.99;
   const launched=!!m.bomb,review=s.review!=null;
-  const accent=review?s.hits?mint:amber:m.ready||tracked?mint:amber;
-  const tol=s.tolerance||20,near=hypot(s.aim.x-s.target.x,s.aim.z-s.target.z)<=tol;
+  const accent=review?s.hits?mint:amber:m.ready||launched&&tracked?mint:amber;
+  const quarry=!!s.hatch;
+  const tol=s.tolerance||20,near=hypot(s.aim.x-s.target.x,s.aim.z-s.target.z)<=tol||quarry&&s.aim.distanceTo(s.hatch)<=tol;
   const label=String(s.targetLabel||'Target').toUpperCase();
-  const recording=launched&&m.id===11&&s.impactIn<=10;
+  const recording=launched&&(m.id===11&&s.impactIn<=10||quarry&&s.impactIn<=8);
   const status=review?s.hits?'TARGET DOWN':'MISSED':m.code==='FUSE'?'DELAYED FUSE':
+    recording&&quarry?s.evidence>=1?'SAVED':'REC '+(Math.floor(s.evidence*60)/10).toFixed(1)+' / 6 s':
     recording?s.evidence>=1?'RECORDED':'RECORD '+Math.floor(clamp(s.evidence||0)*100)+'%':
-    m.code==='LOST'?'LASER LOST':launched?m.id===10?'TRACK BRIDGE':'IN FLIGHT':m.ready?'RELEASE NOW':
+    m.code==='LOST'?'LASER LOST':launched?m.id===10?'TRACK BRIDGE':'IN FLIGHT':s.queued?'QUEUED':m.ready?quarry?'CHECK PAINT':'RELEASE NOW':
     tracked?'TRACKING':near?'HOLD STEADY':'FIND '+label;
   const timer=launched?s.impactIn:s.releaseIn;
   const opens=timer-(s.window||0);
   const time=review?max(0,4-s.review).toFixed(1)+' s':!Number.isFinite(timer)?'—':
-    launched?max(0,timer).toFixed(1)+' s':m.ready?'NOW':opens>0?opens.toFixed(1)+' s':
+    launched?max(0,timer).toFixed(1)+' s':m.ready?quarry?'OPEN':'NOW':opens>0?opens.toFixed(1)+' s':
     timer< -(s.window||0)?'CLOSED':'OPEN';
   const bar=large+small+15*ui;
   c.save();
@@ -138,7 +140,7 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
   c.fillRect(-half,half-bar,size,bar);
   c.strokeStyle=(m.ready?mint:'#bad8d3a8');c.lineWidth=m.ready?2:1;
   c.strokeRect(-half,-half,size,size);
-  text('AUTOPILOT',left,top,small,mint);
+  text(quarry?'AUTO  '+s.clock:'AUTOPILOT',left,top,small,mint);
   text(round(f.alt*FT)+' FT',-left,top,small,white,'right');
   const second=top+large+ui;
   text(String(s.weapon||'OPTICS').toUpperCase(),left,second,large,white,'left',half*.96);
@@ -152,12 +154,12 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
   // the pilot has actually brought the object into the acquisition gate.
   const tx=shot.point.x*half,ty=-shot.point.y*half;
   const scale=max(1,abs(tx)/(half-pad*2),abs(ty)/(half-bar-pad*2));
-  if(!review&&scale>1){
+  if(!review&&scale>1&&!(quarry&&near)){
     const a=atan2(ty,tx);
     c.save();c.translate(tx/scale,ty/scale);c.rotate(a);
     c.beginPath();c.moveTo(-7*ui,-7*ui);c.lineTo(1,0);c.lineTo(-7*ui,7*ui);
     line(amber,2);c.restore();
-  }else if(!review&&(near||locked>.1)){
+  }else if(!quarry&&!review&&(near||locked>.1)){
     const r=clamp(tol*size/shot.span,15*ui,44*ui);
     c.beginPath();
     for(const i of [-1,1])for(const j of [-1,1]){
@@ -185,7 +187,7 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
   line(white,1.2*ui);
   c.beginPath();c.arc(0,0,2.2*ui,0,2*PI);line(white,1.4*ui);
   if(locked>0){
-    c.beginPath();c.arc(0,0,11*ui,-PI*.5,PI*(2*locked-.5));line(mint,2*ui);
+    c.beginPath();c.arc(0,0,11*ui,-PI*.5,PI*(2*locked-.5));line(accent,2*ui);
   }
   // Release timing tape, independent of the frame rate of the video.
   const cue=half-bar;
@@ -199,11 +201,25 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
     c.fillRect(marker-2*ui,cue-5*ui,4*ui,10*ui);
     c.fillStyle=white;c.fillRect(-ui,cue-7*ui,2*ui,12*ui);
   }
+  // Keep the countdown close to the crosshair, clear of the aim box.
+  // Amber means prepare. Only a live firing solution gets a green cue.
+  if(!launched&&!review&&(m.ready||s.queued||opens>0&&opens<=4)){
+    const ready=m.ready&&!s.queued;
+    const cueText=s.queued?'QUEUED  ·  KEEP CENTERED':ready?quarry?'WINDOW OPEN · CHECK PAINT':'RELEASE NOW':
+      s.override?'PRESS AGAIN TO DROP EARLY':s.canQueue?'QUEUE NOW  ·  '+opens.toFixed(1)+' s':
+      (!near?'CENTER '+label:locked<1?'HOLD STEADY':'GET READY')+'  ·  '+opens.toFixed(1)+' s';
+    const width=size*.78,height=large*1.85,cy=half-bar-10*ui-height*.5;
+    c.fillStyle=ready?mint:amber;
+    c.fillRect(-width*.5,cy-height*.5,width,height);
+    text(cueText,0,cy,round(large*1.28),ink,'center',width-14*ui);
+  }
   const steer=touch?'Drag to aim':input?.gamepad?'Stick to aim':'Arrows or drag to aim';
-  const hint=review?m.text:recording?'Keep hatch centered':launched&&m.id===10?'Follow the ship':
+  const hint=review?m.text:quarry&&recording&&s.evidence>=1?'KEEP GUIDING':m.button==='Override'?'Wait for green':s.queued?'Keep centered':s.canQueue||m.ready?
+    touch?'Tap Release':input?.gamepad?'Press Release':'Press Space':quarry&&launched?'Hold white cross':recording?'Keep hatch centered':launched&&m.id===10?'Follow the ship':
     tracked?'Keep centered':steer;
   text(hint,left,-second,large,white,'left',half*1.06);
-  text(touch?'Pilot view to exit':input?.gamepad?'Monitor':'X  Pilot view',left,-top,small,'#b0ccce');
+  if(quarry&&review)text(s.reviewStats,left,-top,small,white,'left',size*.71);
+  else text(touch?'Pilot view to exit':input?.gamepad?'Monitor':'X  Pilot view',left,-top,small,'#b0ccce');
   text(review?'HANDOVER':launched?'IMPACT':'RELEASE',-left,-second,small,'#b0ccce','right');
   text(time,-left,-top,large,m.ready?mint:timer<3&&!launched&&!review?amber:white,'right');
   c.restore();
