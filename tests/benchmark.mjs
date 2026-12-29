@@ -104,3 +104,61 @@ test('a GPU clock restricted browser sustaining 30 in flight can finish the fall
   assert.equal(result.tier,4);assert.equal(result.floor,30);
   assert.ok(bench.time<1550);
 });
+test('a slow display that exhausts the trial budget uses provisional Ultra Low without recording a pass',async()=>{
+  const bench=rig({gpu:null,cadence:()=>110});
+  const result=await bench.run();
+  assert.equal(result.method,'timeout');
+  assert.equal(result.passed,false);
+  assert.equal(result.tier,0);
+  assert.equal(result.floor,30);
+  assert.ok(!bench.selected.includes(0));
+  bench.clean();
+});
+test('a fast GPU cannot hide a sustained main-thread bottleneck',async()=>{
+  const bench=rig({gpu:[8,9,10,11,12],cadence:t=>t>1?1000/30:1000/60});
+  const result=await bench.run();
+  assert.deepEqual(bench.selected,[4,3,2,1]);
+  assert.equal(result.tier,1);assert.equal(result.floor,50);bench.clean();
+  // Exactly 50 FPS on a 60 Hz panel with regular missed refreshes.
+  const uneven=rig({cadence:(t,n)=>n%5===0?1000/30:1000/60});
+  assert.equal((await uneven.run()).tier,4);uneven.clean();
+});
+test('first-use shader builds on each tier leave enough time to test a viable lower tier',async()=>{
+  let last=-1;
+  const bench=rig({gpu:null,cadence:t=>{
+    if(t!==last){last=t;return t===4?650:180}
+    return t>1?1000/30:1000/60;
+  }});
+  const result=await bench.run();
+  assert.deepEqual(bench.selected,[4,3,2,1]);
+  assert.equal(result.tier,1);assert.equal(result.floor,50);
+  assert.ok(bench.time>1550&&bench.time<2850);bench.clean();
+});
+test('capped displays can select the best 30 FPS tier with or without a GPU timer',async()=>{
+  for(const gpu of [null,[16,19,20,23,25]]){
+    const bench=rig({gpu,idle:1000/29.97});
+    const result=await bench.run();
+    assert.deepEqual(bench.selected,[4]);
+    assert.equal(result.floor,30);assert.ok(result.passed);bench.clean();
+  }
+});
+test('disjoint timers and backed-up fences leave time to test lower presets',async()=>{
+  for(const options of [{lag:99},{lag:3,disjoint:true}]){
+    const bench=rig({...options,cadence:()=>1000/30});
+    const result=await bench.run();
+    assert.deepEqual(bench.selected,[4,3,2,1,0]);assert.equal(result.tier,4);
+    assert.equal(result.method,'frame');assert.equal(result.floor,30);
+    assert.ok(bench.time<1550);bench.clean();
+  }
+  const bench=rig({gpu:[18,27,33,35,40],fences:200});
+  const result=await bench.run();
+  assert.equal(result.tier,0);assert.equal(result.floor,50);bench.clean();
+});
+test('a timeout can reuse a completed fallback but cancellation discards it',async()=>{
+  const cadence=t=>t===4?1000/30:90;
+  const bench=rig({gpu:null,cadence});
+  const result=await bench.run();
+  assert.equal(result.tier,4);assert.equal(result.floor,30);
+  const hidden=rig({gpu:null,cadence,valid:n=>n<12});
+  assert.equal(await hidden.run(),null);hidden.clean();
+});

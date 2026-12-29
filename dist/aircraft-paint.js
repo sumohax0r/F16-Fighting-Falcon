@@ -106,9 +106,14 @@ export function stencil(label,scheme){
   };
 }
 
-// The paint, bump and roughness response all read the same texels. Pair
-// each cut with a narrow bright return so it catches raking light.
-function fasteners({ctx},points,r=.009){
+// Put recesses under the fasteners, independent of the livery pigment.
+function fasteners({ctx,profile},points,r=.009){
+  if(profile){
+    const chart=profile.align(ctx);
+    chart.beginPath();
+    for(const [x,y] of points)profile.rivet(x,y);
+    chart.fillStyle='#36d5be';chart.fill();
+  }
   for(const [offset,radius,color] of [[.003,r,'rgba(255,250,235,.68)'],[0,r*.87,'rgba(29,38,42,.72)']]){
     ctx.beginPath();
     for(const [x,y] of points){
@@ -121,8 +126,15 @@ function fasteners({ctx},points,r=.009){
 
 // Directional film behind seals, drains and vent louvers. The two axes
 // of each atlas have different scales, particularly on the fuselage.
-function wash({ctx,patch,random},x,y,width,reach,angle=0){
+function wash({ctx,patch,random,profile},x,y,width,reach,angle=0){
   ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(reach,width);
+  if(profile){
+    // Dirt catches at the seal and fans out downstream.
+    const chart=profile.align(ctx),runoff=chart.createLinearGradient(0,0,1,0);
+    runoff.addColorStop(0,'#8059ff');runoff.addColorStop(1,'rgba(128,0,0,0)');
+    chart.fillStyle=runoff;chart.beginPath();chart.moveTo(0,-.41);
+    chart.lineTo(1,-.79);chart.lineTo(1,.72);chart.lineTo(0,.39);chart.fill();
+  }
   const trail=ctx.createLinearGradient(0,0,1,0);
   trail.addColorStop(0,'rgba(42,32,22,.29)');
   trail.addColorStop(.24,'rgba(71,56,41,.15)');
@@ -138,6 +150,12 @@ function wash({ctx,patch,random},x,y,width,reach,angle=0){
 function shield(p,ax,ay,bx,by,width){
   const {ctx,line,random}=p,length=Math.hypot(bx-ax,by-ay);
   ctx.save();ctx.translate(ax,ay);ctx.rotate(Math.atan2(by-ay,bx-ax));
+  if(p.profile){
+    const chart=p.profile.align(ctx);
+    chart.fillStyle='#a79440';chart.fillRect(0,0,length,width);
+    chart.fillStyle='#c7ff6e';chart.fillRect(0,0,length,.38*width);
+    chart.fillStyle='#365ace';chart.fillRect(0,width,length,.013);
+  }
   const edge=ctx.createLinearGradient(0,0,0,width);
   edge.addColorStop(0,'rgba(56,63,72,.57)');
   edge.addColorStop(.41,'rgba(201,201,190,.17)');
@@ -157,6 +175,12 @@ function shield(p,ax,ay,bx,by,width){
 
 function cover(p,x,y,r){
   const {circle,line}=p;
+  if(p.profile){
+    const chart=p.profile.align(p.ctx);
+    chart.beginPath();chart.arc(x,y,r,0,Math.PI*2);
+    chart.fillStyle='#ae7834';chart.fill();
+    chart.lineWidth=.016;chart.strokeStyle='#25cae7';chart.stroke();
+  }
   circle(x,y+.006,r+.004,'rgba(246,245,232,.75)');
   circle(x,y,r+.003,'#59636c');
   circle(x,y,r-.007,'#b4bdc3');

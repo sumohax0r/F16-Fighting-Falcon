@@ -10,7 +10,8 @@ import {gradeAccess} from './roadside.js';
 import {gradePort} from './port-site.js';
 import {cityPlan,gradeCities,cities,districtRadius,districtWidth,districtCell} from './skyline-plan.js';
 import {crosswind,crosswindEdge} from './field.js';
-import {craterShader,craterUniforms,stampCrater,craterOffset,seekCraters} from './craters.js';
+import {craterShader,craterUniforms,stampCrater,craterOffset,seekCraters,resetTerrain as resetCraters} from './craters.js';
+import {wheelRuts} from './wheel-ruts.js';
 import {spanShadow,spanGLSL} from './span-damage.js';
 import {biomeGLSL,biomePixels,biomeSize} from './biomes.js';
 import {weatherFieldGLSL} from './weather-field.js';
@@ -18,7 +19,12 @@ import {forestSurveyMap,forestSurveyGLSL} from './forest-survey.js';
 import {createSceneryStream,sceneryGLSL} from './scenery-stream.js';
 import {forestPaletteGLSL} from './forest-palette.js';
 import {createRegionalMaterial,regionalGLSL} from './regional-material.js';
-export {resetTerrain} from './craters.js';
+
+let sortie=0;
+export function resetTerrain(){
+  resetCraters();
+  sortie++;
+}
 
 // The outer survey samples are uniformly deep water. Extend that seabed
 // beyond the grid for both collision and the fine terrain mesh.
@@ -468,6 +474,9 @@ vec3 cloudParcel(vec3 uv){
 uniform vec3 sun,haze,ambient,sunlight,zenith;
 uniform float fog,storm,clock,base,cloud,gold,quality,variable,night;
 uniform float fidelityTier;
+uniform bool terrainNormals,terrainRoughness,terrainWear,terrainShadows;
+uniform bool terrainOcclusion,terrainIndirect,terrainReflections,terrainWaterReflections;
+uniform bool terrainTrace,terrainMicro;
 ${weatherFieldGLSL}
 ${biomeGLSL}
 float columnCover(vec2 uv){
@@ -529,6 +538,7 @@ const shadows=`
 // Long-range occlusion from the mountain skyline. A wider cone is sampled
 // further uphill, so distant penumbrae are softer than local shadows.
 float sunlightAt(vec3 p){
+  if(!terrainShadows)return 1.;
   float rise=-1.;
   float dist=quality>1.5?24.:42.;
   float penumbra=quality>1.5?.033:quality>.5?.046:.069;
@@ -546,7 +556,7 @@ float sunlightAt(vec3 p){
   return 1.-smoothstep(sun.y-penumbra,sun.y+penumbra,rise);
 }
 float cloudShadow(vec3 p){
-  if(p.y>=base+1900.)return 1.;
+  if(!terrainShadows||p.y>=base+1900.)return 1.;
   vec3 fieldPos=p+sun*max(0.,base+460.-p.y)/max(.125,sun.y);
   vec3 uv=(fieldPos+vec3(clock*14.,0.,clock*4.))*vec3(.000063,.000066,.000063);
   vec4 n=textureLod(cloudMap,cloudParcel(uv),0.);
@@ -658,10 +668,13 @@ void main(){
   world=vec3(point.x,mix(y,max(0.,y),smoothstep(2100.,5900.,cameraPosition.y)),point.y);
   // A spur inside a deep valley still catches skylight on its crest.
   // Limit each contribution separately so the broad valley cannot bury it.
-  float spur=clamp((y-field(point,4.1))*.00265,-.35,.18);
-  float valley=clamp((y-field(point,5.4))*.00053,-.21,.13);
-  float ao=clamp(.91+spur+valley,.41,1.);
-  if(level<2.)ao*=1.-.23*smoothstep(3.,43.,field(point,1.79)-y)*(1.-smoothstep(.6,2.,band));
+  float ao=1.;
+  if(terrainOcclusion){
+    float spur=clamp((y-field(point,4.1))*.00265,-.35,.18);
+    float valley=clamp((y-field(point,5.4))*.00053,-.21,.13);
+    ao=clamp(.91+spur+valley,.41,1.);
+    if(level<2.)ao*=1.-.23*smoothstep(3.,43.,field(point,1.79)-y)*(1.-smoothstep(.6,2.,band));
+  }
   exposure=vec3(ao,sunlightAt(world),cloudShadow(world));
   gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*(world-cameraPosition),1.);
 }
@@ -732,7 +745,8 @@ vec4 reflectedBank(vec3 origin,vec3 ray,float cloudLight){
   vec3 tint=mix(mix(cliff,spruce,trees*(1.-zone.g)),vec3(.74,.8,.87),snow);
   float nearShade=field(xz+sun.xz*215.,1.)-y-sun.y*215.;
   float farShade=field(xz+sun.xz*861.,2.7)-y-sun.y*861.;
-  float direct=cloudLight*max(0.,dot(sun,n))*(1.-smoothstep(-17.,25.,max(nearShade,.26*farShade)));
+  float direct=cloudLight*max(0.,dot(sun,n));
+  if(terrainShadows)direct*=1.-smoothstep(-17.,25.,max(nearShade,.26*farShade));
   vec3 color=tint*(ambient*(.36+.39*n.y)+sunlight*direct);
   color=mix(color,haze,.085*smoothstep(450.,6700.,hit));
   return vec4(color,smoothstep(-.034,.033,peak));
@@ -816,10 +830,10 @@ vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river
   // The compact tier and distant water use one slope sample. Keep the
   // same sky and bank lighting as the full trace through the transition.
   float mu=clamp(dot(view,facet),0.,1.);
-  float weight=quality>.5?(1.-smoothstep(1660.,2700.,range))*(1.-smoothstep(.49,.78,mu)):0.;
+  float weight=(1.-smoothstep(1660.,2700.,range))*(1.-smoothstep(.49,.78,mu));
   vec3 sky=reflectedSky(reflected.y)*.79;
   vec3 mirror=sky;
-  if(weight<1.){
+  if(terrainReflections&&(!terrainTrace||weight<1.)){
     vec4 opposite=textureLod(relief,atlas(p.xz+reflected.xz*285.),.7);
     float crest=(heightOf(opposite.rg)-p.y)/285.;
     vec2 incline=slope(opposite);
@@ -829,7 +843,7 @@ vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river
     mirror=mix(stone*(.66*ambient+sunlight*sunBank),sky,smoothstep(crest-.13,crest+.14,reflected.y));
   }
   float fresnel=.048+(.59-.15*distant)*pow(1.-mu,3.);
-  if(weight>0.){
+  if(terrainTrace&&weight>0.){
     vec4 bankImage=reflectedBank(p,reflected,exposure.z);
     float sunGlow=pow(max(0.,dot(reflected,sun)),18.);
     if(bankImage.a<1.&&reflected.y>.023){
@@ -849,7 +863,7 @@ vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river
     // from that side. Let its darker face read through the blue body.
     fresnel+=(.32+.28*pool)*weight*bankImage.a*(1.-fresnel);
   }
-  if(fidelityTier>2.5&&weight>.01){
+  if(terrainWaterReflections&&weight>.01){
     // Carry the real bridge, the trees and their changing light into
     // smooth pools. Riffles keep the broad terrain reflection instead.
     float calm=(.32+.59*pool)*(1.-.65*breaking)*(1.-.66*rapid);
@@ -867,7 +881,7 @@ vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river
   tint*=mix(vec3(1.),vec3(.58,.66,.47),pool);
   tint*=.97+.34*(grain.r-.5)+.34*(swell.b-.5)+.27*breaking;
   float sunlit=exposure.y*exposure.z;
-  if(bridgeSpan.z>0.){
+  if(terrainShadows&&bridgeSpan.z>0.){
     vec2 hit=p.xz-bridgeDeck.xy+sun.xz*((bridgeSpan.z-p.y)/max(.10,sun.y));
     float along=abs(dot(hit,bridgeDeck.zw));
     float across=dot(hit,vec2(-bridgeDeck.w,bridgeDeck.z));
@@ -903,6 +917,50 @@ vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river
 
 const landFragment=common+riverLight+craterShader+sceneryGLSL+regionalGLSL+`
 uniform sampler2D graniteMap;
+// Project centimetre-scale grain onto each visible face, including the
+// steep sides of outcrops. BA encode the signed gradient. The same texel's
+// grain and fracture channels vary the roughness of the mineral surface.
+// Explicit world derivatives keep each projection filtered at a grazing angle.
+vec4 landGrain(vec3 p,vec3 n,vec3 dx,vec3 dy,float stone,float snow){
+  vec3 w=n*n;
+  w=max(w*w-.018,vec3(0.));
+  w/=dot(w,vec3(1.));
+  vec3 tilt=vec3(0.);
+  float pores=0.;
+  if(w.y>0.){
+    vec4 a=textureGrad(earth,p.xz/8.13,dx.xz/8.13,dy.xz/8.13)-128./255.;
+    tilt.xz+=a.ba*w.y;
+    pores+=dot(a.rg,vec2(.64,.36))*w.y;
+  }
+  if(w.x>0.){
+    vec2 scale=vec2(17.8,8.43);
+    vec4 a=textureGrad(earth,p.zy/scale,dx.zy/scale,dy.zy/scale)-128./255.;
+    tilt.zy+=a.ba*w.x;
+    pores+=dot(a.rg,vec2(.64,.36))*w.x;
+  }
+  if(w.z>0.){
+    vec2 scale=vec2(15.3,7.72);
+    vec4 a=textureGrad(earth,p.xy/scale,dx.xy/scale,dy.xy/scale)-128./255.;
+    tilt.xy+=a.ba*w.z;
+    pores+=dot(a.rg,vec2(.64,.36))*w.z;
+  }
+  tilt-=n*dot(tilt,n);
+  return vec4(tilt*(.36+.38*stone)*(1.-.72*snow),pores);
+}
+// Filter the specular lobe by unresolved normal variance. Smooth films
+// retain a tight highlight nearby instead of flickering as they recede.
+float landSpecular(vec3 n,vec3 view,vec3 mid,float rough){
+  vec3 u=dFdx(n),v=dFdy(n);
+  float alpha=rough*rough;
+  float a2=min(1.,alpha*alpha+min(.28,.34*(dot(u,u)+dot(v,v))));
+  float nh=clamp(dot(n,mid),0.,1.);
+  float den=1.+nh*nh*(a2-1.);
+  float nv=max(.0,dot(n,view)),nl=max(.0,dot(n,sun));
+  float k=.125*(rough+1.)*(rough+1.);
+  float visibility=.25/(mix(nv,1.,k)*mix(nl,1.,k));
+  float fresnel=.04+.96*pow(1.-clamp(dot(mid,view),0.,1.),5.);
+  return min(1.35,.31831*a2*visibility*fresnel/(den*den));
+}
 // Take derivatives before the per-pixel weight test. Scaling both gradients
 // by 2^bias keeps the original mip bias and anisotropic footprint.
 vec3 stoneLayer(vec2 uv,vec2 offset,float bias,float weight){
@@ -962,7 +1020,7 @@ vec3 strata(vec3 p,vec3 n,vec3 view,vec2 fold,vec2 drift,float range,float footp
     // cover metres of rock in a pixel at only a few hundred metres distance.
     float fine=(1.-smoothstep(1570.,3570.,range))*(1.-smoothstep(.49,2.35,footprint));
     vec3 parallax=vec3(0.);
-    if(fidelityTier>3.5&&footprint<.44&&needed>0.){
+    if(terrainNormals&&fidelityTier>3.5&&footprint<.44&&needed>0.){
       // Offset the flakes over their parent slab, in the tangent plane.
       // Height is at most 16 cm. Limit grazing travel and fade it away as
       // the slab becomes subpixel. Keep derivatives on the unshifted plate
@@ -1213,7 +1271,7 @@ void main(){
   // their lines down the face rather than along the tilted bedding. A
   // second projection keeps them narrow through turns in a canyon.
   float wash=0.;
-  if(fidelityTier>2.5){
+  if(terrainWear&&fidelityTier>2.5){
     vec3 run=vec3(p.x+.14*p.z,p.z-.14*p.x,p.y*.17)+vec3(folding+.16*buckle,folding.y)*.46;
     run.xy+=vec2(.58,-.37)*run.z*.14+3.1*(crag.rg-.5);
     run/=238.;
@@ -1272,11 +1330,11 @@ void main(){
   granite*=tint*tint*vec3(.887,.92,.978);
   granite*=1.-.19*basin-.13*alpine*joint+.13*(stratum.r-.5);
   granite*=mix(vec3(1.),vec3(1.39,1.49,1.57),wall);
-  granite*=max(.48,1.+(.64*(scar.x-.26)+.32*scar.w)*localRock-.49*shelterRock);
+  granite*=max(.48,1.+(.64*(scar.x-.26)+.32*scar.w)*localRock-(terrainOcclusion?.49:0.)*shelterRock);
   // Slate in recesses, iron-rich seams and sun-bleached upper shelves.
   // A bed changes colour along its length as the surface erodes.
   granite*=1.+vec3(.68,.48,.31)*ledges+vec3(-.106,.012,.122)*bedding;
-  granite*=1.+vec3(.54,.083,-.244)*mineral.z;
+  if(terrainWear)granite*=1.+vec3(.54,.083,-.244)*mineral.z;
   // Broad units of pale granite and darker, bluer schist cross the
   // folds. Bleached spurs stand out against water-stained recesses.
   float pale=smoothstep(.26,.69,.58*climate.r+.42*region.r+.21*fluting);
@@ -1495,6 +1553,20 @@ void main(){
   reliefN*=strength*inversesqrt(1.+dot(reliefN,reliefN)*1.86);
   normal=normalize(normal-reliefN*max(rock,pieces*(1.-shoulder))*(1.-.64*snow)+
     vec3(grit.b-.5,0.,grit.a-.5)*(.19*scree+.049*snow)*(1.-shoulder));
+  if(!terrainNormals)normal=normalM;
+  float pores=0.;
+  if((terrainMicro||terrainRoughness)&&footprint<.36&&range<850.){
+    vec4 fines=landGrain(p,normalM,dx,dy,rock,snow);
+    fines*=(1.-smoothstep(.072,.36,footprint))*(1.-smoothstep(420.,850.,range));
+    if(terrainMicro)normal=normalize(normal+fines.xyz*(1.-.64*shoulder));
+    pores=fines.w;
+  }
+  if(terrainWear&&shoulder>.0){
+    // A broken, dusty edge blends the road into the surrounding soil.
+    float edge=4.*shoulder*(1.-shoulder);
+    float chips=smoothstep(.34,.78,.57*grit.r+.43*grain.g);
+    c*=1.-.21*edge*chips+.17*shoulder*(grit.g-.5);
+  }
   vec4 cut=craterSample(p.xz);
   if(cut.y>0.){
     // Exposed earth, freshly split stone and a blackened central pit.
@@ -1508,19 +1580,23 @@ void main(){
     c=mix(c,rubble,coverBurn);
     normal=normalize(normal+vec3(cut.z,0.,cut.w)*normal.y);
   }
-  float beam=exposure.y*exposure.z*max(0.,dot(normal,sun))*(1.-.46*shelterRock);
+  float beam=exposure.y*exposure.z*max(0.,dot(normal,sun));
+  if(terrainShadows)beam*=1.-.46*shelterRock;
   float shelter=1.-.39*max(0.,basin)+.13*max(0.,-basin);
   shelter*=1.-.17*shelterRock-.09*alpine*chute;
+  if(!terrainOcclusion)shelter=1.;
   float bounce=.32+.43*max(0.,normal.y)+.09*alpine*dot(normal,vec3(-.46,.27,.84));
   vec3 skylight=ambient*bounce*exposure.x*shelter*(.63+.37*exposure.z);
-  skylight+=ambient*wall*vec3(.081,.096,.116)*(.75+.25*exposure.z);
   // Light returned by opposing slopes warms the bottoms of shadowed
   // ravines. Keep the blue skylight on snow and retain storm contrast.
-  skylight*=1.+vec3(.24,.104,-.10)*clearDay*(1.-snow)*(1.-.62*beam);
+  if(terrainIndirect){
+    skylight+=ambient*wall*vec3(.081,.096,.116)*(.75+.25*exposure.z);
+    skylight*=1.+vec3(.24,.104,-.10)*clearDay*(1.-snow)*(1.-.62*beam);
+  }
   skylight*=1.+clamp((normal.y-normalM.y)*.87,-.32,.45)*exposed;
   // Project the roof heights stored beside the road mask. Sample only
   // locally, using longer strides for the tail of a sunset shadow.
-  if(abs(p.x)<3200. && abs(p.z)<10600. && p.y<250. && range<5300.){
+  if((terrainShadows||terrainOcclusion)&&abs(p.x)<3200. && abs(p.z)<10600. && p.y<250. && range<5300.){
     float shade=0.;
     vec2 ray=sun.xz/vec2(10240.,20480.);
     for(int i=0;i<6;i++){
@@ -1530,8 +1606,8 @@ void main(){
       if(i==2 && (quality<.5||sun.y>.39))break;
     }
     float nearTown=1.-smoothstep(2600.,5300.,range);
-    beam*=1.-.93*shade*nearTown;
-    skylight*=1.-nearTown*(.14*shade+.32*smoothstep(.03,.28,streets.g));
+    if(terrainShadows)beam*=1.-.93*shade*nearTown;
+    if(terrainOcclusion)skylight*=1.-nearTown*(.14*shade+.32*smoothstep(.03,.28,streets.g));
   }
   // Low amber sunlight on snow and pale feldspar. Shade stays cool and
   // any intervening ridge still blocks all of the direct illumination.
@@ -1539,7 +1615,7 @@ void main(){
   float glow=summit*(1.-night)*(.28+.72*gold)*smoothstep(.02,.47,beam);
   vec3 warm=sunlight*(1.+vec3(.68,.21,-.083)*glow);
   float film=0.;
-  if(fidelityTier>1.5&&range<13100.&&(storm>0.||variable>0.)){
+  if((fidelityTier>1.5||terrainRoughness||terrainTrace)&&range<13100.&&(storm>0.||variable>0.)){
     float rain=surfaceRain(p,range);
     // Absorption darkens fine soil first. Water shines most on broken
     // slate, damp gullies and bare gravel, least under foliage and ice.
@@ -1549,9 +1625,18 @@ void main(){
   }
   vec3 lit=c*(skylight+warm*beam);
   vec3 mid=normalize(sun+view);
-  float spec=pow(max(dot(normal,mid),.0),19.)*beam;
-  lit+=sunlight*spec*(.006+(fidelityTier>1.5?film:storm)*.075+.029*snow+.14*strand+.19*wetSand);
-  if(film>.001){
+  if(terrainRoughness){
+    float rough=mix(.86,.59,rock)+.11*forest-.19*shoulder+.14*scree;
+    rough=mix(rough,.46,snow);
+    rough+=.28*pores+.19*(grit.g-.5)+.16*shelterRock;
+    float wet=max(film,max(wetSand,.74*strand));
+    rough=mix(rough,.25+.14*(grit.r-.5),wet);
+    lit+=sunlight*beam*landSpecular(normal,view,mid,clamp(rough,.23,1.));
+  }else{
+    float spec=pow(max(dot(normal,mid),.0),19.)*beam;
+    lit+=sunlight*spec*(.006+(fidelityTier>1.5?film:storm)*.075+.029*snow+.14*strand+.19*wetSand);
+  }
+  if(terrainReflections&&film>.001){
     float grazing=1.-clamp(dot(normal,view),0.,1.);
     float fresnel=.036+.64*grazing*grazing*grazing*grazing;
     float polish=clamp(.28+.67*rock+.22*wash+.41*strand+.51*shoulder,0.,1.);
@@ -1745,7 +1830,7 @@ void main(){
   vec3 reflection=reflectedSky(rayY)*.69;
   float sunCloud=pow(max(0.,dot(ray,sun)),13.);
   reflection+=sunlight*sunCloud*(.066+.104*gold);
-  if(quality>.5&&mu<.75){
+  if(terrainTrace&&mu<.75){
     // Clouds occupy a shell above the water. A blurred sample of the sky
     // volume supplies the movement of their reflection between the swells.
     vec3 skyPos=p+ray*(base+435.)/max(.125,rayY);
@@ -1781,7 +1866,7 @@ void main(){
         shade=max(shade,1.-smoothstep(3.8,7.4+.008*h,d));
       }
     }
-    light*=1.-.91*shade;
+    if(terrainShadows)light*=1.-.91*shade;
     float u=min(local.x,span-local.x);
     float caisson=max(abs(u-.225*span)-13.,abs(local.y)-24.5);
     float strut=max(min(abs(u-151.),abs(u-286.))-5.5,abs(abs(local.y)-7.)-3.55);
@@ -1789,12 +1874,14 @@ void main(){
     pier=1.-smoothstep(-2.,19.,footing+18.*rough.x);
     pierFoam=(1.-smoothstep(.2,6.,footing+5.*(chop.b-.5)))*smoothstep(.28,.77,.61*ripple.b+.39*chop.a);
   }
-  reflection=mix(reflection,mountain*(.71+.29*cloudLight),blocked*.94);
-  fresnel+=.24*lee*blocked*(1.-fresnel);
+  if(terrainReflections){
+    reflection=mix(reflection,mountain*(.71+.29*cloudLight),blocked*.94);
+    fresnel+=.24*lee*blocked*(1.-fresnel);
+  }
   // Where a headland fills the horizon, resolve its near reflection
   // against the same relief as the river. Open ocean and elevated views
   // continue using the coarser skyline already traced by the vertices.
-  if(quality>.5&&skyLight.z>.086&&reach<2050.&&mu<.57){
+  if(terrainTrace&&skyLight.z>.086&&reach<2050.&&mu<.57){
     vec2 tilt=longSlope*(.36+.27*windSpeed+.32*storm);
     vec3 reflected=reflect(-view,normalize(vec3(tilt.x,1.,tilt.y)));
     vec4 bankImage=reflectedBank(p,reflected,cloudLight);
@@ -1893,8 +1980,10 @@ void main(){
   marine*=1.-tidalSilt*(1.-shallows)*.45*exp(-.4*bed);
   vec3 body=marine*(ambient*1.1+sunlight*light*.72);
   body*=1.+.26*(roll.b-.5)+.19*(chop.b-.5);
-  body*=1.-.77*pier;
-  reflection*=1.-.56*pier;
+  if(terrainOcclusion){
+    body*=1.-.77*pier;
+    reflection*=1.-.56*pier;
+  }
   float lace=clamp(ripple.a*.48+chop.a*.27+.51*(ripple.b-.38)+.51*(chop.g-.41),0.,1.);
   if(quality>.5&&depth<17.&&reach<1150.){
     vec2 caustic=bottom-.71*flow+vec2(.17,-.14)*clock+(ripple.rg-.5)*.65;
@@ -1990,8 +2079,11 @@ void main(){
       calm=1.-smoothstep(0.,23.,max(abs(marina.x-88.)-80.,abs(marina.y-7.)-104.));
     }
     float contact=1.-smoothstep(-.6,terminal?11.:7.,wall+5.*rough.x);
-    body*=(1.-.73*contact)*(1.-.27*calm);
-    reflection*=1.-.53*contact;
+    body*=1.-.27*calm;
+    if(terrainOcclusion){
+      body*=1.-.73*contact;
+      reflection*=1.-.53*contact;
+    }
     surf=surf*(1.-.92*calm)+contact*.13*lace;
   }
   // Project the flight deck onto the water. The hull casts a separate
@@ -2005,15 +2097,18 @@ void main(){
     float edge=mix(35.,41.,smoothstep(-1.,1.,deck.x));
     edge=deckScale*mix(edge,25.,smoothstep(94.,147.,abs(deck.y)/deckScale));
     float shade=1.-smoothstep(-1.,4.,max(abs(deck.x)-edge,abs(deck.y)-${carrier.halfLength.toFixed(1)}));
-    body*=(1.-.72*contact)*(1.-.61*shade*light);
-    light*=1.-.94*shade;
+    if(terrainOcclusion)body*=1.-.72*contact;
+    if(terrainShadows){
+      body*=1.-.61*shade*light;
+      light*=1.-.94*shade;
+    }
     // In the reflected ray's horizontal projection, find the closest
     // hull station, stopping at the deck height. Distort it with waves.
     vec2 aim=ray.xz/max(.12,rayY);
     vec2 weighted=aim*vec2(1.,.018);
     float height=clamp(-dot(weighted,carrierXZ)/max(.001,dot(weighted,aim)),0.,19.);
     float steel=1.-smoothstep(-2.,4.,carrierSide(carrierXZ+height*aim)-height*.38*deckScale);
-    reflection=mix(reflection,vec3(.048,.064,.078)*(.46+.46*light),steel*.91);
+    if(terrainReflections)reflection=mix(reflection,vec3(.048,.064,.078)*(.46+.46*light),steel*.91);
     float froth=1.-smoothstep(.21,3.1,abs(side+2.5*(chop.b-.5)+1.4*(ripple.r-.5)));
     surf=max(surf,froth*smoothstep(.26,.85,lace+.3*roll.b)*(.54+.29*storm));
   }
@@ -2033,11 +2128,11 @@ void main(){
     float bow=smoothstep(-68.,-31.,aft);
     float width=mix(1.2,11.7,bow)*(1.-.27*smoothstep(46.,63.,aft));
     float underHull=(1.-smoothstep(width*.74,width+8.,x))*(1.-smoothstep(61.,73.,abs(aft)));
-    body*=1.-.74*underHull;reflection*=1.-.61*underHull;
+    if(terrainOcclusion){body*=1.-.74*underHull;reflection*=1.-.61*underHull;}
     vec2 mirror=diff-view.xz*12./max(.16,view.y)+rough*32.;
     float vessel=(1.-smoothstep(8.,19.,abs(dot(mirror,right))))*(1.-smoothstep(40.,57.,abs(dot(mirror,forward))));
     vec3 hull=naval?vec3(.094,.117,.135):vec3(.43,.48,.49);
-    reflection=mix(reflection,hull*(.31+.72*light),vessel*.65);
+    if(terrainReflections)reflection=mix(reflection,hull*(.31+.72*light),vessel*.65);
     float speed=naval?patrolPower[j]:ferryPower[k];
     if(speed<.001||aft< -72.)continue;
     // Narrow spray adheres to the rising stem, then splits into arms.
@@ -2061,7 +2156,7 @@ void main(){
   }
   // Only trace where useful silhouettes are nearby. In open ocean,
   // the reflected clouds and horizon already describe the whole view.
-  if(fidelityTier>2.5&&structure>.01&&reach<2400.&&mu<.68){
+  if(terrainWaterReflections&&structure>.01&&reach<2400.&&mu<.68){
     float focus=(1.-smoothstep(1250.,2400.,reach))*(1.-smoothstep(.4,.68,mu));
     float calm=(.88-.41*windSpeed)*(1.-.71*storm)*(1.-.74*min(surf,1.));
     vec4 detail=reflectedView(p,ray,structure*focus*calm);
@@ -2142,6 +2237,9 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
     sunlight:new T.Color(1.14,1.03,.9),ambient:new T.Color(.38,.47,.59),
     zenith:new T.Color(0x174378),fog:.00004,base:1950,storm:0,cloud:.48,variable:0,
     gold:0,night:0,clock:0,quality:1,fidelityTier:2,halfSize:64,relief:null,runoff:null,breakers:null,cloudMap:noiseTex,
+    terrainNormals:true,terrainMicro:false,terrainRoughness:false,terrainWear:true,
+    terrainShadows:true,terrainOcclusion:true,terrainIndirect:true,
+    terrainReflections:true,terrainTrace:true,terrainWaterReflections:false,
     ferries:[new T.Vector4(),new T.Vector4(),new T.Vector4()],curve:new T.Vector3(),
     ferryPower:new T.Vector3(),mooredShadow:new T.Vector3(),
     patrol:[new T.Vector4(),new T.Vector4()],patrolPower:new T.Vector2(),
@@ -2177,6 +2275,7 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
   sea.renderOrder=-.5;
   land.renderOrder=-1;
   const forest=createForest(scene,uniforms,common+shadows+localSurface,baseGround);
+  const tracks=wheelRuts(scene,uniforms,common,shadows);
   let filtering=0;
   let updateCoast;
   const ready=Promise.all([reliefReady,textureReady]).then(([map])=>{
@@ -2195,10 +2294,21 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
       const [stats]=await Promise.all([survey.settle(options),regional.settle(options)]);
       return stats;
     },
-    update(camera,time,weather,quality=1,tier=quality*2,flight){
+    update(camera,time,weather,quality=1,tier=quality*2,flight,effects){
       survey.update(camera,time,tier,flight);
       regional.update(time,tier);
       uniforms.fidelityTier.value=tier;
+      // Standalone views without overrides keep their original tier budgets.
+      uniforms.terrainNormals.value=effects?.normals??true;
+      uniforms.terrainMicro.value=effects?.normals??false;
+      uniforms.terrainRoughness.value=effects?.roughness??false;
+      uniforms.terrainWear.value=effects?.wear??true;
+      uniforms.terrainShadows.value=effects?.shadows??true;
+      uniforms.terrainOcclusion.value=effects?.occlusion??true;
+      uniforms.terrainIndirect.value=effects?.indirect??true;
+      uniforms.terrainReflections.value=effects?.reflections??true;
+      uniforms.terrainTrace.value=effects?.reflections??quality>0;
+      uniforms.terrainWaterReflections.value=effects?.waterReflections??tier>2;
       const desired=Math.min(maxAnisotropy,1<<tier);
       if(desired!==filtering){
         filtering=desired;
@@ -2207,7 +2317,9 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
           if(map.image)map.needsUpdate=true;
         }
       }
-      seekCraters(time-(weather.startTime||0));
+      const elapsed=time-(weather.startTime||0);
+      seekCraters(elapsed);
+      tracks(camera,elapsed,weather,flight,effects?.ruts??false,sortie);
       uniforms.variable.value=weather.variable||0;
       uniforms.night.value=weather.night||0;
       for(const k of ['sun','haze','sunlight','ambient','zenith','fog','base','cloud','storm','gold']){

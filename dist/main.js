@@ -16,6 +16,8 @@ import {bayOptions,stationDeck,fittingNote} from './bay-controls.js';
 import {frameCadence,menuFps,flightRates} from './instrumentation.js';
 import {motionBlurPreference} from './profile.js';
 import {profiles,graphicsTier,setTier} from './fidelity.js';
+import {autoMotion,chooseEffect,cleanEffects,effectChoice} from './render-options.js';
+import {advancedGraphics,motionNames,overridesLabel} from './render-settings.js';
 import {watchDownloads,preparing,report} from './assets.js';
 import {icon} from './icons.js';
 import {careerHeader,sortieBadge,briefingReward,settleSortie} from './commendations.js';
@@ -67,6 +69,9 @@ try{
 // A flight cap is opt-in per browser. The former boolean default
 // was also stored by unrelated settings changes in the previous build.
 delete settings.limit60;
+settings.effects=cleanEffects(settings.effects);
+settings.reducedMotion=motion.matches;
+settings.autoQuality=settings.autoQuality!==false;
 // Preserve the old Performance, Balanced and High selections as Low,
 // Medium and High. Auto is re-evaluated after warm-up on every launch.
 setTier(settings,graphicsTier(settings));
@@ -347,10 +352,23 @@ function outputReadout(){
   $('detailReadout').textContent=profiles[settings.fidelity]+separator+pixels+
     (settings.autoQuality?separator+engine.graphicsTarget+' FPS threshold':'');
   $('s-quality').options[0].textContent='Auto · '+profiles[engine.autoProfile()];
+  $('s-motionBlur').options[0].textContent='Auto · '+motionNames[autoMotion(settings)];
+  $('effectCount').textContent=overridesLabel(settings);
 }
 // A paused flight can rotate while Graphics is open. Read after the
 // renderer has resized so the displayed numbers match its new buffer.
-window.addEventListener('resize',()=>{if($('s-quality'))requestAnimationFrame(outputReadout)});
+let fxPanel;
+window.addEventListener('resize',()=>requestAnimationFrame(()=>{
+  if(dialog==='Advanced graphics')fxPanel?.refresh();
+  else outputReadout();
+}));
+function advanced(){
+  fxPanel=advancedGraphics({modal,engine,select,save,settings,inFlight:active,back(){
+    fxPanel=null;
+    preferences('Graphics');
+    $('advancedGraphics').focus({preventScroll:true});
+  }});
+}
 function describe(key){
   if(!$('settingTitle')||!desc[key])return;
   const line=$('s-'+key).closest('.row');
@@ -368,9 +386,11 @@ function preferences(tab='Graphics',device=standardPad()?'Gamepad':settings.touc
     profiles[engine.autoProfile()]+'</option>'+profiles.map((n,i)=>'<option value="'+i+'">'+n+'</option>').reverse().join('')+'</select>';
   const vol=Math.round(settings.volume*100);
   const settingsHTML={
-    Graphics:()=>row('quality','Graphics profile',profile)+toggle('nativeResolution','Native resolution')+
+    Graphics:()=>row('quality','Graphics profile',profile)+
+      '<button class="row" id="advancedGraphics" data-go="advanced"><span>Advanced graphics</span><b id="effectCount"></b>'+icon('down')+'</button>'+
+      toggle('nativeResolution','Native resolution')+
       row('flightLimit','Flight frame rate',options('flightLimit',flightRates.map(hz=>hz?hz+' FPS':'Uncapped')))+
-      row('motionBlur','Motion blur',options('motionBlur',['Off','Subtle','Cinematic']))+
+      row('motionBlur','Motion blur',options('motionBlur',motionNames,motionNames[autoMotion(settings)]))+
       toggle('adaptiveScenery','Adaptive scenery')+toggle('adaptiveClouds','Adaptive clouds')+toggle('stats','Stats for nerds')+
       row('theme','Interface style',options('theme',looks)),
     Flight:()=>difficultyRow()+row('weather','Weather',options('weather',fronts.map(w=>w.name)))+
@@ -397,9 +417,20 @@ function preferences(tab='Graphics',device=standardPad()?'Gamepad':settings.touc
     '<aside class="briefing"><div class="scope" aria-hidden="true"><div class="miniMenu"><img src="falcon-logo.webp" alt=""><b>Free flight</b><span>Loadout</span><span>Missions</span><span>Multiplayer</span><span>Settings</span></div></div><h3 id="settingTitle"></h3><p id="settingInfo"></p><div id="detailReadout"></div></aside></div>'+
     '<div class="configFoot"><button data-go="back"><kbd>Esc</kbd> Back</button><img src="falcon-logo.webp" alt=""></div>',active?pauseMenu:null);
   $('shade').className='settingsMode';
-  if($('s-quality'))$('s-quality').value=settings.autoQuality?'-1':String(settings.fidelity);
+  if($('s-quality')){
+    $('s-quality').value=settings.autoQuality?'-1':String(settings.fidelity);
+    $('s-motionBlur').value=effectChoice(settings,'motionBlur');
+  }
   const show=e=>{
     const cue=e.target.closest('[data-alert]'),line=e.target.closest('.row');
+    if(line?.id==='advancedGraphics'){
+      $('options').querySelector('.chosen')?.classList.remove('chosen');
+      line.classList.add('chosen');
+      $('options').nextElementSibling.querySelector('.scope').classList.remove('themePreview');
+      $('settingTitle').textContent='Advanced graphics';
+      $('settingInfo').textContent='Adjust materials, lighting, world interaction and camera effects individually. Leave any effect on Auto to follow your graphics profile.';
+      return;
+    }
     const shortcut=line?.querySelector('[data-shortcut]');
     if(!cue&&!shortcut&&e.target.id!=='resetKeys'){
       describe(line?.querySelector('[data-set]')?.dataset.set);
@@ -445,10 +476,10 @@ $('content').addEventListener('input',e=>{
     settings.autoQuality=useAuto;
   }else settings[k]=el.type==='checkbox'?el.checked:+el.value;
   if(k==='stats')showStats();
-  if(k==='motionBlur')settings.autoMotionBlur=false;
+  if(k==='motionBlur')chooseEffect(settings,k,+el.value);
   if(k==='theme')applyLook();
   if(k==='readability')document.body.dataset.readability=settings.readability;
-  if(['quality','nativeResolution','adaptiveClouds','adaptiveScenery'].includes(k))engine?.resize();
+  if(['quality','nativeResolution','adaptiveClouds','adaptiveScenery','motionBlur'].includes(k))engine?.resize();
   if(k==='touch')engine?.touchControls();
   if(k==='view'&&active)engine?.view(settings.view);
   if(k==='invert'&&$('guide')){
@@ -1216,7 +1247,7 @@ $('content').addEventListener('click',e=>{
     track('replay_open',{mission_id:currentId,from_result:Number(finished)});
   };
   const actions={
-    feedback,sendFeedback,review,reconfigure,lobby:()=>manageMatch('lobby'),
+    advanced,feedback,sendFeedback,review,reconfigure,lobby:()=>manageMatch('lobby'),
     pauseMatch:()=>manageMatch('pause'),resumeMatch:()=>manageMatch('resume'),
     roster:()=>{const campaign=storyMode;menu();if(campaign)archive(currentId);else listMissions()},
     rebrief:()=>{menu(false,true);briefing(currentId)},launch:()=>launch(+b.dataset.launch),resume,map:showMap,settings:preferences,controls:()=>controlPanel(),menu,
@@ -1338,10 +1369,11 @@ let titleLoop=0;
 const orbit={x:0,y:0,held:false,reduced:motion.matches};
 motion.addEventListener('change',()=>{
   orbit.reduced=motion.matches;
-  if(!settings.autoMotionBlur)return;
-  Object.assign(settings,motionBlurPreference(settings,motion.matches));
-  const control=$('s-motionBlur');
-  if(control)control.value=settings.motionBlur;
+  settings.reducedMotion=motion.matches;
+  if(settings.autoMotionBlur)Object.assign(settings,motionBlurPreference(settings,motion.matches));
+  engine?.resize();
+  if(dialog==='Advanced graphics')fxPanel?.refresh();
+  else outputReadout();
 });
 zone.onpointerdown=e=>{
   if(!e.isPrimary||e.button!==0||dialog||loading||viewer||active)return;

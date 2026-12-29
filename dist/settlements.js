@@ -125,12 +125,13 @@ function material(uniforms,common){
       }
       void main(){
         vec3 p=world+cameraPosition,paint=basePaint;
-        vec3 n=normalize(cross(dFdx(world),dFdy(world)));
+        vec3 wx=dFdx(world),wy=dFdy(world);
+        vec3 n=normalize(cross(wx,wy));
         vec2 uv=panel.xy,dx=dFdx(uv),dy=dFdy(uv),w=abs(dx)+abs(dy);
         vec3 eye=normalize(-world);
         float kind=panel.z;
         float nearDetail=1.-smoothstep(.08,.52,max(w.x,w.y));
-        float shine=0.;
+        float shine=0.,power=16.;
         float dusk=max(night,max(storm,gold));
         vec3 lamps=vec3(0.);
         if(kind<-.5){
@@ -159,19 +160,29 @@ function material(uniforms,common){
             float slats=step(.57,fract(uv.y*14.))*fine;
             paint*=.85-fan*(.67-.23*slats)+.18*step(.42,r);
           }else if(kind< -1.5){
-            vec2 gravel=texture2D(earth,p.xz/11.).rg;
+            vec4 gravel=texture2D(earth,p.xz/11.);
             float seam=smoothstep(.41,.5,abs(fract(uv.x*8.)-.5))*fine;
             float rim=smoothstep(.421,.49,max(edge.x,edge.y));
             float damp=smoothstep(.54,.85,gravel.y+rim*.19)*(.21+.42*storm);
             paint*=(.72+.46*gravel.x-.27*rim-.18*seam)*(1.-damp);
             shine=.014+damp*.23;
+            if(terrainNormals&&nearDetail>0.){
+              vec2 tilt=.49*nearDetail*grainNormal(gravel);
+              n=normalize(n+vec3(tilt.x,0.,tilt.y));
+            }
+            if(terrainRoughness&&nearDetail>0.){
+              float rough=finishRoughness(.78+.17*seam,gravel,damp);
+              shine*=1.+nearDetail*(.51-rough);
+              power+=nearDetail*71.*(1.-rough);
+            }
+            if(terrainWear)paint*=1.-.31*rim*nearDetail*smoothstep(.35,.71,gravel.r);
           }else{
             vec2 module=abs(fract(uv*vec2(4.,2.))-.5);
             float rail=smoothstep(.43,.49,max(module.x,module.y));
             float rows=abs(fract(uv.y*14.)-.5);
             float joints=smoothstep(.426,.5,rows)*(1.-smoothstep(.01,.048,w.y));
             paint+=.146*rail*fine+.028*joints;
-            paint+=mix(haze,zenith,smoothstep(0.,.91,reflect(-eye,n).y))*.093;
+            if(terrainReflections)paint+=mix(haze,zenith,smoothstep(0.,.91,reflect(-eye,n).y))*.093;
             shine=.096;
           }
         }else if(kind>13.5){
@@ -197,13 +208,16 @@ function material(uniforms,common){
           float grazing=1.-facing;grazing*=grazing;
           // A vertical pane usually reflects the ground when viewed from
           // above. Let its sky reflection brighten only near the horizon.
-          vec3 ray=reflect(-eye,n);
-          vec3 glass=mix(vec3(.021,.039,.046),haze*.33,smoothstep(-.33,.078,ray.y));
-          glass=mix(glass,zenith*.54,smoothstep(.06,.84,ray.y));
-          glass*=.75+.79*grazing+storm*.18;
+          vec3 glass=vec3(.045,.078,.091);
+          if(terrainReflections){
+            vec3 ray=reflect(-eye,n);
+            glass=mix(vec3(.021,.039,.046),haze*.33,smoothstep(-.33,.078,ray.y));
+            glass=mix(glass,zenith*.54,smoothstep(.06,.84,ray.y));
+            glass*=.75+.79*grazing+storm*.18;
+          }
           // Integrate the average colour and occupancy once the bays
           // resolve to less than two pixels, including at night.
-          float baseShade=.61+.39*smoothstep(-.01,.31,uv.y);
+          float baseShade=terrainOcclusion?.61+.39*smoothstep(-.01,.31,uv.y):1.;
           vec3 facade=paint*baseShade;
           paint=mix(facade*.92,glass,coverage);
           lamps=vec3(.113,.074,.039)*coverage*dusk;
@@ -227,19 +241,27 @@ function material(uniforms,common){
             float ledge=1.-smoothstep(.01,.046+fw.y*.38,abs(cell.y+.419));
             // Streaks below projecting sills, uneven timber courses and
             // darker wet plinths all reuse the existing terrain texture.
-            vec2 grain=vec2(.5);
-            if(quality>.5){
+            vec4 grain=vec4(.5);
+            if(quality>.5||terrainNormals||terrainRoughness||terrainWear){
               vec2 coord=uv*vec2(.32,.076)+p.xz*.031;
-              grain=textureLod(earth,coord,max(0.,log2(max(fw.x*175.,fw.y*39.)))).rg;
+              grain=textureLod(earth,coord,max(0.,log2(max(fw.x*175.,fw.y*39.))));
             }
-            float stain=(1.-smoothstep(.008,.111,abs(abs(cell.x)-size.x)))*
-              (1.-smoothstep(-size.y-.14,-size.y,cell.y))*(.05+.19*grain.r);
-            facade*=.87+.21*grain.g-stain;
+            if(terrainWear){
+              float streak=(1.-smoothstep(.008,.111,abs(abs(cell.x)-size.x)))*
+                (1.-smoothstep(-size.y-.14,-size.y,cell.y));
+              float deposit=smoothstep(.31,.78,grain.g+.23*grain.r);
+              facade*=1.-deposit*(.13+.31*streak);
+            }
+            facade*=quality>.5?.87+.21*grain.g:.975;
+            vec2 tilt=grainNormal(grain)*(home?.32:.44);
+            float wallRough=home?.59:.76;
             if(home){
               bool upright=basePaint.b>basePaint.r*.8;
               float course=fract(17.*(upright?uv.x:uv.y));
               float plank=smoothstep(.68,.99,course)-.39*(1.-smoothstep(0.,.25,course));
               facade*=1.-.26*plank*fine-.22*smoothstep(.34,.51,cell.y);
+              tilt+=(upright?vec2(1.,0.):vec2(0.,1.))*(.25*plank*fine);
+              wallRough+=.19*plank*fine;
             }else{
               facade*=1.-.19*ledge-.15*smoothstep(.44,.49,abs(cell.x));
             }
@@ -247,7 +269,7 @@ function material(uniforms,common){
               office?vec3(.061,.083,.091):facade*.66;
             vec3 siding=mix(facade,frame,trim);
             siding=mix(siding,frame*.38,opening);
-            siding*=1.-.27*lintel-.28*lip;
+            if(terrainShadows)siding*=1.-.27*lintel-.28*lip;
             siding+=.076*lip;
             // Blinds and partitions sit behind the glass. Their apparent
             // offset changes with the aircraft's elevation and bearing.
@@ -259,7 +281,7 @@ function material(uniforms,common){
             vec2 bars=1.-smoothstep(vec2(.005),vec2(.017)+fw*.28,sash);
             float grille=max(bars.x,bars.y)*(1.-smoothstep(.025,.115,max(w.x,w.y)));
             vec3 paneColor=glass*(.62+.47*seed)+vec3(.126,.111,.084)*blind*(1.-.44*slat);
-            paneColor*=(1.-.22*jamb)*(.76+.24*smoothstep(-size.y,.03,inside.y));
+            if(terrainOcclusion)paneColor*=(1.-.22*jamb)*(.76+.24*smoothstep(-size.y,.03,inside.y));
             paneColor=mix(paneColor,frame*.78,grille);
             vec3 front=mix(siding,paneColor,pane);
             float door=kind>1.5&&home?aperture(uv-vec2(.5,.377),vec2(.215,.377),fw):0.;
@@ -277,10 +299,23 @@ function material(uniforms,common){
             room*=occupied*dusk*pane*(1.-grille)*(1.-door)*(1.-.66*blind)*(1.-.53*jamb);
             // Skylight reflected toward the eye remains visible on the
             // shadowed face of the building and warms with the evening sky.
-            room+=glass*pane*(1.-grille)*(1.-door)*(.21+.37*grazing);
+            if(terrainReflections)room+=glass*pane*(1.-grille)*(1.-door)*(.21+.37*grazing);
             lamps=mix(lamps,room,nearDetail);
             paint=mix(paint,front,nearDetail);
-            shine=mix(shine,pane*(1.-grille)*(.089+.135*grazing),nearDetail);
+            float glazing=pane*(1.-grille)*(1.-door);
+            if(terrainIndirect)
+              lamps+=sunlight*paint*vec3(.043,.032,.018)*(1.-glazing)*(1.-smoothstep(.5,4.,uv.y))*nearDetail;
+            shine=mix(shine,glazing*(.089+.135*grazing),nearDetail);
+            if(terrainNormals){
+              tilt*=1.-max(door,trim);
+              tilt.y+=.22*(lip-lintel)*fine*(1.-door);
+              n=panelNormal(n,wx,wy,dx,dy,tilt*nearDetail);
+            }
+            if(terrainRoughness){
+              float rough=finishRoughness(mix(wallRough,.19,glazing),grain,urbanDamp);
+              shine=shine*(1.-.46*nearDetail*rough)+.024*nearDetail*(1.-rough)*(1.-glazing);
+              power+=nearDetail*118.*(1.-rough);
+            }
           }
           if(uv.y<0.){
             float damp=smoothstep(.06,.39,-uv.y);
@@ -291,15 +326,27 @@ function material(uniforms,common){
         }else if(kind>2.5 && kind<3.5){
           float clay=step(.032,basePaint.r-basePaint.b);
           float cover=clay>.5?-8.:basePaint.b>basePaint.r+.012?-9.:-7.;
-          float relief=nearDetail>0.?roofRelief(uv*vec2(3.,2.),w*vec2(3.,2.),cover):0.;
-          vec2 grit=texture2D(earth,p.xz/13.).rg;
-          float patina=smoothstep(.49,.86,grit.y+.22*(1.-smoothstep(0.,.32,uv.y)));
-          paint*=.75+relief+.39*grit.r;
-          paint=mix(paint,vec3(.065,.073,.042),patina*.23);
+          vec2 metres=uv*vec2(3.,2.);
+          vec4 profile=nearDetail>0.?roofProfile(metres,w*vec2(3.,2.),cover):vec4(0.);
+          vec4 grit=texture2D(earth,metres/13.+basePaint.rb);
+          paint*=.75+profile.x+.39*grit.r;
+          if(terrainWear&&nearDetail>0.){
+            float edge=1.-smoothstep(0.,.32,uv.y);
+            paint=roofPatina(paint,step(-7.5,cover),grit,edge,nearDetail);
+          }
+          if(terrainNormals&&nearDetail>0.){
+            vec2 tilt=profile.yz+grainNormal(grit)*mix(.43,.18,step(-7.5,cover));
+            n=panelNormal(n,wx,wy,dx,dy,tilt*nearDetail);
+          }
           float wet=surfaceFilm(p);
           paint*=1.-wet*(.28-.08*grit.g);
-          shine=(.031+.12*wet)*(1.-.54*clay-.26*patina);
-          if(fidelityTier>2.5&&wet>.0){
+          shine=(.031+.12*wet)*(1.-.54*clay);
+          if(terrainRoughness&&nearDetail>0.){
+            float rough=finishRoughness(profile.w,grit,wet);
+            shine*=1.+nearDetail*(.57-rough);
+            power+=nearDetail*109.*(1.-rough);
+          }
+          if(terrainReflections&&fidelityTier>2.5&&wet>.0){
             vec3 ray=reflect(-eye,n);
             lamps+=roadSky(ray)*wet*(.018+.023*grit.r)*(1.-.47*clay)*smoothstep(.0,.36,ray.y);
           }
@@ -319,11 +366,11 @@ function material(uniforms,common){
               float sky=smoothstep(-.2,.11,ray.y);
               float wet=surfaceFilm(p);
               paint*=1.-.095*wet;
-              lamps+=fade*(roadSky(ray)*sky*(.034+.26*rim+.043*wet)+
-                sunlight*pow(max(.0,dot(ray,sun)),173.)*(.23+.29*wet));
+              if(terrainReflections)lamps+=fade*roadSky(ray)*sky*(.034+.26*rim+.043*wet);
+              lamps+=fade*sunlight*pow(max(.0,dot(ray,sun)),173.)*(.23+.29*wet);
             }
           }else if(kind<8.5){
-            float sky=smoothstep(-.13,.32,reflect(-eye,n).y);
+            float sky=terrainReflections?smoothstep(-.13,.32,reflect(-eye,n).y):0.;
             float seal=smoothstep(.43,.488,max(abs(uv.x),abs(uv.y-.5)));
             paint=mix(paint,haze*.35,sky*(.21+.58*uv.y));
             paint*=1.-.77*seal*nearDetail;
@@ -332,7 +379,7 @@ function material(uniforms,common){
               vec3 ray=reflect(-eye,n);
               float fade=1.-smoothstep(130.,450.,length(world));
               float skyBand=smoothstep(-.12,.02,ray.y);
-              lamps+=roadSky(ray)*skyBand*(1.-seal)*fade*(.15+.19*uv.y);
+              if(terrainReflections)lamps+=roadSky(ray)*skyBand*(1.-seal)*fade*(.15+.19*uv.y);
               // The tinted upper strip follows the real window outline.
               paint*=1.-.42*smoothstep(.72,.94,uv.y)*nearDetail;
             }
@@ -423,7 +470,7 @@ function material(uniforms,common){
             float pool=wet*smoothstep(.48,.76,.64*dust+.36*grit+.2*worn);
             paint*=1.-.24*wet-.12*pool;
             shine=.012+.076*wet+.11*pool;
-            if(fidelityTier>1.5&&wet>.005&&fine>.0&&burn<.13){
+            if(terrainReflections&&fidelityTier>1.5&&wet>.005&&fine>.0&&burn<.13){
               vec3 ray=reflect(-eye,n);
               float rim=pow(1.-clamp(dot(n,eye),0.,1.),4.);
               float coat=wet*fine*(.021+.27*rim)*(.23+.77*pool);
@@ -433,7 +480,7 @@ function material(uniforms,common){
         }
         float lambert=max(.0,dot(n,sun));
         vec3 lit=paint*(ambient*(.64+.24*n.y)+sunlight*(.06+.77*lambert));
-        lit+=sunlight*shine*pow(max(0.,dot(n,normalize(sun+eye))),16.);
+        lit+=sunlight*shine*pow(max(0.,dot(n,normalize(sun+eye))),power);
         if(kind>8.5&&kind<10.5)lit+=paint*(.09+.78*dusk);
         gl_FragColor=vec4(atmosphere(lit+lamps,p),1.);
         #include <colorspace_fragment>

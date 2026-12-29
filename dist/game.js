@@ -162,19 +162,36 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     graphics.draw(sample,check,probe,1/60,0,sky,0);
   }
   drawProbe();
-  if(sizing.needsTest&&!document.hidden){
-    await preparing('Testing graphics on this screen');
-    const generation=resizeGeneration;
-    const valid=()=>!document.hidden&&generation===resizeGeneration&&sizing.enabled();
-    const result=await benchmark({
-      gl:canvas.getContext('webgl2'),draw:drawProbe,valid,
-      select(level){if(level!==sizing.tier)graphics.resize(sizing.trial(level))}
-    });
-    if(result&&valid()){
+  let testing=false;
+  async function runBenchmark(visible=()=>true){
+    if(testing||run||staged||!sizing.enabled()||document.hidden)return null;
+    const generation=resizeGeneration,prior=sizing.tier;
+    const valid=()=>!document.hidden&&!run&&!staged&&generation===resizeGeneration&&sizing.enabled()&&visible();
+    testing=true;
+    let measured=false;
+    try{
+      // Always start the same pass at the same place, including a re-test
+      // after an override. Use the live renderer and its full effect mask.
+      sample.pos.fromArray(missions[0].start.pos);sample.time=0;
+      const result=await benchmark({
+        gl:canvas.getContext('webgl2'),draw:drawProbe,valid,
+        select(level){if(level!==sizing.tier)graphics.resize(sizing.trial(level))}
+      });
+      if(!result||!valid())return null;
       const before=sizing.tier;
       sizing.calibrate(result);
       if(before!==sizing.tier)graphics.resize(sizing.scale);
+      measured=true;
+      return result;
+    }finally{
+      testing=false;
+      if(!measured&&generation===resizeGeneration&&sizing.enabled()&&sizing.tier!==prior)
+        graphics.resize(sizing.trial(prior));
     }
+  }
+  if(sizing.needsTest&&!document.hidden){
+    await preparing('Testing graphics on this screen');
+    await runBenchmark();
   }
   function frameCost(dt){
     dt=sizing.interval(dt);
@@ -529,7 +546,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   return {
     stats:graphics.stats,hangar:graphics.hangar,
     practice:()=>!net&&m?.id===0?m:null,
-    autoProfile:()=>sizing.recommended,
+    runBenchmark,autoProfile:()=>sizing.recommended,
     get graphicsTarget(){return sizing.target},
     get benchmark(){return sizing.measurement},
     titleFrame(dt,dispatch,orbit){

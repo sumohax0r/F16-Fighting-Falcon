@@ -77,9 +77,12 @@ export function sustainedTime(values){
 
 export async function benchmark({gl,select,draw,valid,next=()=>new Promise(requestAnimationFrame),
   now=()=>performance.now()}){
-  const deadline=now()+1550;
   const active=()=>valid()&&!gl?.isContextLost?.();
   let previous=await next();
+  // The first callback can follow a long initial compile. Budget actual
+  // trials separately from setup, with a hard limit on extra startup time.
+  let deadline=now()+1550;
+  const latest=deadline+1250;
   async function step(){
     const stamp=await next(),seconds=(stamp-previous)*.001;
     previous=stamp;
@@ -93,16 +96,25 @@ export async function benchmark({gl,select,draw,valid,next=()=>new Promise(reque
     if(!dt)return null;
     if(dt<.030||dt>.037){halfRate=false;break}
   }
-  let best30=null;
+  // A 29.97 Hz display also qualifies as a steady 30 Hz cap.
+  const limit30=1/30+.0001,limit=halfRate?limit30:frameBudget+.00001;
+  let best30=null,slow=false;
+  // If a slow device exhausts the trial window, don't restore Ultra after
+  // measuring sustained misses. An untested fallback is never cached as a pass.
+  const timedOut=()=>best30??(slow?{tier:0,halfRate,floor:30,passed:false,method:'timeout'}:null);
   for(let tier=ultra;tier>=0;tier--){
-    if(!active()||now()>=deadline)return null;
+    if(!active())return null;
+    if(now()>=deadline)return timedOut();
+    const warmStart=now();
     select(tier);
     // Warm the new shadow/AA targets, including the previous-frame
     // histories. Keep shader compilation out of both kinds of timing.
     for(let i=0;i<(tier===ultra?4:2);i++){
+      if(now()>=latest)return timedOut();
       draw();
       if(!await step())return null;
     }
+    deadline=Math.min(latest,deadline+now()-warmStart);
     const timer=gpuTimer(gl),frames=[];
     try{
       for(let i=0;i<10&&now()<deadline;i++){
@@ -111,29 +123,37 @@ export async function benchmark({gl,select,draw,valid,next=()=>new Promise(reque
         if(!dt||dt>.25)return null;
         frames.push(dt);
         timer?.poll();
-        if(timer?.samples.length>=7)break;
-        // On slower hardware use fewer samples for clear misses.
-        // Keep the full window around the 50 FPS boundary.
-        const readings=timer?timer.samples:frames;
-        if(readings.length>=5&&readings.every(dt=>dt>.026))break;
+        if(timer?.samples.length>=7&&frames.every(dt=>dt<=limit))break;
+        // Keep a full ten-frame window for uneven delivery near 50 FPS.
+        // A disjoint or late timer must not stall the search on clear misses.
+        const miss=Math.max(.026,limit);
+        if(timer?.samples.length>=5&&timer.samples.every(dt=>dt>miss))break;
+        if(frames.length>=5&&frames.every(dt=>dt>miss)&&
+          (!timer?.samples.length||timer.samples.length>=5))break;
       }
       const gpu=timer&&sustainedTime(timer.samples);
       const cadence=sustainedTime(frames);
       let seconds=gpu??cadence,method=gpu?'gpu':'frame';
-      if(!seconds)return null;
+      if(!seconds)return timedOut();
       let count=gpu?timer.samples.length:frames.length;
-      if(gpu>frameBudget&&cadence&&cadence<=frameBudget+.00001){
-        const completed=await completionTime(gl,draw,step,now,deadline);
+      if(gpu>limit&&cadence&&cadence<=limit){
+        // Leave time to try the lower tiers if the GPU queue is backed up.
+        const until=deadline-tier*10*cadence*1000;
+        const completed=until-now()>=13*cadence*1000&&await completionTime(gl,draw,step,now,until);
         if(!active())return null;
         if(completed){
           seconds=completed.seconds;method='completion';count=completed.count;
         }
       }
+      // GPU timing excludes work on the main thread. A quick GPU alone
+      // cannot qualify a tier that consistently misses the display budget.
+      if(cadence>limit&&cadence>seconds){
+        seconds=cadence;method='frame';count=frames.length;
+      }
       const result={tier,halfRate,method,ms:seconds*1000,count};
-      // A display cap affects callback spacing, never the GPU timer.
-      const limit=!gpu&&halfRate?1/30:frameBudget;
-      if(seconds<=limit+.00001)return {...result,floor:halfRate?30:50,passed:true};
-      if(!best30&&seconds<=1/30+.00001)best30={...result,floor:30,passed:true};
+      if(seconds<=limit)return {...result,floor:halfRate?30:50,passed:true};
+      if(seconds>limit30)slow=true;
+      if(!best30&&seconds<=limit30)best30={...result,floor:30,passed:true};
       if(tier===0)return best30??{...result,floor:30,passed:false};
     }finally{timer?.dispose()}
   }

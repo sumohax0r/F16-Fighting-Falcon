@@ -185,6 +185,7 @@ void main(){
 const floorShader=shared+dustLight+`
 varying vec3 p,clip;
 uniform sampler2D mirrored;
+uniform bool glossy,roughSlab,marks;
 float tire(vec2 v,vec2 at){
   vec2 q=(v-at)*vec2(3.25,2.78);
   return exp(-dot(q,q));
@@ -212,7 +213,7 @@ void main(){
   base=mix(base,vec3(.55,.285,.036),paint)*seam;
   float turn=length(xy-vec2(-1.73,.39));
   float wear=(stripe(turn-5.49,.095,.082)+stripe(turn-5.89,.1,.084))*smoothstep(.31,.77,mottled.g);
-  base*=1.-.52*wear*(.65+.35*sin(turn*128.));
+  if(marks)base*=1.-.52*wear*(.65+.35*sin(turn*128.));
   vec3 V=normalize(cameraPosition-p);
   float beamLight=pool(p)*(.22+.78*smoothstep(-2.,17.,-xy.y));
   vec3 color=base*(vec3(.46,.48,.515)+vec3(2.49,1.86,1.20)*beamLight);
@@ -221,17 +222,19 @@ void main(){
   // The mirror camera reflects the entire scene in this floor plane.
   // Fine aggregate breaks up the reflection. A broad vertical lobe gives
   // polished concrete its long strips of reflected overhead light.
-  vec2 uv=.5+.5*clip.xy/clip.z;uv.y=1.-uv.y;
-  float rough=clamp(.33+.95*(mottled.r-.3)+.48*(fine.g-.36),.17,1.);
-  vec2 warp=(mottled.rg-.5)*vec2(.011,.028)+(fine.gb-.5)*vec2(.008,.017);
-  uv+=warp*rough;
-  vec2 blur=vec2(.001,.012)*rough;
-  float mip=1.05+rough*1.84;
-  vec3 reflection=.36*textureLod(mirrored,uv,mip).rgb;
-  reflection+=.205*(textureLod(mirrored,uv-blur,mip).rgb+textureLod(mirrored,uv+blur,mip).rgb);
-  reflection+=.115*(textureLod(mirrored,uv-2.7*blur,mip+.6).rgb+textureLod(mirrored,uv+2.7*blur,mip+.6).rgb);
-  float fresnel=.088+.28*pow(max(0.,1.-V.y),3.);
-  color+=reflection*fresnel*(1.25-.73*rough)*seam;
+  if(glossy){
+    vec2 uv=.5+.5*clip.xy/clip.z;uv.y=1.-uv.y;
+    float rough=roughSlab?clamp(.33+.95*(mottled.r-.3)+.48*(fine.g-.36),.17,1.):.54;
+    vec2 warp=(mottled.rg-.5)*vec2(.011,.028)+(fine.gb-.5)*vec2(.008,.017);
+    uv+=warp*rough;
+    vec2 blur=vec2(.001,.012)*rough;
+    float mip=1.05+rough*1.84;
+    vec3 reflection=.36*textureLod(mirrored,uv,mip).rgb;
+    reflection+=.205*(textureLod(mirrored,uv-blur,mip).rgb+textureLod(mirrored,uv+blur,mip).rgb);
+    reflection+=.115*(textureLod(mirrored,uv-2.7*blur,mip+.6).rgb+textureLod(mirrored,uv+2.7*blur,mip+.6).rgb);
+    float fresnel=.088+.28*pow(max(0.,1.-V.y),3.);
+    color+=reflection*fresnel*(1.25-.73*rough)*seam;
+  }
   // Local contact occlusion under the belly, swept wings and all three
   // tires. The directional shadow itself comes from the live gear meshes.
   float c=cos(2.12),s=sin(2.12);
@@ -278,12 +281,12 @@ function lamps(sources){
 
 // Built only after the loadout dialog opens. The bay and aircraft are
 // stationary. Dragging orbits both the eye and its reflected counterpart.
-export async function makeBay(renderer,jet,mounts,environment){
+export async function makeBay(renderer,jet,mounts,environment,options=()=>({})){
   const scene=new T.Scene(),cam=new T.PerspectiveCamera(34,1,.075,92),below=cam.clone();
   const grain={value:patina()},ink={value:legends()};
   scene.background=new T.Color(0x22272a);
   const emitters=shell(scene,new T.ShaderMaterial({uniforms:{grain,ink},vertexShader:vertex,fragmentShader:walls}));
-  scene.add(lamps(emitters));
+  const glow=lamps(emitters);scene.add(glow);
   const hdr=renderer.extensions?.has('EXT_color_buffer_float');
   const type=hdr?T.HalfFloatType:T.UnsignedByteType;
   // Capture a static local environment once. Glazing and polished edges
@@ -310,7 +313,7 @@ export async function makeBay(renderer,jet,mounts,environment){
     type,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter
   });
   const floor=new T.Mesh(new T.PlaneGeometry(38.1,52.1),new T.ShaderMaterial({
-    uniforms:{grain,mirrored:{value:mirror.texture}},vertexShader:floorVertex,fragmentShader:floorShader
+    uniforms:{grain,mirrored:{value:mirror.texture},glossy:{value:true},roughSlab:{value:true},marks:{value:true}},vertexShader:floorVertex,fragmentShader:floorShader
   }));
   floor.name='Polished concrete';floor.rotation.x=-Math.PI/2;
   const shadow=new T.Mesh(new T.PlaneGeometry(30,30),new T.ShadowMaterial({
@@ -324,6 +327,13 @@ export async function makeBay(renderer,jet,mounts,environment){
   const parkedYaw=2.12,front=Math.PI-parkedYaw-20*Math.PI/180;
   const omitted=[],size=new T.Vector2(),location=new T.Vector3(),orientation=new T.Quaternion();
   return (loadout,turn=0,lift=0)=>{
+    const effects=options(),surface=floor.material.uniforms;
+    surface.glossy.value=effects.reflections!==false;
+    surface.roughSlab.value=effects.roughness!==false;
+    surface.marks.value=effects.wear!==false;
+    scene.environmentIntensity=surface.glossy.value?.68:0;
+    glow.visible=effects.bloom!==false;
+    sun.castShadow=effects.shadows!==false;
     renderer.getDrawingBufferSize(size);
     const aspect=size.x/size.y,phone=aspect<.92;
     cam.aspect=aspect;
@@ -341,16 +351,19 @@ export async function makeBay(renderer,jet,mounts,environment){
     location.copy(root.position);orientation.copy(root.quaternion);
     try{
       scene.add(root);root.position.set(0,gearY,0);root.rotation.set(0,parkedYaw,0);
+      jet.surfaceEffects?.(effects,parked,{},0);
       jet.update(0,parked);mounts.fit(parked,{id:0,loadout});
       root.traverse(o=>{
         if(o.visible&&(o.isSprite||/^pilot /.test(o.name)||o.name==='afterburner')){
           omitted.push(o);o.visible=false;
         }
       });
-      sun.shadow.needsUpdate=true;
-      floor.visible=shadow.visible=false;
-      renderer.setRenderTarget(mirror);renderer.clear();renderer.render(scene,below);
-      floor.visible=shadow.visible=true;
+      sun.shadow.needsUpdate=sun.castShadow;
+      if(surface.glossy.value){
+        floor.visible=shadow.visible=false;
+        renderer.setRenderTarget(mirror);renderer.clear();renderer.render(scene,below);
+      }
+      floor.visible=true;shadow.visible=sun.castShadow;
       renderer.setRenderTarget(target);renderer.clear();renderer.render(scene,cam);
     }finally{
       renderer.setRenderTarget(target);

@@ -14,14 +14,34 @@ test.before(async()=>{
   try{await elevationMap()}finally{globalThis.fetch=old}
 });
 
-function pass(x,z,h=8,speed=310){
-  const scene=new Scene(),update=waterWake(scene,null);
+function pass(x,z,h=8,speed=310,compact=false){
+  const scene=new Scene(),update=waterWake(scene,null,compact);
   const f={pos:new Vector3(x,h,z),time:0,speed};
-  const frame=(time,input={})=>{
-    f.time=time;f.pos.set(x,h,z-speed*time);update(f,sky,input);
+  const frame=(time,input={},effects)=>{
+    f.time=time;f.pos.set(x,h,z-speed*time);update(f,sky,input,effects);
   };
   return {f,frame,update,mesh:scene.children[0],geo:scene.children[0].geometry};
 }
+
+test('extra droplets leave the foam and spray intact, and spray off skips all replay work',()=>{
+  for(const compact of [false,true]){
+    const {frame,mesh,geo}=pass(-1600,31000,8,310,compact);
+    const effects={spray:true,dirt:false,particles:false};
+    frame(0,{},effects);frame(.15,{},effects);
+    assert.ok(mesh.visible);
+    const coarse=geo.drawRange.count,version=geo.attributes.start.version;
+    assert.ok(coarse>8*6);
+    frame(.15,{},{...effects,particles:true});
+    assert.ok(geo.drawRange.count>coarse);
+    assert.equal(geo.attributes.start.version,version);
+    frame(.17,{replay:true,seek:true,trace:assert.fail},{spray:false,particles:true});
+    assert.equal(mesh.visible,false);
+    assert.equal(geo.instanceCount,0);
+    assert.equal(geo.attributes.start.version,version);
+    frame(.2,{},effects);
+    assert.equal(mesh.visible,false);
+  }
+});
 
 test('low passes scale with speed and surface clearance, with no taxi or high-altitude wake',()=>{
   assert.equal(washPower(36,2),0);

@@ -62,6 +62,30 @@ test('a failed test and a provisional upgrade cannot poison the saved result',()
   run(18*60,60,false);assert.equal(load().auto.tier,3);
   run(14*60,60);assert.equal(load().auto.tier,4);
 });
+test('uncached overrides retain current detail and train independently of default Auto',()=>{
+  const load=device(),{auto,layout,settings,run}=load();
+  auto.calibrate({tier:2,floor:50,passed:true});
+  settings.effects={bloom:true,shadows:false};layout();
+  assert.equal(auto.tier,2);assert.equal(auto.needsTest,true);
+  assert.equal(auto.measurement,null);
+  run(30,30);run(14*50,50);
+  assert.equal(auto.tier,1);assert.equal(auto.needsTest,false);
+  assert.equal(load().auto.tier,2);
+  settings.effects={};layout();
+  assert.equal(auto.tier,2);assert.equal(auto.needsTest,false);
+  settings.effects={shadows:false,bloom:true};layout();
+  assert.equal(auto.tier,1);assert.equal(auto.needsTest,false);
+  settings.motionBlur=0;settings.autoMotionBlur=false;layout();
+  assert.equal(auto.tier,1);assert.equal(auto.needsTest,true);
+  assert.equal(load().auto.tier,2);
+});
+test('a saved 30 Hz display cap can clear as soon as the system speeds up',()=>{
+  const load=device();
+  load().auto.calibrate({tier:2,floor:30,halfRate:true,passed:true});
+  const {auto,run}=load();
+  assert.equal(auto.target,30);
+  run(4,60);assert.equal(auto.target,50);
+});
 test('Auto holds Ultra at 50–60 FPS and notices sustained 48 FPS on a 60 Hz panel',()=>{
   const {auto,run}=device()();
   for(const hz of [60,55,51,50])run(hz*40,hz);

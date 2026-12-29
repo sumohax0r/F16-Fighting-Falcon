@@ -9,6 +9,7 @@ import {onDeck} from './airfields.js';
 import {nearRoute} from './regional-roads.js';
 import {inCity} from './skyline-plan.js';
 import {atPort} from './port-site.js';
+import {uploadStations,washGeometry} from './wash-geometry.js';
 
 const lifetime=1.7,spacing=[0,0,8,6,4.5];
 const capacity=Math.ceil(790*lifetime/spacing[4])+3;
@@ -41,29 +42,42 @@ void main(){
   float fine=step(1.5,abs(position.z)),fleck=step(2.5,abs(position.z));
   float power=gust.z,snow=cover.y,grass=cover.x;
   vec3 seed=fract((gust.w+.333*position.z)*vec3(27.283,67.451,9.913));
-  float fan=1.-exp(-8.5*t);
-  float lift=(1.-exp(-7.*t))*exp(-1.2*t);
+  float fan=1.-exp(-10.5*t);
+  float lift=(1.-.68*exp(-9.*t)-.32*exp(-46.*t))*exp(-1.2*t);
   float intensity=.4+.6*power;
-  float outward=side*(1.9+intensity*(8.+seed.x*5.+3.*fine)*fan+5.*t);
+  // The first sheet rolls up and back in on itself. Finer powder lofts
+  // higher, loses its outward momentum sooner and drifts further downwind.
+  float phase=t*(7.5+seed.x*3.)+seed.y*2.4;
+  float roll=fan*exp(-1.7*t)*intensity;
+  float outward=side*(1.9+intensity*(8.+seed.x*5.+3.*fine)*fan+5.*t+2.1*roll*sin(phase));
   vec3 p=origin.xyz;
-  p.xz+=gust.xy*outward+vec2(gust.y,-gust.x)*(seed.z-.5)*4.;
-  p.xz-=vec2(1.,.29)*wind*t*fan;
-  float h=lift*intensity*(2.+2.*seed.z+1.6*fine+1.4*snow);
+  vec2 axis=vec2(gust.y,-gust.x);
+  p.xz+=gust.xy*outward+axis*((seed.z-.5)*4.-roll*(2.+3.*seed.y));
+  p.xz-=vec2(1.,.29)*wind*t*fan*(.61+.39*fine);
+  float h=lift*intensity*(2.+2.*seed.z+1.6*fine+1.4*snow)+.85*roll*(1.-cos(phase));
   p.y+=.16+h+outward*cover.w*exp(-3.*t);
   float size=intensity*(1.25+fan*(1.6+seed.z+fine)+1.8*t);
-  float opacity=power*smoothstep(.0,.035,t);
+  float opacity=power*smoothstep(.0,.016,t);
   float life=.73+.29*seed.x+.4*fine+.28*snow;
-  opacity*=(1.-smoothstep(.12,life,t))*(.34-.19*fine)*(.84+.28*seed.x);
-  vec3 tint=mix(vec3(.37,.264,.129),vec3(.65,.415,.204),cover.z);
+  opacity*=(1.-smoothstep(.12,life,t))*(.53-.29*fine)*(.84+.28*seed.x);
+  vec3 tint=mix(vec3(.37,.264,.129),vec3(.79,.525,.295),cover.z);
   tint=mix(tint,vec3(.26,.264,.109),grass);
   tint=mix(tint,vec3(.71,.826,.965),snow);
   if(fleck>.5){
-    // Short ballistic arcs travel above the broader skirt. Most visible
-    // over grass, where pieces of stem turn about their long axis.
-    p.y+=t*(1.8+seed.x*3.-6.*t);
-    size=.045+.096*seed.z+.06*grass;
-    opacity=power*(.35+.46*grass)*smoothstep(.0,.04,t)*(1.-smoothstep(.22,.71,t));
-    tint*=.59+.41*snow;
+    // Heavy grains fall quickly. Stalks tumble, and light snow flakes
+    // follow the wind between the two sheets for much longer.
+    float lightness=.65*grass+snow;
+    float kick=(1.95+3.76*seed.x)*intensity;
+    float fall=4.905-1.42*lightness;
+    float drift=(1.-exp(-2.7*t))/2.7;
+    float travel=side*(1.9+intensity*(22.+32.*seed.y)*drift);
+    float flutter=lightness*sin(2.4*phase)*t;
+    p.xz=origin.xz+gust.xy*(travel+flutter)+axis*(seed.z-.68)*12.*drift;
+    p.xz-=vec2(1.,.29)*wind*(t-drift)*lightness;
+    p.y=origin.y+.08+t*(kick-fall*t)+.24*flutter+travel*cover.w*exp(-2.*t);
+    size=(.04+.068*seed.z+.064*grass)*mix(1.,.65,step(3.5,abs(position.z)));
+    opacity=power*(.56+.35*grass)*smoothstep(.0,.016,t)*(1.-smoothstep(.64,1.,t*fall/kick));
+    tint*=.52+.48*snow+.2*seed.y;
   }
   vec4 eye=viewMatrix*vec4(p,1.);
   opacity*=smoothstep(nearPlane+.56*size,nearPlane+2.1*size,-eye.z);
@@ -71,7 +85,7 @@ void main(){
   vec2 uv=position.xy;
   if(fleck>.5){
     float a=seed.y*6.+t*(7.+seed.z*17.);
-    uv.x*=.17+.16*abs(cos(a));
+    uv.x*=.48+.28*abs(cos(a))-.33*grass;
     uv=mat2(cos(a),sin(a),-sin(a),cos(a))*uv;
   }else{
     vec2 span=(viewMatrix*vec4(gust.x*side,.35,gust.y*side,0.)).xy;
@@ -108,18 +122,8 @@ void main(){
 }`;
 
 export function groundWash(scene,noise,streets){
-  const geo=new T.InstancedBufferGeometry(),vertices=[],indices=[];
-  for(const layer of [-1,1,-2,2,-3,3]){
-    const i=vertices.length/3;
-    vertices.push(-1,-1,layer,1,-1,layer,-1,1,layer,1,1,layer);
-    indices.push(i,i+1,i+2,i+1,i+3,i+2);
-  }
-  geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
-  geo.setIndex(indices);
-  for(const field of ['origin','gust','cover'])
-    geo.setAttribute(field,new T.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(T.DynamicDrawUsage));
-  const {origin,gust,cover}=geo.attributes;
-  geo.instanceCount=0;
+  const geo=washGeometry(capacity,['origin','gust','cover'],4);
+  const {origin,gust,cover}=geo.attributes,fields=[origin,gust,cover];
   const uniforms={drift:{value:noise},clock:{value:0},wind:{value:0},nearPlane:{value:0},
     light:{value:new T.Color()},sun:{value:new T.Vector3()}};
   const mat=new T.ShaderMaterial({vertexShader,fragmentShader,uniforms,defines:noise?{WASH_NOISE:1}:{},
@@ -178,32 +182,25 @@ export function groundWash(scene,noise,streets){
     }
     last=t;previous.copy(f.pos);prevSpeed=f.speed;prevHeight=f.agl;
   }
-  return (f,w,dt,camera,tier,input)=>{
-    if(!spacing[tier]){
+  return (f,w,dt,camera,tier,input,effects)=>{
+    const level=effects?.dirt?Math.max(2,tier):tier;
+    if(effects?.dirt===false||!spacing[level]){
       owner=null;mesh.visible=false;geo.instanceCount=0;return;
     }
     const t=f.time+(f.crashTime||0);
     if(owner!==f||t<last||t-last>.35||input?.seek){
       owner=f;write=carry=until=geo.instanceCount=0;last=-1;
     }
-    if(step!==spacing[tier]){step=spacing[tier];carry=0;geo.setDrawRange(0,12*(tier-1))}
+    if(step!==spacing[level]){step=spacing[level];carry=0}
+    const layers=effects?.particles===true?(level===4?4:3):
+      effects?.particles===false?Math.min(2,level-1):level-1;
+    geo.setDrawRange(0,12*layers);
     const start=write;
     if(last<0&&input?.replay&&input.trace)input.trace(t-lifetime,t,append);
     if(last!==t)append(f,w);
     mesh.visible=t<until&&geo.instanceCount>0;
     if(!mesh.visible){geo.instanceCount=write=0;return}
-    if(write!==start)for(const field of [origin,gust,cover]){
-      // A draw consumes these ranges. If a pass is skipped for several
-      // frames, coalesce outstanding writes instead of growing a queue.
-      if(field.updateRanges.length>4){
-        field.clearUpdateRanges();
-        field.addUpdateRange(0,geo.instanceCount*4);
-      }else if(write<start){
-        field.addUpdateRange(start*4,(capacity-start)*4);
-        if(write)field.addUpdateRange(0,write*4);
-      }else field.addUpdateRange(start*4,(write-start)*4);
-      field.needsUpdate=true;
-    }
+    uploadStations(geo,fields,start,write);
     uniforms.clock.value=t;uniforms.nearPlane.value=camera.near;
     uniforms.sun.value.copy(w.sun);
     uniforms.wind.value=2.5+5*(w.storm||0);

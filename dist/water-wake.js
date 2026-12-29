@@ -4,6 +4,7 @@
 import * as T from './three.module.js';
 import {ground,riverWater} from './terrain.js';
 import {onDeck} from './airfields.js';
+import {washGeometry} from './wash-geometry.js';
 
 const spacing=3.4,lifetime=2.45,capacity=Math.ceil(790*lifetime/spacing)+2;
 const ease=x=>(x<=0?0:x>=1?1:x*x*(3-2*x));
@@ -46,7 +47,8 @@ const vertexShader=`
     float t=max(0.,clock-sampleAt.w);
     float power=current.z;
     float delay=1.-exp(-13.*t);
-    float fan=(.26+.74*power)*(4.8+11.*delay+26.*(1.-exp(-1.7*t))+6.*t);
+    float pressure=.26+.74*power;
+    float fan=pressure*(4.8+11.*delay+26.*(1.-exp(-1.7*t))+6.*t);
     vec3 p=sampleAt.xyz;
     float weight=smoothstep(.0,.019,t)*power;
     if(air<.5){
@@ -54,7 +56,8 @@ const vertexShader=`
       p.xz+=right*x;
       // Skim the top of the wave field instead of slicing through
       // the large, coarser wave triangles at a grazing rear angle.
-      p.y+=(p.y>0. ? .44 : .65+storm*1.08);
+      float crest=1.-smoothstep(.0,.33,abs(abs(position.x)-.68));
+      p.y+=(p.y>0. ? .44 : .65+storm*1.08)+crest*.68*power*delay*exp(-2.7*t);
       float edge=x<0.?limit.x:limit.y;
       // A central depressed sheet, two breaking shoulders and a long
       // tail of turbulent foam. Each station rolls out independently.
@@ -65,28 +68,50 @@ const vertexShader=`
       gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
     }else{
       float side=sign(position.z);
-      float fine=mist-1.;
+      float fine=step(1.5,mist);
       float key=fract(current.w*1.71+position.z*.351);
       vec3 seed=fract(vec3(15.923,53.671,23.711)*key);
       float expel=1.-.62*exp(-46.*t)-.38*exp(-9.*t);
       float spread=fan*side*(.27+.27*fine+.31*seed.x)+2.4*side*power*(expel-delay);
-      float rise=(.26+.74*power)*(.18+expel*(3.6+5.8*seed.y+2.9*fine));
-      p.xz+=right*spread+vec2(right.y,-right.x)*(seed.z-.5)*4.;
-      p.xz-=vec2(1.,.29)*(2.2+storm*5.)*t*t;
-      p.y+=rise*exp(-2.05*t);
+      vec2 axis=vec2(right.y,-right.x);
+      vec2 wind=-vec2(1.,.29)*(2.2+storm*5.);
       float size=(.45+.55*power)*(.84+expel*(2.8+4.5*seed.z+2.4*fine)+1.5*t);
       float edge=side<0.?limit.x:limit.y;
-      weight*=smoothstep(.0,size,edge-abs(spread))*(1.-smoothstep(.055,.78+.78*fine,t));
+      vec2 uv=position.xy;
+      if(mist>2.5){
+        // Short streaks shed by the breaking crest, dragged sideways by
+        // the pressure pulse. Each droplet falls back under gravity.
+        float kick=(2.3+4.8*seed.y)*sqrt(pressure);
+        float coast=(1.-exp(-2.9*t))/2.9;
+        float speed=(25.+51.*seed.x)*pressure;
+        spread=side*(3.1*pressure+speed*coast);
+        p.xz+=right*spread+axis*(seed.z-.5)*9.*coast+wind*(t-coast)*.37;
+        p.y+=.38+t*(kick-4.905*t);
+        weight*=(1.-smoothstep(.72,1.,t*4.905/kick))*(.44+.52*seed.x);
+        size=.049+.106*seed.z;
+        vec2 lateral=right*(side*speed*exp(-2.9*t));
+        vec2 velocity=(viewMatrix*vec4(lateral.x,kick-9.81*t,lateral.y,0.)).xy;
+        vec2 along=velocity/max(.01,length(velocity));
+        uv=.44*uv+.047*velocity*dot(uv,along);
+      }else{
+        float rise=pressure*(.18+expel*(3.6+5.8*seed.y+2.9*fine));
+        float roll=power*delay*exp(-3.5*t);
+        float phase=t*10.+seed.z*2.;
+        spread+=3.1*side*roll*sin(phase);
+        p.xz+=right*spread+axis*((seed.z-.5)*4.-3.*roll);
+        p.xz+=wind*max(0.,t-.2*(1.-exp(-5.*t)));
+        p.y+=rise*exp(-2.05*t)+1.36*roll*(1.-cos(phase));
+        weight*=(1.-smoothstep(.055,.78+.78*fine,t))*(.4+.25*seed.y-.27*fine);
+        weight*=(.043+.957*exp(-19.*t))*(.47+.53*power);
+        vec2 span=(viewMatrix*vec4(right.x*side,.41,right.y*side,0.)).xy;
+        uv=(uv+span*dot(uv,span)*.46)*vec2(1.23,.9);
+      }
+      weight*=smoothstep(.0,size,edge-abs(dot(p.xz-sampleAt.xz,right)));
       vec4 eye=viewMatrix*vec4(p,1.);
-      weight*=smoothstep(.5,1.42,-eye.z/size)*(.4+.25*seed.y-.27*fine);
-      weight*=(.043+.957*exp(-19.*t))*(.47+.53*power);
-      // Tilt the billow in the direction the slipstream throws it, with
-      // a broad low skirt of foam beneath the finer suspended spray.
-      vec2 span=(viewMatrix*vec4(right.x*side,.41,right.y*side,0.)).xy;
+      weight*=smoothstep(.5,1.42,-eye.z/size);
       // Collapse spent billboards before rasterization.
-      vec2 uv=position.xy*step(.002,weight);
-      eye.xy+=size*(uv+span*dot(uv,span)*.46)*vec2(1.23,.9);
-      parcel=vec4(uv,t,weight);
+      eye.xy+=size*uv*step(.002,weight);
+      parcel=vec4(position.xy,t,weight);
       ripple=vec3(key*3.+t*.21,seed.y,seed.z);
       gl_Position=projectionMatrix*eye;
     }
@@ -118,6 +143,10 @@ const fragmentShader=`
       float wash=smoothstep(.13,.82,.63*swirl.g+.43*swirl.b+.21*a.g);
       alpha=parcel.w*skirt*rim*(.07+.44*foam+.27*crest+.16*breaker)*(.28+.85*wash);
       shade=.48+.68*foam+.15*crest;
+    }else if(mist>2.5){
+      float r=dot(parcel.xy,parcel.xy);
+      alpha=parcel.w*(1.-smoothstep(.12,1.,r));
+      shade=1.04+.56*ripple.y-.36*r;
     }else{
       vec2 uv=parcel.xy;
       if(dot(uv,uv)>1.)discard;
@@ -135,29 +164,19 @@ const fragmentShader=`
   }
 `;
 
-function patch(compact){
-  const geo=new T.InstancedBufferGeometry(),verts=[],index=[];
+function patch(){
+  const verts=[],index=[];
   for(let i=0;i<=8;i++){
     const x=i*.25-1,j=i*2;
     verts.push(x,0,0,x,1,0);
     if(i)index.push(j-2,j-1,j,j,j-1,j+1);
   }
-  for(const layer of compact?[-1,1]:[-1,1,-2,2]){
-    const j=verts.length/3;
-    verts.push(-1,-1,layer,1,-1,layer,-1,1,layer,1,1,layer);
-    index.push(j,j+1,j+2,j+1,j+3,j+2);
-  }
-  geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));
-  geo.setIndex(index);
-  for(const name of ['start','end','flowA','flowB','shore'])
-    geo.setAttribute(name,new T.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(T.DynamicDrawUsage));
-  geo.instanceCount=0;
-  return geo;
+  return washGeometry(capacity,['start','end','flowA','flowB','shore'],4,verts,index);
 }
 
 export function waterWake(scene,noise,compact=false){
   const uniforms={clock:{value:0},storm:{value:0},noise:{value:noise},light:{value:new T.Color()}};
-  const geo=patch(compact),attr=geo.attributes,keyLight=new T.Color();
+  const geo=patch(),attr=geo.attributes,keyLight=new T.Color();
   const dynamic=[attr.start,attr.end,attr.flowA,attr.flowB,attr.shore];
   const mat=new T.ShaderMaterial({uniforms,vertexShader,fragmentShader,transparent:true,
     depthWrite:false,forceSinglePass:true,side:T.DoubleSide});
@@ -220,7 +239,12 @@ export function waterWake(scene,noise,compact=false){
       field.clearUpdateRanges();field.addUpdateRange(0,count*4);field.needsUpdate=true;
     }
   }
-  return (f,w,input)=>{
+  return (f,w,input={},effects)=>{
+    if(effects?.spray===false){
+      owner=null;mesh.visible=false;geo.instanceCount=0;return;
+    }
+    const layers=effects?.particles?(compact?3:4):(compact?1:2);
+    geo.setDrawRange(0,8*6+layers*12);
     const time=f.time+(f.crashTime||0);
     if(owner!==f||time<last||input.seek||time-last>.35){
       owner=f;first=n=carry=0;linked=false;last=-1;dirty=true;

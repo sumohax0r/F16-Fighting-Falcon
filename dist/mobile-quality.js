@@ -30,20 +30,23 @@ export function mobileQuality(settings,profile,memory=profileMemory()){
   // reductions and the value the user last chose in manual mode.
   function remember(){
     const floor=target();
-    if(saved?.tier===tier&&saved.floor===floor)return;
-    saved={tier,floor};
-    memory.save(key,tier,floor);
+    if(saved?.tier===tier&&saved.floor===floor&&saved.halfRate===capped)return;
+    saved={tier,floor,halfRate:capped};
+    memory.save(key,tier,floor,capped);
   }
-  function restore(result){
-    capped=!!result?.halfRate;quick=0;
+  function restore(result,keepTier=false){
+    capped=result?result.halfRate===true:keepTier&&capped;quick=0;
     fallback=!capped&&result?.floor===30;
     retryAt.fill(0);penalty.fill(0);
-    const selected=result?.tier??ultra;
+    const selected=result?.tier??(keepTier?tier:ultra);
     // Avoid immediately re-trying a preset the GPU just failed.
     if(result)retryAt.fill(elapsed+30,selected+1);
     apply(selected);
   }
   function layout(w,h,r){
+    // An untested effects change on the same display should start from
+    // the current Auto tier. Flight samples can then tune its own score.
+    const keepTier=auto&&w===width&&h===height&&r===dpr;
     width=w;height=h;dpr=r;
     const display=displayKey(w,h,r,!!profile.mobile,settings);
     const changed=display!==key;
@@ -52,7 +55,7 @@ export function mobileQuality(settings,profile,memory=profileMemory()){
       auto=false;
       apply(graphicsTier(settings));
     }else{
-      if(!auto||changed)restore(saved);
+      if(!auto||changed)restore(saved,keepTier);
       else apply(tier);
       auto=true;
     }

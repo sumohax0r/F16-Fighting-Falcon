@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.1.7 · Alpha
+
+- Open Settings → Graphics → Advanced graphics to adjust 20 effects individually or leave them on Auto.
+- Auto tests Ultra first and steps down to suit your display. Rerun the benchmark without losing your overrides.
+- See finer surface detail, changing aircraft grime, softer contact shadows and improved water and canopy reflections.
+- Leave tire marks and grass ruts, throw spray on wet runways and kick up dust on low passes.
+- Tune motion blur, dynamic focus and color grading separately.
+
 ## 0.1.6 · Alpha
 
 - The tailhook deploys on a gear-down approach from the stern. After refueling and tow, hold W or Shift for 0.75 seconds to launch.

@@ -21,15 +21,33 @@ test.before(async()=>{
 function run([x,z]=desert,speed=310,clearance=6){
   const scene=new Scene(),frame=groundWash(scene,null,streets);
   const f={pos:new Vector3(),time:0,speed,agl:clearance-1.92};
-  function step(t,tier=4,w=sky,input){
+  function step(t,tier=4,w=sky,input,effects){
     const dt=t-f.time;
     f.time=t;
     f.pos.set(x,ground(x,z-speed*t)+clearance,z-speed*t);
-    frame(f,w,dt,{near:1},tier,input);
+    frame(f,w,dt,{near:1},tier,input,effects);
   }
   const mesh=scene.children[0];
   return {f,step,mesh,geo:mesh.geometry};
 }
+
+test('forced low-tier dirt keeps its clouds with particles off and stops sampling when disabled',()=>{
+  for(const tier of [0,1,4]){
+    const {step,geo,mesh}=run();
+    const effects={dirt:true,particles:false,spray:false};
+    step(0,tier,sky,{},effects);step(.1,tier,sky,{},effects);
+    assert.ok(mesh.visible);
+    const coarse=geo.drawRange.count,version=geo.attributes.origin.version;
+    assert.ok(coarse>0);
+    step(.1,tier,sky,{},{...effects,particles:true});
+    assert.ok(geo.drawRange.count>coarse);
+    assert.equal(geo.attributes.origin.version,version);
+    step(.2,tier,sky,{replay:true,seek:true,trace:assert.fail},{dirt:false,particles:true});
+    assert.equal(mesh.visible,false);
+    assert.equal(geo.instanceCount,0);
+    assert.equal(geo.attributes.origin.version,version);
+  }
+});
 
 test('dry loose ground releases a speed- and clearance-dependent wake for flybys only',()=>{
   assert.equal(groundPressure(52,3),0);

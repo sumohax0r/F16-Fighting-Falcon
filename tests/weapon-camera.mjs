@@ -47,10 +47,12 @@ for(const store of ['missile','missileLite','bomb','bombGlide']){
       step();
       if(i>=10&&m.manualShots.length){
         assert.equal(watch.phase,'flight');
+        assert.ok(watch.focusPoint.equals(round.pos));
         inView(camera,round.pos);
       }
     }
     assert.equal(watch.phase,'impact');
+    assert.equal(watch.focusPoint,watch.impactPoint);
     const hit=m.impacts[0],start=camera.position.clone().sub(hit.pos);
     let age=0;
     while(watch.phase==='impact'&&age<360){

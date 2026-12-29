@@ -55,7 +55,8 @@ function reflections(city,buildings){
 
 function facade(uniforms,common,reflection){
   return new T.ShaderMaterial({
-    side:T.DoubleSide,vertexColors:true,uniforms:{...uniforms,...glass.uniforms,...reflection.uniforms},
+    side:T.DoubleSide,vertexColors:true,
+    uniforms:{...uniforms,...glass.uniforms,...reflection.uniforms},
     vertexShader:`
       attribute vec3 surface;
       varying vec3 tint,relative;
@@ -75,6 +76,12 @@ function facade(uniforms,common,reflection){
       uniform highp sampler2D lotPlan;
       uniform vec3 district;
       uniform float lastTower,cityStyle;
+      // Keep the obstruction measured against the real wall. Microfacets
+      // change the sky fill and direct light, never the neighbour query.
+      vec3 lightChange(vec3 n,vec3 mapped,float shadow,float recess){
+        return ambient*(.38*recess*(mapped.y-n.y))+
+          sunlight*(.89*shadow*(max(0.,dot(mapped,sun))-max(0.,dot(n,sun))));
+      }
       // Step through the city grid in order, skipping the source block.
       // The returned distance is negative when the ray clears the roofs.
       float neighbour(vec3 p,vec3 ray,out vec4 wall){
@@ -145,39 +152,60 @@ function facade(uniforms,common,reflection){
       }
       void main(){
         vec3 p=relative+cameraPosition;
-        vec3 n=normalize(cross(dFdx(relative),dFdy(relative)));
+        vec3 wx=dFdx(relative),wy=dFdy(relative);
+        vec3 n=normalize(cross(wx,wy));
         vec3 eye=normalize(-relative);
         float range=length(relative);
         vec3 local=p-district;
         float nearFade=1.-smoothstep(460.,1500.,range);
         float wet=nearFade>0.?mix(urbanDamp,surfaceFilm(p),nearFade):urbanDamp;
-        float diffuse=max(0.,dot(n,sun));
+        float diffuse=max(0.,dot(n,sun)),sunAccess=1.;
         vec4 other;
-        if(diffuse>.0&&range<1700.&&max(abs(local.x),abs(local.z))<660.&&neighbour(local,sun,other)>0.)
-          diffuse*=smoothstep(750.,1700.,range);
+        if(terrainShadows&&diffuse>.0&&range<1700.&&max(abs(local.x),abs(local.z))<660.&&neighbour(local,sun,other)>0.)
+          sunAccess=smoothstep(750.,1700.,range);
+        diffuse*=sunAccess;
         // Warm street bounce along the lower floors, with a narrow
         // strip of contact shading where the building meets the street.
-        float recess=1.-.31*(1.-smoothstep(.12,3.8,local.y));
+        float recess=terrainOcclusion?1.-.31*(1.-smoothstep(.12,3.8,local.y)):1.;
         vec3 light=ambient*(.53+.38*n.y)*recess+sunlight*(.042+.89*diffuse);
-        if(fidelityTier>1.5)
+        if(terrainIndirect)
           light+=sunlight*vec3(.046,.035,.021)*recess*(1.-smoothstep(4.,56.,local.y))*(1.-wet);
         vec3 lit=tint*light;
         if(code< -5.5){
-          vec2 fw=fwidth(panel);
+          vec2 dx=dFdx(panel),dy=dFdy(panel),fw=abs(dx)+abs(dy);
           if(nearFade>0.){
-            float relief=roofRelief(panel,fw,code);
+            vec4 profile=roofProfile(panel,fw,code);
             float metal=step(-7.5,code);
             float edge=1.-smoothstep(0.,.45,panel.y);
-            lit*=1.+nearFade*(relief-.14*wet-edge*.11);
-            if(fidelityTier>1.5){
-              // The overhang dries before the lower seams. Choose a
-              // mip explicitly so the grain remains stable on thin ribs.
-              vec2 grit=textureLod(earth,p.xz/11.,max(.0,log2(range*.037))).rg;
-              lit*=1.+nearFade*(.21*(grit.r-.5)-.18*edge*grit.g);
-              vec3 ray=reflect(-eye,n);
-              float gloss=.024*metal+wet*(.033+.07*metal);
-              lit+=nearFade*gloss*(roadSky(ray)*smoothstep(.0,.4,ray.y)+
-                sunlight*pow(max(0.,dot(ray,sun)),85.)*(1.+relief));
+            float scale=1.+nearFade*(profile.x-.14*wet-edge*.11);
+            if(fidelityTier>1.5||terrainNormals||terrainRoughness||terrainWear){
+              // Map the atlas in the same frame as the standing seams,
+              // including vertical cladding and the back of a dormer.
+              float pixel=max(fw.x,fw.y);
+              vec4 grit=textureLod(earth,panel/11.+tint.rb,max(.0,log2(max(.001,pixel)*46.55)));
+              vec3 coat=tint,mapped=n;
+              if(terrainWear)coat=roofPatina(coat,metal,grit,edge,nearFade);
+              if(terrainNormals){
+                vec2 tilt=profile.yz+grainNormal(grit)*mix(.44,.19,metal);
+                mapped=panelNormal(n,wx,wy,dx,dy,tilt*nearFade);
+                light+=lightChange(n,mapped,sunAccess,recess);
+              }
+              lit=coat*light*scale;
+              if(fidelityTier>1.5)lit*=1.+nearFade*(.21*(grit.r-.5)-.18*edge*grit.g);
+              if(fidelityTier>1.5||terrainRoughness){
+                vec3 ray=reflect(-eye,mapped);
+                float gloss=.024*metal+wet*(.033+.07*metal),power=85.;
+                if(terrainRoughness){
+                  float rough=finishRoughness(profile.w,grit,wet);
+                  gloss=(.024+.043*metal+.075*wet)*(1.-rough);
+                  power=mix(240.,16.,rough);
+                }
+                vec3 sky=terrainReflections?roadSky(ray)*smoothstep(.0,.4,ray.y):vec3(0.);
+                lit+=nearFade*gloss*(sky+
+                  sunlight*sunAccess*pow(max(0.,dot(ray,sun)),power)*(1.+profile.x));
+              }
+            }else{
+              lit*=scale;
             }
           }
         }else if(code< -3.5){
@@ -190,9 +218,11 @@ function facade(uniforms,common,reflection){
           float fine=1.-smoothstep(.03,.21,max(fw.x,fw.y));
           vec3 ray=reflect(-eye,n);
           float fresnel=pow(1.-clamp(dot(eye,n),.0,1.),3.);
-          vec3 reflection=mix(vec3(.032,.052,.048)*light,roadSky(ray),smoothstep(-.22,.09,ray.y));
+          vec3 reflection=terrainReflections?
+            mix(vec3(.032,.052,.048)*light,roadSky(ray),smoothstep(-.22,.09,ray.y)):
+            vec3(.089,.149,.181)*light;
           vec3 pane=lit*(solar?.63:.38)+reflection*((solar?.081:.34)+.39*fresnel);
-          pane+=sunlight*pow(max(0.,dot(ray,sun)),216.)*(solar?.18:.65);
+          pane+=sunlight*sunAccess*pow(max(0.,dot(ray,sun)),216.)*(solar?.18:.65);
           if(solar){
             vec2 cell=abs(fract(uv*vec2(6.,10.))-.5);
             vec2 gaps=smoothstep(vec2(.418),vec2(.5),cell);
@@ -228,30 +258,45 @@ function facade(uniforms,common,reflection){
           float pane=span.x*span.y;
           float room=tenant(floor(cell*vec2(.5,1.))+id);
           float unit=tenant(cell+id);
+          // One wall sample serves the glazing, its surround and the
+          // exposed brick, boarding or render between punched windows.
+          float px=max(footprint.x,footprint.y);
+          float finish=detail*(1.-smoothstep(110.,480.,range));
+          vec4 grain=vec4(.5);
+          if((finish>0.&&(terrainNormals||terrainRoughness||terrainWear))||
+             (masonry&&cityStyle>1.5&&fidelityTier>.5&&px<.113)){
+            vec2 coord=uv*vec2(.41,.157)+fract(id*vec2(.173,.217));
+            grain=textureLod(earth,coord,max(0.,log2(max(footprint.x*210.,footprint.y*81.))));
+          }
           // Slight bowing displaces each pane's reflection without
           // moving the frame or the holes left by missing glass.
           vec2 inside=fract(uv);
           float reliefAmount=detail*nearFade*step(1.5,fidelityTier);
           float film=0.;
           vec2 tilt=reliefAmount*((inside-.5)*(.008+.015*room)+.008*(vec2(unit,room)-.5));
-          if(fidelityTier>2.5&&wet>.01&&reliefAmount>.0&&pane>.001){
+          if(terrainNormals)tilt+=grainNormal(grain)*(.019*finish);
+          if((terrainNormals||terrainRoughness)&&fidelityTier>2.5&&wet>.01&&reliefAmount>.0&&pane>.001){
             vec2 runoff=textureLod(earth,uv*vec2(.83,.08)+vec2(id*.097,.047*clock),
               max(0.,log2(max(footprint.x*425.,footprint.y*41.)))).rg;
             film=reliefAmount*wet*smoothstep(.44,.73,runoff.x+.16*runoff.y);
             tilt.x+=film*(runoff.g-.5)*.038;
           }
-          vec3 paneNormal=normalize(n+vec3(n.z,0.,-n.x)*tilt.x+vec3(.0,tilt.y,.0));
+          vec3 paneNormal=terrainNormals?normalize(n+vec3(n.z,0.,-n.x)*tilt.x+vec3(.0,tilt.y,.0)):n;
           vec3 reflected=reflect(-eye,paneNormal);
           float fresnel=pow(1.-clamp(dot(eye,n),0.,1.),3.);
           float sky=smoothstep(.005,.105,reflected.y);
           vec3 horizon=mix(haze,zenith,smoothstep(.02,.77,reflected.y));
-          if(fidelityTier>3.5&&nearFade>0.&&reflected.y>.04&&pane>.001)
+          if(terrainReflections&&fidelityTier>3.5&&nearFade>0.&&reflected.y>.04&&pane>.001)
             horizon=mix(horizon,ambient*.65+sunlight*.37,.64*nearFade*mirroredCloud(p,reflected));
           vec3 mirror=mix(vec3(.042,.073,.059)*light,horizon,sky);
           // Upper floors reflect terrain through a longer column of air.
           float depth=max(0.,local.y)/max(.06,-reflected.y);
           mirror=mix(mirror,haze,(1.-sky)*min(.26,fog*depth));
-          if(range<1300.&&fidelityTier>.5&&pane>.001){
+          if(!terrainReflections){
+            // Blue glass remains distinct from the reveals even without
+            // sampling the terrain, sky or neighbouring tower.
+            mirror=vec3(.079,.138,.173)*light;
+          }else if(range<1300.&&fidelityTier>.5&&pane>.001){
             // Reflected ridges and treeline. Use the filtered height field
             // to let distant mountains slide past the mullions during a turn.
             float hill=(field(p.xz+reflected.xz*4300.,4.)-p.y)/4300.;
@@ -283,7 +328,9 @@ function facade(uniforms,common,reflection){
               mirror=mix(mirror,building,(.9-.4*smoothstep(400.,1300.,range))*(1.-smoothstep(1080.,1300.,range)));
             }
           }
-          float rough=clamp(.19+reliefAmount*(.29*(room-.5)+.11*(unit-.5))+.27*film,.05,.77);
+          float rough=.19;
+          if(terrainRoughness)rough=clamp(.19+reliefAmount*(.29*(room-.5)+.11*(unit-.5))+
+            .27*film+finish*(.19*(grain.g-.5)+.15*(grain.r-.5)),.05,.84);
           float glare=pow(max(0.,dot(reflected,sun)),mix(470.,65.,rough));
           float polish=1.-.43*rough;
           vec3 glazing=tint*light*.26+mirror*(.52+.38*fresnel)*polish+
@@ -293,10 +340,14 @@ function facade(uniforms,common,reflection){
           float suite=tenant(vec2(cell.y+.17,id));
           float blindDrop=.24+.49*unit;
           float blind=step(.68,room)*smoothstep(blindDrop-footprint.y,blindDrop+footprint.y,inside.y);
-          float shadow=smoothstep(halfPane.y-.13,halfPane.y,inside.y-.5);
+          float shadow=terrainShadows?smoothstep(halfPane.y-.13,halfPane.y,inside.y-.5):0.;
           float bead=1.-smoothstep(.01,.026+footprint.y,abs(inside.y-.5+halfPane.y-.024));
           glazing*=1.+detail*((room-.5)*.46+(suite-.5)*.25-.53*shadow);
           glazing+=light*detail*(blind*vec3(.099,.084,.067)+.16*bead);
+          if(terrainWear){
+            float dust=smoothstep(.39,.83,grain.g+.21*(1.-inside.y));
+            glazing=mix(glazing,light*vec3(.19,.157,.121),.18*finish*dust);
+          }
           float occupancy=tenant(vec2(id,7.));
           float lights=mix(.018+.073*occupancy,step(.8-.24*occupancy,room),detail)*
             (.018+.7*night+.23*gold)*(1.-smoothstep(3800.,9300.,range));
@@ -388,12 +439,13 @@ function facade(uniforms,common,reflection){
           vec2 rib=facadeCoverage(seam,vec2(.046,.041),footprint/group);
           float pier=style==3.?.16:.82,ledge=style==1.?.24:.91;
           float structure=max(pier*rib.x,ledge*rib.y);
+          vec2 frameTilt=grainNormal(grain)*(masonry?.46:.11);
+          float frameRough=masonry?.73:.39;
           if(masonry){
             // Masonry and smaller punched windows in residential districts.
             // Separate the sash from the render, and cast a short shadow
             // into each opening. Keep the lintel visible at shallow angles.
             vec2 delta=edge-halfPane;
-            float px=max(footprint.x,footprint.y);
             float gap=max(delta.x,delta.y);
             float reveal=1.-smoothstep(.016,.056+px*.5,gap);
             float fine=1.-smoothstep(.018,.113,px);
@@ -411,12 +463,20 @@ function facade(uniforms,common,reflection){
                 float mortar=max(joint.x,joint.y);
                 float brick=(tenant(floor(block))-.5)*.19;
                 frame*=1.+(brick-.28*mortar)*fine;
+                if(terrainNormals){
+                  vec2 resolved=1.-smoothstep(vec2(.08),vec2(.42),footprint*vec2(9.8,30.));
+                  vec2 cut=fract(block-.42)-.5;
+                  frameTilt-=resolved*cut*(1.-smoothstep(vec2(.04),vec2(.15),abs(cut)))*2.6;
+                }
+                frameRough+=fine*(.16*mortar+brick);
               }else if(cityStyle<1.5){
                 float board=fract((style<2.?uv.x:uv.y)*13.);
                 frame*=1.+fine*(.13*(1.-smoothstep(0.,.25,board))-.26*smoothstep(.68,.98,board));
+                float bevel=(smoothstep(.73,.96,board)-.14)*fine;
+                frameTilt+=style<2.?vec2(.32*bevel,0.):vec2(0.,.32*bevel);
+                frameRough=.56+.24*bevel;
               }else{
-                float stone=textureLod(earth,uv*vec2(.41,.157),max(0.,log2(px*213.))).r;
-                frame*=1.+fine*(.23*(stone-.5)-.24*smoothstep(.38,.5,inside.y-.5));
+                frame*=1.+fine*(.23*(grain.r-.5)-.24*smoothstep(.38,.5,inside.y-.5));
               }
               float transom=1.-smoothstep(.007,.016+footprint.y*.5,abs(inside.y-.5-halfPane.y*.37));
               rail=max(rail,transom*step(.31,occupancy));
@@ -438,22 +498,58 @@ function facade(uniforms,common,reflection){
             glazing=mix(glazing,light*(frame*.52+.014),divider*fine);
             float bevel=1.-smoothstep(.002,.016+footprint.x*.42,abs(inside.x-.5+trim.x+.016));
             frame*=1.+fine*(.46*bevel-.23*max(seals.x,seals.y));
+            frameTilt+=sign(.5-inside)*seals*(fine*.27);
+            frameRough+=.28*fine*max(seals.x,seals.y);
           }
-          lit=mix(frame*light*(.82+.18*detail),glazing,pane*(1.-structure));
-        }else if(fidelityTier>1.5&&nearFade>0.){
+          vec3 wallLight=light,wallNormal=n;
+          if(finish>0.&&terrainNormals){
+            wallNormal=panelNormal(n,wx,wy,du,dv,frameTilt*finish);
+            wallLight+=lightChange(n,wallNormal,sunAccess,recess);
+          }
+          if(finish>0.&&terrainWear){
+            float streak=1.-smoothstep(.011,.095,abs(edge.x-halfPane.x));
+            float below=1.-smoothstep(.5-halfPane.y-.12,.5-halfPane.y,inside.y);
+            float stain=smoothstep(.32,.76,grain.g+.26*grain.r);
+            frame*=1.-finish*stain*(.15+.26*streak*below);
+          }
+          vec3 cladding=frame*wallLight*(.82+.18*detail);
+          if(finish>0.&&terrainRoughness){
+            float rough=finishRoughness(frameRough,grain,wet);
+            vec3 ray=reflect(-eye,wallNormal);
+            float gloss=pow(max(0.,dot(ray,sun)),mix(197.,11.,rough));
+            vec3 sky=terrainReflections?roadSky(ray)*smoothstep(-.11,.38,ray.y):vec3(0.);
+            cladding+=finish*(1.-rough)*(.026+.034*wet)*(sky+sunlight*sunAccess*gloss);
+          }
+          lit=mix(cladding,glazing,pane*(1.-structure));
+        }else if(nearFade>0.&&(fidelityTier>1.5||terrainNormals||terrainRoughness||terrainWear)){
           // Concrete aggregate and roof expansion joints run across
           // coplanar faces of each building, including the roof plant.
           vec2 coord=abs(n.y)>.5?p.xz:vec2(dot(p.xz,abs(n.zx)),p.y*.29);
-          vec2 stone=textureLod(earth,coord/14.,max(.0,log2(range*.024))).rg;
-          lit*=1.+nearFade*(.16*(stone.x-.5)-.12*wet);
+          vec4 stone=textureLod(earth,coord/14.,max(.0,log2(range*.024)));
+          if(fidelityTier>1.5)lit*=1.+nearFade*(.16*(stone.x-.5)-.12*wet);
           if(n.y>.82){
             vec2 edge=abs(mod(p.xz+2.4,4.8)-2.4);
             float px=max(.018,range*.001);
             float seam=1.-smoothstep(.019,.019+px,min(edge.x,edge.y));
-            lit*=1.-.29*seam*min(1.,.07/px)*nearFade;
-            vec3 r=reflect(-eye,n);
+            float joint=seam*min(1.,.07/px)*nearFade;
+            vec3 mapped=n;
+            if(terrainNormals){
+              vec2 grit=grainNormal(stone)*(.46*nearFade);
+              mapped=normalize(n+vec3(grit.x,0.,grit.y));
+              lit+=tint*lightChange(n,mapped,sunAccess,recess);
+            }
+            if(fidelityTier>1.5)lit*=1.-.29*joint;
+            if(terrainWear)lit*=1.-(.14*nearFade+.12*joint)*smoothstep(.42,.84,stone.g);
+            vec3 r=reflect(-eye,mapped);
             float film=wet*nearFade*smoothstep(.27,.79,stone.g);
-            lit=mix(lit,roadSky(r),film*(.062+.42*pow(1.-max(0.,dot(eye,n)),4.)));
+            if(terrainRoughness){
+              float rough=finishRoughness(.76+.18*joint,stone,film);
+              film*=1.37-rough;
+              lit+=sunlight*sunAccess*nearFade*(1.-rough)*.053*
+                pow(max(0.,dot(r,sun)),mix(183.,9.,rough));
+            }
+            if(terrainReflections&&fidelityTier>1.5)
+              lit=mix(lit,roadSky(r),film*(.062+.42*pow(1.-clamp(dot(eye,mapped),0.,1.),4.)));
           }
         }
         gl_FragColor=vec4(atmosphere(lit,p),1.);

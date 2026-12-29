@@ -2,14 +2,15 @@ import {voxels} from './cloud-noise.js';
 import {frontStrength,frontStorm,frontCover,showerStrength,weatherFieldGLSL} from './weather-field.js';
 import * as T from './three.module.js';
 import {windshield} from './windscreen.js';
-import {clamp} from './flight.js';
+import {clamp,damp} from './flight.js';
 import {cinematicGain} from './chase.js';
 import {machFront,machOffset} from './shock.js';
 import {cities} from './skyline-plan.js';
 import {separateParticles,restoreParticles} from './airborne.js';
-import {airProfiles,airGLSL,horizonGLSL,scatterGLSL,impactLighting,impactGLSL,focusGLSL} from './air-light.js';
+import {airProfiles,airGLSL,horizonGLSL,scatterGLSL,impactLighting,impactGLSL} from './air-light.js';
 import {selectiveBloom,bloomGLSL} from './selective-bloom.js';
 import {sceneAA} from './scene-aa.js';
+import {effectTiers} from './render-options.js';
 import {worldShadowsGLSL,shadowUniforms} from './world-shadows.js';
 const v=(...a)=>new T.Vector3(...a).normalize();
 const c=(...a)=>new T.Color(...a);
@@ -704,6 +705,10 @@ const shockDuration=1.32;
 const composite=common+`
 uniform sampler2D lightVolume;
 uniform float airEnabled,sceneExposure;
+uniform bool shadowsEnabled,occlusionEnabled,indirectEnabled,filmGrade;
+uniform float focusDistance,aperture;
+uniform vec3 turnAngle;
+uniform vec2 projectionScale;
 uniform vec3 sunClip;
 uniform sampler2D landscape,skyMap;
 uniform sampler2D skyRange,particles,particleDepth;
@@ -813,9 +818,44 @@ vec3 clearSky(vec3 d){
 ${horizonGLSL}
 ${scatterGLSL}
 ${impactGLSL}
-${focusGLSL}
 ${worldShadowsGLSL}
 ${bloomGLSL}
+// The sightline stays sharp in flight. Authored shots use the full lens
+// and six taps. Skip defocus where motion blur already spreads the pixels.
+vec3 cinemaFocus(vec2 uv,float raw,float z,vec3 center,float motion){
+  float coc=smoothstep(.2,1.7,abs(z-focusDistance)/max(1.,min(z,focusDistance)));
+  bool flight=aperture<1.;
+  if(flight){
+    vec2 axis=(vUv-.5)*vec2(max(1.,aspect),max(1.,1./aspect));
+    coc*=smoothstep(.0225,.23,dot(axis,axis))*(1.-smoothstep(.15,.74,motion));
+  }
+  if(coc<.12)return center;
+  vec2 r=sceneEdge*(coc*aperture*(detailTier>3.5?5.8:4.2))/sceneArea;
+  vec3 sum=center;
+  float weight=1.;
+  float depthScale=z*(farZ-nearZ)/(nearZ*farZ);
+  for(int i=0;i<6;i++){
+    if(flight&&i==4)break;
+    float f=float(i);
+    vec2 tap=uv+r*sqrt((f+.7)/(flight?4.:6.))*vec2(cos(f*2.4),sin(f*2.4));
+    float gap=abs(readDepth(tap)-raw)*depthScale;
+    vec4 color=textureLod(landscape,sceneUV(tap),0.);
+    float valid=color.a*(1.-smoothstep(.055,.22,gap));
+    sum+=color.rgb*valid;
+    weight+=valid;
+  }
+  return mix(center,sum/weight,coc*.78*aperture);
+}
+// Work in linear light before the highlight shoulder. Cooler shadow
+// colour and warm sunlit midtones taper off at night and at display white.
+vec3 gradeScene(vec3 col){
+  float y=dot(col,vec3(.2126,.7152,.0722));
+  float low=1.-smoothstep(.025,.32,y);
+  float high=smoothstep(.2,.7,y);
+  vec3 tint=low*vec3(-.047,.004,.062)+high*vec3(.048,.009,-.051);
+  float strength=(1.-.76*night)*(1.-.52*storm)*(1.-stress)*(1.-smoothstep(.72,1.1,y));
+  return col*(1.+strength*(tint+.074*(high-.76*low)));
+}
 // Fill the gap between the terrain shadow field and small occluders in
 // the camera depth buffer. Project a short ray towards the solar disc.
 // Fade at frame borders and reject large foreground depth discontinuities.
@@ -846,13 +886,13 @@ float sunContact(vec2 uv,float z){
 // Integrate the shutter only in the current landscape buffer. Projecting
 // translation through each pixel's depth gives the near bank more travel
 // than the far wall, even with the camera turned across the flight path.
-vec3 exposeTerrain(vec2 uv,float raw,float z,float radius,vec3 center){
+vec3 exposeTerrain(vec2 uv,float raw,float z,float radius,vec3 center,vec2 turn,out float amount){
   vec2 drift=(uv-.5)*shutter.z-shutter.xy;
-  vec2 span=drift/(z+8.);
+  vec2 span=drift/(z+8.)+turn;
   float height=.5*sceneArea.y/sceneEdge.y;
   vec2 pixels=span*vec2(aspect,1.)*height;
   float len2=dot(pixels,pixels);
-  float amount=shutter.w*(1.-smoothstep(435.,1180.,z))
+  amount=shutter.w*(1.-smoothstep(435.,1180.,z))
     *smoothstep(.16,4.84,len2)*(.13+.87*smoothstep(.003,.118,radius));
   if(amount<.005)return center;
   // A soft limit near the ground avoids long, visibly repeated copies of
@@ -877,6 +917,19 @@ vec3 exposeTerrain(vec2 uv,float raw,float z,float radius,vec3 center){
     mass+=w.x+w.y;
   }
   return mix(center,result/mass,amount);
+}
+// Project the angular velocity of the camera at each ray. A roll curves
+// the blur around the sight, while yaw and pitch cross the screen. Keep
+// it out of the centre even when looking across the flight path.
+vec2 rotationBlur(){
+  vec2 screen=vUv-.5;
+  vec2 xy=screen/projectionScale;
+  vec3 delta=cross(turnAngle,vec3(xy,-1.));
+  vec2 drift=-projectionScale*(delta.xy+xy*delta.z);
+  return drift*smoothstep(.022,.18,dot(screen,screen));
+}
+vec4 cloudTap(vec2 uv){
+  return textureLod(skyMap,clamp(uv,.5*skyTexel,skyArea-.5*skyTexel),0.);
 }
 void main(){
   vec2 uv=vUv;
@@ -994,6 +1047,13 @@ void main(){
     uv-=.056*speedGain*edgeSpeed*flow;
     smear=.023*speedGain*edgeSpeed*flow;
   }
+  vec2 turn=vec2(0.);
+  if(cinematic&&shutter.w>0.){
+    turn=rotationBlur();
+    smear+=1.8*turn;
+    float travel=length(turn*vec2(aspect,1.));
+    edgeSpeed=max(edgeSpeed,shutter.w*smoothstep(.0005,.005,travel));
+  }
   float strikeFlash=0.;
   if(pressureFront.w>0.){
     vec2 span=vec2(aspect,1.);
@@ -1032,18 +1092,19 @@ void main(){
   vec2 reach=smear*skyArea;
   vec2 a=dp+.24*reach,b=dp*vec2(-1.,1.)+.51*reach;
   vec2 c=vec2(dp.x*1.6,0.)+.79*reach,e=vec2(0.,dp.y*1.6)+reach;
-  vec4 cl=texture2D(skyMap,centerUV)*(.58-.28*edgeSpeed);
-  cl+=(texture2D(skyMap,centerUV+a)+texture2D(skyMap,centerUV-a)+texture2D(skyMap,centerUV+b)+texture2D(skyMap,centerUV-b))*(.08+.03*edgeSpeed);
-  cl+=(texture2D(skyMap,centerUV+c)+texture2D(skyMap,centerUV-c)+texture2D(skyMap,centerUV+e)+texture2D(skyMap,centerUV-e))*(.025+.04*edgeSpeed);
+  vec4 cl=cloudTap(centerUV)*(.58-.28*edgeSpeed);
+  cl+=(cloudTap(centerUV+a)+cloudTap(centerUV-a)+cloudTap(centerUV+b)+cloudTap(centerUV-b))*(.08+.03*edgeSpeed);
+  cl+=(cloudTap(centerUV+c)+cloudTap(centerUV-c)+cloudTap(centerUV+e)+cloudTap(centerUV-e))*(.025+.04*edgeSpeed);
   float terrainDepth=readDepth(uv);
   bool isSky=terrainDepth>=1.;
   vec4 terrain=texture2D(landscape,sceneUV(uv));
   float z=nearZ*farZ/(farZ-terrainDepth*(farZ-nearZ));
   float range=z*rayLength;
   float radius=dot(vUv-.5,vUv-.5);
+  float shutterMix=0.;
   if(cinematic){
     if(!isSky&&shutter.w>0.&&z<1180.)
-      terrain.rgb=exposeTerrain(uv,terrainDepth,z,radius,terrain.rgb);
+      terrain.rgb=exposeTerrain(uv,terrainDepth,z,radius,terrain.rgb,turn,shutterMix);
   }else if(!isSky&&shutter.w>0.&&radius>.035&&z<6200.){
     // Original three-tap Subtle setting.
     vec2 flow=((uv-.5)*shutter.z-shutter.xy)/(z+42.);
@@ -1062,6 +1123,11 @@ void main(){
     float mixIn=.74*smoothstep(430.,1140.,z)*edgeSpeed*nearTap.a*farTap.a;
     vec3 trail=.5*(nearTap.rgb+farTap.rgb);
     if(cinematic&&edgeSpeed>.12){
+      // A corner of a tower against a mountain has opaque coverage on
+      // both sides. Reject a trail crossing the depth break as well.
+      vec2 outer=vec2(readDepth(uv-.49*smear),readDepth(uv+.49*smear));
+      float gap=max(abs(outer.x-terrainDepth),abs(outer.y-terrainDepth));
+      mixIn*=1.-smoothstep(.07,.26,gap*z*(farZ-nearZ)/(nearZ*farZ));
       vec4 innerA=textureLod(landscape,sceneUV(uv-.21*smear),0.);
       vec4 innerB=textureLod(landscape,sceneUV(uv+.21*smear),0.);
       trail=mix(trail,.5*(innerA.rgb+innerB.rgb),.61*innerA.a*innerB.a);
@@ -1080,11 +1146,14 @@ void main(){
     face=n*inversesqrt(max(1.e-12,dot(n,n)));
   }
   if(!isSky){
-    if(focusDistance>0.)terrain.rgb=cinemaFocus(uv,terrainDepth,z,terrain.rgb);
-    if(detailTier>=2.)terrain.rgb*=worldShadow(point,range);
-    if(airEnabled>.5&&z<3350.){
-      terrain.rgb*=contactLight(uv,z);
+    if(focusDistance>0.&&terrain.a>.98)
+      terrain.rgb=cinemaFocus(uv,terrainDepth,z,terrain.rgb,max(edgeSpeed,shutterMix));
+    if(shadowsEnabled){
+      terrain.rgb*=worldShadow(point,range);
       if(detailTier>2.5&&z<1700.&&storm<.93)terrain.rgb*=sunContact(uv,z);
+    }
+    if(occlusionEnabled&&z<3350.)terrain.rgb*=contactLight(uv,z);
+    if(indirectEnabled&&z<3350.){
       float fill=1.-smoothstep(1400.,3350.,range);
       float luminance=dot(terrain.rgb,vec3(.2126,.7152,.0722));
       terrain.rgb*=1.+.21*fill*(1.-smoothstep(.08,.59,luminance))*(1.-storm);
@@ -1166,6 +1235,7 @@ void main(){
   float chroma=mix(.085*(1.-.6*storm),.01,horizonFade);
   col=mix(col,vec3(dot(col,vec3(.21,.72,.07))),-chroma*(1.-stress));
   col=pow(max(vec3(0.),col),vec3(1.055));
+  if(filmGrade)col=gradeScene(col);
   // Ease cloud and sun highlights toward display white in the existing
   // composition pass. The landscape uses a standard 8-bit target.
   vec3 aboveWhite=max(col-.72,vec3(0.));
@@ -1274,7 +1344,10 @@ export function createAtmosphere(renderer){
   const uniforms={};
   Object.assign(uniforms,events.uniforms,bloom.uniforms,shadowUniforms());
   uniforms.detailTier={value:1};uniforms.shaftSteps={value:0};
-  uniforms.sceneExposure={value:1};uniforms.focusDistance={value:0};
+  uniforms.shadowsEnabled={value:false};uniforms.occlusionEnabled={value:false};
+  uniforms.indirectEnabled={value:false};uniforms.filmGrade={value:false};
+  uniforms.sceneExposure={value:1};uniforms.focusDistance={value:0};uniforms.aperture={value:0};
+  uniforms.turnAngle={value:new T.Vector3()};uniforms.projectionScale={value:new T.Vector2()};
   uniforms.previousLight={value:null};uniforms.airWeight={value:0};
   uniforms.worldToClip={value:new T.Matrix4()};
   for(const [k,value] of Object.entries({...fronts[0],noiseTex:noise,landscape:land.texture,depthMap:land.depthTexture,skyMap:cloudsRT.texture,historyMap:history.texture,historyClip:new T.Matrix4(),frameOffset:0,historyWeight:0,historyTime:0,steps:29,deckStorm:0,skyTexel:new T.Vector2(),shutter:new T.Vector4(),waterFilm:film.texture,spray:0,engineHeat:0,nozzle:new T.Vector3(),exhaustDir:new T.Vector3(),shockAge:10,shockCenter:new T.Vector2(),localRay:new T.Matrix3(),mist:0,wet:0,rain:0,glass:0,aspect:1,clock:0,nearZ:0,farZ:0,eye:v(0,0,0),rayMatrix:new T.Matrix4(),flash:0,afterburner:0,stress:0,darkness:0}))uniforms[k]={value};
@@ -1321,6 +1394,87 @@ export function createAtmosphere(renderer){
   lens.material.transparent=true;
   const sparse=quad('#define SPARSE_RAYS\n'+clouds,staggeredVertex),resolve=quad(reconstruct);
   let mission,sceneTime,weaponCamera,best;
+  let options={},aaTier,bloomTier,focusEnabled=false,focusMode=null;
+  // Change only the resources used by the affected filter. Changing
+  // colour or focus mid-flight must not restart the AA or shaft history.
+  function filters(resize=false){
+    const u=uniforms,tier=u.detailTier.value,w=land.width,h=land.height;
+    const enabled=key=>options[key]??tier>=effectTiers[key];
+    u.shadowsEnabled.value=enabled('shadows');
+    u.occlusionEnabled.value=enabled('occlusion');
+    u.indirectEnabled.value=enabled('indirect');
+    u.filmGrade.value=enabled('color');
+    focusEnabled=enabled('focus');
+    // The water probe borrows the temporal resolve's depth and colour.
+    const resolveTier=enabled('waterReflections')?Math.max(tier,3):tier;
+    const glow=enabled('bloom')?Math.max(2,tier):0;
+    if(resize||aaTier!==resolveTier)aa.resize(w,h,resolveTier);
+    if(resize||bloomTier!==glow)bloom.resize(w,h,glow);
+    aaTier=resolveTier;bloomTier=glow;
+    const preset=airProfiles[enabled('shafts')?Math.max(2,tier):0];
+    if(resize||u.shaftSteps.value!==preset.shaftSteps){
+      u.shaftSteps.value=preset.shaftSteps;
+      u.airEnabled.value=u.relief.value&&preset.shaftSteps?1:0;
+      const factor=Math.min(preset.shaftScale,preset.shaftWidth/Math.max(w,h));
+      air.setSize(Math.max(1,Math.ceil(w*factor)),Math.max(1,Math.ceil(h*factor)));
+      previousAir.setSize(air.width,air.height);airValid=false;
+    }
+  }
+  // Camera-space Z is the same quantity reconstructed by the shader.
+  // Track geometry already known to the simulation without reading a
+  // depth pixel back from the GPU. No re-focusing during pause or a seek.
+  function updateFocus(cam,f,glass,continuous,elapsed){
+    const u=uniforms,p=cam.userData;
+    let mode=null,depth=0,aperture=0;
+    if(focusEnabled&&p.focusDistance>0){
+      depth=p.focusDistance;aperture=1;
+    }else if(focusEnabled&&((p.flightView??p.moving)||weaponCamera)&&!f.crashed&&!mission?.rescue){
+      const follow=weaponCamera&&weaponCamera.phase!=='return';
+      if(follow||!glass){
+        const point=follow?weaponCamera.focusPoint:f.pos;
+        if(point){
+          depth=-projected.copy(point).applyMatrix4(cam.matrixWorldInverse).z;
+          aperture=follow?.76:.55;
+          mode=follow?weaponCamera.phase:'chase';
+        }
+      }else{
+        // A pilot looks through the sight at a contact or along the
+        // ground ahead. Ease away from a contact as it leaves the sight.
+        mode='cockpit';aperture=.42;
+        depth=clamp((f.agl||0)/Math.max(.08,cam.matrixWorld.elements[9]),160,4500);
+        if(mission?.target?.isVector3){
+          const target=projected.copy(mission.target).applyMatrix4(cam.matrixWorldInverse);
+          if(-target.z>cam.near){
+            const range=-target.z;
+            target.applyMatrix4(cam.projectionMatrix);
+            depth+=(range-depth)*(1-smooth(.15,.55,Math.max(Math.abs(target.x),Math.abs(target.y))));
+          }
+        }
+      }
+      if(depth>0){
+        depth=clamp(depth,4,cam.far);
+        if(continuous&&mode===focusMode&&u.focusDistance.value>0)
+          depth=damp(u.focusDistance.value,depth,follow?13:6,elapsed);
+        if(!follow)aperture*=1-.54*(f.gear||0);
+      }else depth=0;
+    }
+    focusMode=mode;
+    u.focusDistance.value=depth;u.aperture.value=aperture;
+  }
+  function updateTurn(cam,continuous,elapsed){
+    const u=uniforms,angle=u.turnAngle.value,p=cam.projectionMatrix.elements;
+    u.projectionScale.value.set(.5*p[0],.5*p[5]);
+    if(!continuous||!elapsed||!u.cinematic.value||!u.shutter.value.w){
+      angle.set(0,0,0);return;
+    }
+    // Angular displacement over a short, fixed exposure. Damping removes
+    // airframe vibration. Cap sudden head pans and follow quaternion sign
+    // changes across the seam without changing blur direction.
+    const delta=inv.copy(previousView).invert().multiply(cam.quaternion);
+    projected.set(delta.x,delta.y,delta.z)
+      .multiplyScalar(Math.sign(delta.w)*.018/elapsed).clampLength(0,.009);
+    angle.lerp(projected,1-Math.exp(-22*elapsed));
+  }
   function projectBlast(cam,p,age,power=1){
     if(!p||!(age>=0&&age<2.5&&power>0))return;
     projected.copy(p).applyMatrix4(cam.matrixWorldInverse);
@@ -1394,6 +1548,7 @@ export function createAtmosphere(renderer){
     useElevation(map){uniforms.relief.value=map;uniforms.airEnabled.value=map&&uniforms.shaftSteps.value?1:0},
     useShadows(values){Object.assign(uniforms,values)},
     exposure(value){uniforms.sceneExposure.value=value},
+    renderOptions(values={}){options=values;filters()},
     effects(m,time,follow=null){
       mission=m;sceneTime=time;weaponCamera=follow;
       events.update(m,time,uniforms.detailTier.value);
@@ -1402,13 +1557,8 @@ export function createAtmosphere(renderer){
       const preset=airProfiles[tier];
       uniforms.detailTier.value=tier;
       uniforms.pulseCount.value=0;
-      uniforms.shaftSteps.value=preset.shaftSteps;
-      uniforms.airEnabled.value=uniforms.relief.value&&preset.shaftSteps?1:0;
       const length=Math.max(w,h);
-      const factor=Math.min(preset.shaftScale,preset.shaftWidth/length);
-      air.setSize(Math.max(1,Math.ceil(w*factor)),Math.max(1,Math.ceil(h*factor)));
-      previousAir.setSize(air.width,air.height);airValid=false;
-      land.setSize(w,h);aa.resize(w,h,tier);bloom.resize(w,h,tier);film.resize(w,h);
+      land.setSize(w,h);filters(true);film.resize(w,h);
       uniforms.sceneEdge.value.set(.5/w,.5/h);
       const scale=Math.min(preset.cloudWidth/length,preset.cloudScale);
       cloudsRT.setSize(Math.max(2,Math.floor(w*scale)),Math.max(2,Math.floor(h*scale)));
@@ -1467,7 +1617,6 @@ export function createAtmosphere(renderer){
       u.afterburner.value=f.burner;
       u.stress.value=f.greyout||0;
       u.darkness.value=f.impact;
-      u.focusDistance.value=u.detailTier.value>=3?cam.userData.focusDistance||0:0;
       u.worldToClip.value.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);
       const blur=still?0:cam.userData.motionBlur??2;
       u.cinematic.value=blur===2;
@@ -1497,8 +1646,11 @@ export function createAtmosphere(renderer){
       const elapsed=time-last;
       // Cutting to another camera or changing illumination must not
       // reproject the preceding weather into the new view.
-      const stable=owner===f&&!still&&elapsed>0&&elapsed<.105&&origin.distanceToSquared(cam.position)<4900&&Math.abs(flash-light)<.14&&
-        Math.abs(previousView.dot(cam.quaternion))>.985&&Math.abs(lastFov-cam.fov)<6&&
+      const continuous=owner===f&&!still&&elapsed>=0&&elapsed<.105&&origin.distanceToSquared(cam.position)<4900&&
+        Math.abs(previousView.dot(cam.quaternion))>.985&&Math.abs(lastFov-cam.fov)<6;
+      updateFocus(cam,f,glass,continuous,elapsed);
+      updateTurn(cam,continuous,elapsed);
+      const stable=continuous&&elapsed>0&&Math.abs(flash-light)<.14&&
         Math.abs(lastBase-w.base)<120&&Math.abs(lastCloud-w.cloud)<.075&&Math.abs(lastVariable-u.variable.value)<.075&&
         !changed(w.sunlight,lastSun,.18)&&!changed(w.ambient,lastAmbient,.074);
       u.landscape.value=aa.resolve(cam,stable,still);

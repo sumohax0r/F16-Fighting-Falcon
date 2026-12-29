@@ -179,7 +179,7 @@ vec3 impactLight(vec3 p,vec3 normal,vec3 albedo){
     float diffuse=max(0.,dot(normal,span)*inversesqrt(max(.001,dot(span,span))));
     float attenuation=(1.-r2)*(1.-r2)/(1.+18.*r2);
     float light=pulsePower[i]*attenuation*(.25+.75*diffuse);
-    if(detailTier>3.5&&light>.007){
+    if(shadowsEnabled&&detailTier>3.5&&light>.007){
       for(int k=1;k<=4;k++){
         vec4 sampleRay=worldToClip*vec4(p+span*(.167*float(k)),1.);
         vec2 coord=.5+.5*sampleRay.xy/max(.01,sampleRay.w);
@@ -195,65 +195,57 @@ vec3 impactLight(vec3 p,vec3 normal,vec3 albedo){
 }
 `;
 
-// Integrate opposing horizon angles on each slice. The wider ring can
-// occlude a point that is clear in the first pair. Reject far silhouettes
-// and let the two signed angles cancel along flat, inclined surfaces.
+// Inverse depth is affine across a projected plane. Use the raw depth
+// differences to cancel the two horizons even on an inclined runway.
+// Opposite integer offsets also stay paired during a dynamic upscale.
 export const horizonGLSL=`
-vec2 horizons(vec2 uv,vec2 delta,float z,float radius){
-  vec2 a=vec2(readDepth(uv-delta),readDepth(uv+delta));
-  vec2 dz=z-nearZ*farZ/(farZ-a*(farZ-nearZ));
-  vec2 angles=dz*inversesqrt(dz*dz+radius*radius);
-  float continuity=1.-smoothstep(4.,10.,max(abs(dz.x),abs(dz.y))/radius);
-  return mix(vec2(-1.),angles,continuity);
+vec2 horizons(vec2 uv,vec2 delta,float raw,float depthScale,float width,float z){
+  vec2 edge=min(uv,1.-uv);
+  if(any(lessThanEqual(edge,abs(delta))))return vec2(-1.);
+  vec2 tap=vec2(readDepth(uv-delta),readDepth(uv+delta));
+  vec2 slope=(raw-tap)*depthScale;
+  float gap=max(abs(slope.x),abs(slope.y));
+  // Reject a disconnected foreground object or sky on either side.
+  // Bound the test in metres as well as pixels near the horizon.
+  float valid=1.-smoothstep(min(3.5*width,2.5/z),min(8.*width,9./z),gap);
+  valid*=1.-step(1.,max(tap.x,tap.y));
+  vec2 angles=slope*inversesqrt(slope*slope+width*width);
+  // One D24 quantization step could otherwise shadow a flat apron with
+  // the close near plane used between towers.
+  float bias=min(.42,6.e-8*depthScale/width);
+  return mix(vec2(-1.),angles-bias,valid);
 }
-float sliceOcclusion(vec2 uv,vec2 axis,float z,float unit){
-  vec2 close=horizons(uv,axis*1.8,z,unit*1.8);
-  vec2 outer=horizons(uv,axis*6.6,z,unit*6.6);
-  vec2 angle=max(close,outer-.052);
-  return clamp(angle.x+angle.y-.095,0.,1.);
+float sliceOcclusion(vec2 uv,vec2 delta,float raw,float depthScale,float width,float z){
+  vec2 close=horizons(uv,delta,raw,depthScale,width,z);
+  // Resolve one-texel contacts under wheels and railings. Fade the
+  // wider ring when its taps span separate buildings on the ground.
+  float reach=1.-smoothstep(2.5,10.,6.*width*z);
+  if(reach>0.){
+    vec2 outer=horizons(uv,delta*6.,raw,depthScale,width*6.,z);
+    close=mix(close,max(close,outer-.083),reach);
+  }
+  return clamp(close.x+close.y-.072,0.,1.);
 }
 float contactLight(vec2 uv,float z){
   vec2 pix=2.*sceneEdge/sceneArea;
-  float unit=2.*length(rayMatrix[1].xyz)*z*pix.y;
-  // Fade the radius toward a few metres near the jet. Long range shading
-  // already comes from the survey and the material-specific light bake.
-  float scale=clamp(1.8/(unit+.04),.78,2.35);
-  pix*=scale;unit*=scale;
-  float cavity=sliceOcclusion(uv,pix*vec2(.96,.28),z,unit);
-  cavity+=sliceOcclusion(uv,pix*vec2(-.28,.96),z,unit);
-  float weight=.254;
-  if(detailTier>2.5){
-    cavity+=sliceOcclusion(uv,pix*vec2(.48,.877),z,unit);
-    weight=.184;
+  vec2 center=(floor(uv/pix)+.5)*pix;
+  float raw=readDepth(uv);
+  float depthScale=z*(1./nearZ-1./farZ);
+  float unit=2.*length(rayMatrix[1].xyz)*pix.y;
+  float cavity=sliceOcclusion(center,vec2(pix.x,0.),raw,depthScale,unit,z);
+  float weight=.28;
+  if(detailTier>2.5&&detailTier<3.5){
+    cavity+=sliceOcclusion(center,pix*vec2(1.,2.),raw,depthScale,unit*2.236068,z);
+    cavity+=sliceOcclusion(center,pix*vec2(-1.,2.),raw,depthScale,unit*2.236068,z);
+    weight=.19;
+  }else{
+    cavity+=sliceOcclusion(center,vec2(0.,pix.y),raw,depthScale,unit,z);
+    if(detailTier>3.5){
+      cavity+=sliceOcclusion(center,pix,raw,depthScale,unit*1.414214,z);
+      cavity+=sliceOcclusion(center,vec2(-pix.x,pix.y),raw,depthScale,unit*1.414214,z);
+      weight=.145;
+    }
   }
-  if(detailTier>3.5){
-    cavity+=sliceOcclusion(uv,pix*vec2(-.877,.48),z,unit);
-    weight=.144;
-  }
-  return 1.-min(.47,cavity*weight)*(1.-smoothstep(410.,3350.,z));
-}
-`;
-
-// A slight cinematic defocus. Neighbour depths must stay on the same
-// surface to avoid drawing sky colour through a ridge or moving silhouette.
-export const focusGLSL=`
-uniform float focusDistance;
-vec3 cinemaFocus(vec2 uv,float raw,float z,vec3 center){
-  float coc=smoothstep(.2,1.7,abs(z-focusDistance)/max(1.,min(z,focusDistance)));
-  if(coc<.02)return center;
-  vec2 r=sceneEdge*(coc*(detailTier>3.5?5.8:4.2))/sceneArea;
-  vec3 sum=center;
-  float weight=1.;
-  float depthScale=z*(farZ-nearZ)/(nearZ*farZ);
-  for(int i=0;i<6;i++){
-    float f=float(i);
-    vec2 tap=uv+r*sqrt((f+.7)/6.)*vec2(cos(f*2.4),sin(f*2.4));
-    float gap=abs(readDepth(tap)-raw)*depthScale;
-    vec4 color=textureLod(landscape,sceneUV(tap),0.);
-    float valid=color.a*(1.-smoothstep(.055,.22,gap));
-    sum+=color.rgb*valid;
-    weight+=valid;
-  }
-  return mix(center,sum/weight,coc*.78);
+  return 1.-min(.48,cavity*weight)*(1.-smoothstep(410.,3350.,z));
 }
 `;

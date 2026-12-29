@@ -605,8 +605,8 @@ void main(){
   diffuse*=1.-grime*(.036+.15*a.g)-.091*joins;
   float tracks=1.-smoothstep(.12,.84,abs(abs(abs(point.x)-116.)-2.2));
   diffuse*=1.-.148*tracks*apron*(.66+.67*c.r);
-  float rubber=0.,pool=0.;
-  if(surfaceTier>1.5){
+  float rubber=tireMark(field),pool=0.;
+  if(surfaceTier>1.5||(surfaceReflections&&surfaceWet>.001)){
     // Wide, shallow depressions collect runoff along expansion joints
     // and in the wheel ruts. Stay in field space across the intersection.
     float traffic=mix(1.-smoothstep(.3,2.4,abs(abs(point.x)-2.22)),tracks,apron);
@@ -625,20 +625,20 @@ void main(){
     pool=surfaceWet*smoothstep(.57,.85,basin+.25*surfaceWet)*(1.-.56*joins);
     wet=mix(wet,.96,pool);
     rough*=1.-.72*pool-.14*polish;
-    if(surfaceTier>3.5&&surfaceRain>.015&&pool>.01&&footprint<.046)
+    if(surfaceGloss&&surfaceTier>3.5&&surfaceRain>.015&&pool>.01&&footprint<.046)
       rough+=rainTilt(field,footprint)*surfaceRain*pool;
-    if(footprint<.53)rubber=tireMark(field)*(1.-smoothstep(.14,.53,footprint));
-    diffuse*=1.-.56*rubber*(.76+.24*a.g);
   }
+  diffuse*=1.-.56*rubber*(.76+.24*a.g);
   if(crossRunway>.5)rough=mat2(${cw.sin},-${cw.cos},${cw.cos},${cw.sin})*rough;
   vec3 normal=normalize(vec3(rough.x,1.,rough.y));
   diffuse*=1.-wet*.4;
   float beam=max(0.,dot(normal,sun));
   vec3 lit=diffuse*(ambient*.78+sunlight*beam*.97);
   float spec=max(0.,dot(normal,normalize(sun+eye)));
-  lit+=sunlight*(.027*pow(spec,37.)+.68*wet*pow(spec,140.+100.*pool))*beam;
+  lit+=sunlight*.027*pow(spec,37.)*beam;
+  if(surfaceGloss&&wet>.001)lit+=sunlight*.68*wet*pow(spec,140.+100.*pool)*beam;
   float glancing=pow(1.-clamp(dot(eye,normal),0.,1.),5.);
-  if(surfaceTier>1.5&&wet>.001){
+  if(surfaceReflections&&wet>.001){
     vec3 mirrored=reflect(-eye,normal);
     vec3 sky=mix(haze,surfaceZenith,smoothstep(.01,.72,mirrored.y));
     float fresnel=.024+.855*glancing;
@@ -646,7 +646,7 @@ void main(){
     lit=mix(lit,sky,glancing*.043+fresnel*specular);
     if(surfaceTier>2.5&&apron<.5&&abs(point.x)<7.&&d<530.)
       lit+=insetReturn(point,localEye,footprint)*specular*(1.-smoothstep(325.,530.,d));
-  }else lit=mix(lit,haze*.83,glancing*(.043+.31*wet));
+  }else lit=mix(lit,haze*.83,glancing*(.043+(surfaceGloss ? .31*wet : 0.)));
   float amount=1.-exp(-fog*max(0.,d-140.));
   vec3 mist=mix(vec3(.038,.096,.176),vec3(.083,.105,.162),gold);
   mist=mix(mist,vec3(.144,.193,.242),storm);
@@ -745,6 +745,7 @@ const stationFragment=`
 uniform sampler2D grit, boards;
 uniform vec3 sun,sunlight,ambient,haze,surfaceZenith;
 uniform float fog,storm,gold,clock,surfaceTier,surfaceWet;
+uniform bool surfaceGloss;
 varying vec3 world,n,paint;
 varying vec2 panel;
 varying float surface;
@@ -859,14 +860,14 @@ void main(){
     float runoff=smoothstep(.18,.82,.73*stain.r+.32*dust.r);
     float film=surfaceWet*mix(.44*runoff,.62+.38*runoff,max(0.,N.y))*smoothstep(-.45,0.,N.y);
     coat*=1.-.22*film;
-    finish+=film*.28;
+    if(surfaceGloss)finish+=film*.28;
   }
   float nx=max(0.,dot(N,sun));
   vec3 halfWay=normalize(eye+sun);
   vec3 spec=sunlight*pow(max(0.,dot(N,halfWay)),14.+102.*finish)*finish*nx;
   vec3 sky=ambient*(.55+.31*N.y);
   vec3 color=coat*shade*(sky+sunlight*nx*.94)*cavity+spec;
-  if(glass>.01){
+  if(surfaceGloss&&glass>.01){
     vec3 reflected=reflect(-eye,N);
     float ridge=.09+.046*sin(19.*reflected.x-12.*reflected.z)+.024*sin(37.*reflected.z);
     float floorY=reflected.y+.066*(stain.r-.5)-ridge;
@@ -3064,12 +3065,12 @@ export function createAirport(scene,noiseTexture) {
   const detach=attachFieldParts('station',parts.hit);
   return {
     dispose(){detach();damage.dispose()},
-    update(camera,time,weather,f,tier=2) {
+    update(camera,time,weather,f,tier=2,effects) {
       damage.update(time);
       const d=camera.position.distanceTo(group.position);
       group.visible=d<16000;
       if (!group.visible)return;
-      climate.update(time,weather,tier,f);
+      climate.update(time,weather,tier,f,effects);
       detail(d,tier,camera);
       uniforms.night.value=weather.night||0;
       for(const k of ['sun','sunlight','ambient','haze','fog','gold','storm'])uniforms[k].value=weather[k];

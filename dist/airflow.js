@@ -1,58 +1,165 @@
 import * as T from './three.module.js';
 import {clamp} from './flight.js';
+import {mainAxle} from './wheel-contact.js';
+import {uploadStations,washGeometry} from './wash-geometry.js';
 
 export {condensation} from './condensation.js';
 
-// Wheel spray is left in world space so the wake follows a winding taxi path.
+const spacing=.78,lifetime=1.22,capacity=Math.ceil(lifetime*135/spacing)+2;
+
+const vertexShader=`
+  uniform float clock,wind;
+  uniform vec3 light;
+  attribute vec4 origin,motion,load;
+  varying vec4 parcel;
+  varying vec3 tint;
+  varying float mist;
+  void main(){
+    float t=max(0.,clock-origin.w),side=sign(position.z);
+    float detail=step(1.5,abs(position.z));
+    vec3 seed=fract((motion.w+.271*position.z)*vec3(37.19,13.83,61.37));
+    vec2 axis=motion.xy,right=vec2(-axis.y,axis.x)*side;
+    float speed=motion.z,grass=load.z;
+    float dry=load.x;
+    if(load.w!=0.)dry=max(dry,speed*(side==load.w?.81:.06));
+    float wet=load.y/max(.001,load.y+dry);
+    float alpha=min(1.,dry+load.y);
+    vec3 colour=mix(vec3(.53,.56,.61),vec3(.42,.285,.121),grass);
+    colour=mix(colour,vec3(.74,.84,.94),wet*(1.-.38*grass));
+    float size,angle=0.,aspect=1.,rise=.13;
+    vec3 p=origin.xyz;
+    p.xz+=right*1.177;
+    // Integrate a decaying launch velocity, then let crosswind carry
+    // the suspended mist. The contact heading stays fixed through turns.
+    float drag=mix(4.8,1.9,detail),coast=(1.-exp(-drag*t))/drag;
+    float outward=(1.5+3.2*seed.y+wet*(1.9+6.8*seed.x))*(.4+.6*speed);
+    p.xz+=(right*outward+axis*speed*(1.2+7.5*seed.x))*coast;
+    p.xz-=vec2(1.,.29)*wind*(t-coast)*mix(1.,.25,detail);
+    if(detail<.5){
+      float age=t/(.86+.35*seed.y-.24*wet);
+      float expand=1.-exp(-6.4*t);
+      size=(.22+(.46+.44*seed.x)*expand+.94*t)*(.72+.28*speed);
+      p.y+=.11+(.28+.71*speed)*(.52+.74*seed.z)*expand+.51*t;
+      p.y-=wet*(.31*expand+.57*t*t);
+      // Water collects in shallow patches. Skipping a dry seam should
+      // interrupt the sheet without breaking the two wheel paths.
+      float pool=.73+.17*sin(origin.x*.93+origin.z*1.43+side)
+                    +.1*cos(origin.x*.38-origin.z*.56);
+      alpha*=mix(.42+.21*seed.x,pool*(.12+.18*seed.y),wet)*(1.-smoothstep(.04,1.,age));
+      aspect=.58+.17*seed.y;
+      angle=.42*(seed.z-.5)+t*(seed.y-.5);
+    }else{
+      // Water drops fall back into the film. Grass and gravel skip once
+      // at a fraction of the release speed before losing their energy.
+      float kick=(1.1+3.35*seed.x)*(.54+.46*speed);
+      float flight=kick/4.905,bounce=clamp(t-flight,0.,flight*.28);
+      float height=max(0.,t*(kick-4.905*t));
+      p.y+=.04+height+(1.-wet)*bounce*(.28*kick-4.905*bounce);
+      alpha*=1.-smoothstep(.66,1.28-.28*wet,t/flight);
+      size=(.024+.062*seed.z)*(.77+.46*grass);
+      size*=1.-.45*wet;
+      aspect=.23+.39*seed.y;
+      angle=6.28*seed.y+t*(7.+18.*seed.z);
+      rise=(kick-9.81*t)/max(8.,speed*45.);
+      colour=mix(colour*.32,vec3(.95,1.,1.),wet);
+    }
+    vec4 eye=viewMatrix*vec4(p,1.);
+    alpha*=smoothstep(.32,1.4,-eye.z/size)*(1.-smoothstep(165.,390.,-eye.z));
+    vec2 dir=vec2(cos(angle),sin(angle)),radii=vec2(1.,aspect);
+    if(wet>0.){
+      // Thin jets align with the slipstream. Project the launch direction
+      // into the camera so they foreshorten from behind and streak in profile.
+      vec2 fan=right*(.08+.31*seed.x)-axis;
+      vec2 span=(viewMatrix*vec4(fan.x,rise,fan.y,0.)).xy;
+      if(dot(span,dir)<0.)span=-span;
+      dir=normalize(mix(dir,normalize(span+.001*dir),wet));
+      float lengthAlong=.9+length(span)*(2.1+.78*seed.y+1.8*detail);
+      radii=mix(radii,vec2(lengthAlong,(.44+seed.z*.38)*(1.-.53*detail)),wet);
+    }
+    vec2 uv=mat2(dir.x,dir.y,-dir.y,dir.x)*(position.xy*radii);
+    eye.xy+=uv*size*step(.002,alpha);
+    parcel=vec4(position.xy,seed.x*6.28+t*(1.+seed.z*2.),alpha);
+    mist=wet*(1.-detail);
+    tint=colour*light*(.76+.38*seed.y);
+    gl_Position=projectionMatrix*eye;
+  }`;
+
+const fragmentShader=`
+  varying vec4 parcel;
+  varying vec3 tint;
+  varying float mist;
+  void main(){
+    vec2 p=parcel.xy;
+    float r=dot(p,p),pixel=fwidth(p.y);
+    if(r>1.)discard;
+    float curls=sin(8.*p.x+parcel.z)*cos(7.*p.y-parcel.z);
+    float alpha=(1.-smoothstep(.02,1.,r+.15*curls))*parcel.w;
+    if(mist>.01){
+      float film=18.*p.y+parcel.z+curls;
+      float threads=sin(film+2.*p.x)*cos(film*1.68-p.x);
+      alpha*=1.+mist*(.32*threads*(1.-smoothstep(.018,.064,pixel))+.38*curls);
+    }
+    gl_FragColor=vec4(tint*(.94+.13*p.y+.09*curls),alpha);
+    #include <colorspace_fragment>
+  }`;
+
+// The two main wheels share one sample along the axle path. The GPU ages
+// the clouds and individual drops in place, including after liftoff.
 export function tireWake(scene){
-  const N=188,p=new Float32Array(N*3),attributes=new Float32Array(N*4);
-  const geo=new T.BufferGeometry();
-  geo.setAttribute('position',new T.BufferAttribute(p,3));
-  geo.setAttribute('particle',new T.BufferAttribute(attributes,4));
-  const u={resolution:{value:900},drizzle:{value:0}};
-  const fx=new T.Points(geo,new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:u,
-    vertexShader:`uniform float resolution;attribute vec4 particle;varying vec3 data;
-    void main(){
-      vec4 pt=modelViewMatrix*vec4(position,1.);
-      gl_Position=projectionMatrix*pt;
-      gl_PointSize=clamp(resolution*particle.x/max(.1,-pt.z),1.,155.);
-      data=particle.yzw;
-    }`,
-    fragmentShader:`varying vec3 data;
-    void main(){
-      vec2 p=2.*gl_PointCoord-1.;
-      float d=dot(p,p)+sin(9.*p.x+data.z)*cos(p.y*10.)*.076;
-      float a=(1.-smoothstep(.04,1.,d))*data.x;
-      gl_FragColor=vec4(mix(vec3(.48,.398,.26),vec3(.84,.9,.94),data.y),a);
-    }`
-  }));scene.add(fx);fx.frustumCulled=false;
-  const pool=Array.from({length:N},()=>({at:new T.Vector3(),age:2}));
-  let write=0,acc=0,last=-1;
-  return (f,dt,w,h,show)=>{
-    if(f.time<=last){pool.forEach(e=>e.age=2);acc=0}
-    last=f.time;
-    const dust=f.surface==='grass',wet=w.rain||0;
-    const intensity=f.grounded?clamp((f.speed-4)/42)*clamp((dust?.79:0)+wet+f.touch*1.75+f.brake*.27):0;
-    acc+=dt*intensity*184;
-    while(acc>=1){
-      acc--;
-      const e=pool[write++%N],r=Math.random;
-      const s=r()>.5?1:-1;
-      e.at.copy(f.pos).addScaledVector(f.forward,-.54-r()*f.speed*dt).addScaledVector(f.right,s*1.177);
-      e.at.y-=1.79;
-      e.age=0;e.lift=.42+r()*1.95;e.side=s*(r()*.86+.54);e.strength=intensity*(.25+r()*.47);
-      e.colour=dust?wet*.67:1;e.seed=r()*7;
-    }
-    let n=0;
-    for(const e of pool){
-      if(e.age>1.12)continue;
-      e.age+=dt;
-      e.at.y+=e.lift*dt;e.at.addScaledVector(f.right,e.side*dt);e.at.toArray(p,n*3);
-      const k=n*4;
-      attributes[k]=.36+e.age*4;attributes[k+1]=e.strength*clamp(1-e.age*.91)**2;
-      attributes[k+2]=e.colour;attributes[k+3]=e.seed;n++;
-    }
-    u.resolution.value=h;fx.visible=show&&n>0&&!f.crashed;geo.setDrawRange(0,n);
-    if(fx.visible)geo.attributes.position.needsUpdate=geo.attributes.particle.needsUpdate=true;
+  const geo=washGeometry(capacity,['origin','motion','load'],3);
+  const {origin,motion,load}=geo.attributes,fields=[origin,motion,load];
+  const uniforms={clock:{value:0},wind:{value:0},light:{value:new T.Color()}};
+  const mat=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms,vertexShader,fragmentShader});
+  const fx=new T.Mesh(geo,mat);
+  fx.name='Wheel spray, dust and rubber';
+  fx.visible=fx.frustumCulled=false;scene.add(fx);
+  const axis=new T.Vector3(),axle=new T.Vector3(),prev=new T.Vector3(),sun=new T.Color();
+  let owner,last=-1,write=0,until=0,carry=0,linked=false,mode=0;
+  function clear(){
+    write=until=carry=geo.instanceCount=0;
+    linked=fx.visible=false;
+  }
+  return (f,dt,w,h,show,effects)=>{
+    const dirt=effects?.dirt!==false,spray=effects?.spray!==false;
+    const next=(dirt?1:0)+(spray?2:0),t=f.time,elapsed=t-last;
+    if(!show||!next||f.crashed){clear();owner=null;return}
+    const reset=owner!==f||next!==mode||elapsed<0||elapsed>.35;
+    if(reset)clear();
+    owner=f;last=t;mode=next;
+    geo.setDrawRange(0,effects?.particles?36:12);
+    if(!reset&&elapsed===0)return;
+    const start=write;
+    const speed=f.grounded&&!f.rebound?clamp((f.speed-4)/43):0;
+    const rain=clamp(w.rain??w.storm??0),grass=f.surface==='grass';
+    const skid=clamp((f.touch||0)*1.52+(f.brake||0)**2*.39+(f.arrest?.21:0));
+    const dry=dirt?speed*(grass?.79*(1-.71*rain):skid*(1-rain)):0;
+    const wet=spray?speed*rain:0;
+    const flat=dirt&&f.gearFailure==='tire'?f.gearSide||0:0;
+    if(speed>0&&(dry+wet>.01||flat)){
+      if(f.forward)axis.set(f.forward.x,0,f.forward.z).normalize();
+      else axis.set(Math.sin(f.heading||0),0,-Math.cos(f.heading||0));
+      mainAxle(f,axis,axle);
+      let length=axle.distanceTo(prev);
+      if(!linked||length>elapsed*f.speed*1.6+2){
+        prev.copy(axle);length=carry=0;linked=false;
+      }
+      for(let d=linked?spacing-carry:0;d<=length;d+=spacing){
+        const u=length?d/length:1;
+        const x=prev.x+(axle.x-prev.x)*u,z=prev.z+(axle.z-prev.z)*u;
+        origin.setXYZW(write,x,prev.y+(axle.y-prev.y)*u,z,t-elapsed*(1-u));
+        motion.setXYZW(write,axis.x,axis.z,speed,.5+.5*Math.sin(x*.923+z*1.729));
+        load.setXYZW(write,dry,wet,+grass,flat);
+        write=(write+1)%capacity;
+        geo.instanceCount=Math.min(capacity,geo.instanceCount+1);
+        until=t+lifetime;
+      }
+      carry=(carry+length)%spacing;prev.copy(axle);linked=true;
+    }else linked=false;
+    if(t>=until){clear();return}
+    uploadStations(geo,fields,start,write);
+    fx.visible=true;
+    uniforms.clock.value=t;uniforms.wind.value=1.8+3.4*rain;
+    if(w.ambient&&w.sunlight)
+      uniforms.light.value.copy(w.ambient).multiplyScalar(.91).add(sun.copy(w.sunlight).multiplyScalar(.39));
   };
 }

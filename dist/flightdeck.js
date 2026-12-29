@@ -39,8 +39,11 @@ export function flightDeck(renderer,compact=false){
   const inv=new T.Quaternion(),axis=new T.Vector3(1,0,0);
   const probe=new T.PerspectiveCamera(97,1.67,.03,3.5);
   probe.rotation.x=-.59;probe.updateMatrixWorld();
-  const reflection=new T.WebGLRenderTarget(1,1,{minFilter:T.LinearFilter});
+  const reflection=new T.WebGLRenderTarget(1,1,{
+    minFilter:T.LinearFilter,depthTexture:new T.DepthTexture(1,1,T.UnsignedIntType)
+  });
   const u={panel:{value:reflection.texture},ray:{value:new T.Matrix4()},day:{value:1},
+    panelDepth:{value:reflection.depthTexture},probeRange:{value:new T.Vector2(probe.near,probe.far)},
     aim:{value:new T.Matrix4().multiplyMatrices(probe.projectionMatrix,probe.matrixWorldInverse)},
     up:{value:sky.position},skyLight:{value:new T.Color()},floorLight:{value:sky.groundColor},
     ridgeMap:{value:null},ridgeStrength:{value:0},worldToCabin:{value:new T.Matrix4()},
@@ -52,9 +55,14 @@ export function flightDeck(renderer,compact=false){
     void main(){ p=position.xy; gl_Position=vec4(p,0.,1.); }`,
     fragmentShader:`varying vec2 p;
     uniform mat4 ray,aim,worldToCabin;
-    uniform sampler2D panel,ridgeMap;
+    uniform sampler2D panel,ridgeMap,panelDepth;
+    uniform vec2 probeRange;
     uniform vec3 sunDir,origin,up,skyLight,floorLight,solar;
     uniform float day,ridgeStrength;
+    float panelDistance(vec2 uv){
+      float depth=textureLod(panelDepth,uv,0.).r;
+      return probeRange.x*probeRange.y/mix(probeRange.y,probeRange.x,depth);
+    }
     void main(){
       vec3 d=normalize((ray*vec4(p,1.,1.)).xyz);
       // Intersect the eye ray with an ellipsoid, then reflect it back
@@ -72,6 +80,19 @@ export function flightDeck(renderer,compact=false){
       vec2 uv=.5+.5*q.xy/max(.01,q.w);
       float edge=max(abs(uv.x-.5),abs(uv.y-.5));
       float mask=(1.-smoothstep(.34,.5,edge))*smoothstep(.02,.25,q.w)*smoothstep(.08,.37,-r.y);
+      // Refine the plane hit against the actual instrument depth. A
+      // second check limits parallax to the same bezel or panel, so a
+      // bright readout cannot jump across the edge of the glare shield.
+      if(mask>.001){
+        vec4 stepRay=aim*vec4(r,0.);
+        float gap=panelDistance(uv)-q.w;
+        vec4 test=q+stepRay*clamp(gap/max(.22,stepRay.w),-.18,.18);
+        vec2 tap=.5+.5*test.xy/max(.01,test.w);
+        float trust=smoothstep(.2,.55,stepRay.w)*(1.-smoothstep(.1,.27,abs(gap)));
+        trust*=1.-smoothstep(.013,.064,abs(panelDistance(tap)-test.w));
+        trust*=1.-smoothstep(.42,.5,max(abs(tap.x-.5),abs(tap.y-.5)));
+        uv=mix(uv,tap,trust);
+      }
       float f=1.-clamp(dot(d,n),0.,1.);
       // Outside the reflected stack, rays cross the other side of the
       // bubble. The reflected horizon rolls in the aircraft's frame.
@@ -92,7 +113,7 @@ export function flightDeck(renderer,compact=false){
       vec3 c=environment*(.009+.032*side+.092*f*f)*(1.-mask);
       float sun=clamp(dot(sunDir,d),0.,1.);
       c+=solar*day*(.024*pow(sun,12.)+.039*pow(sun,88.));
-      if(mask>.001)c+=sqrt(texture2D(panel,uv).rgb)*mask*(.092+.14*f);
+      if(mask>.001)c+=sqrt(textureLod(panel,uv,0.).rgb)*mask*(.092+.14*f);
       gl_FragColor=vec4(c,1.);
     }`
   }));
@@ -119,8 +140,11 @@ export function flightDeck(renderer,compact=false){
     eye.updateMatrixWorld();
     cam.userData.eyeOffset=eye.position;
   }
-  function draw(dt,f,m,w,cam,env,flash,vibration,quality,tier=legacyTier(quality),localLight){
-    const [mapSize,shadowAge,width,probeAge]=lighting[tier]||lighting[2];
+  function draw(dt,f,m,w,cam,env,flash,vibration,quality,tier=legacyTier(quality),localLight,effects){
+    const [mapSize,shadowAge]=lighting[tier]||lighting[2];
+    const canopy=effects?.canopyReflections??tier>=2;
+    const [,,width,probeAge]=lighting[Math.max(2,tier)]||lighting[2];
+    const indirect=effects?.indirect!==false;
     const cut=previous<0||f.time<previous||f.time-previous>.5||!dt;
     previous=f.time;
     const day=1-(w.night||0),gold=w.gold||0;
@@ -134,37 +158,39 @@ export function flightDeck(renderer,compact=false){
     const desired=1.05+.34*gold+.19*(1-direct)+.25*clamp(-view.y)-.12*intoSun;
     exposure=cut?desired:damp(exposure,desired,desired<exposure?4:1.7,dt);
     cabin.environment=env;cabin.environmentRotation.setFromQuaternion(inv);
-    cabin.environmentIntensity=(.53+.18*gold)*exposure*(.47+.53*day);
+    cabin.environmentIntensity=effects?.reflections===false?0:(.53+.18*gold)*exposure*(.47+.53*day);
+    key.castShadow=effects?.shadows!==false;
     key.position.copy(sun).multiplyScalar(3.5);
     key.color.copy(w.sunlight);key.intensity=3.6*direct;
     // Ground radiance follows the local terrain. A small skylight floor
     // keeps black-painted switchgear legible under the coaming at dawn.
     sky.color.copy(w.ambient).lerp(w.haze,.095*day).lerp(fire,.34*blast);
     sky.groundColor.setRGB(.146,.162,.184).multiplyScalar(.2+.8*day);
-    if(localLight?.bounce)sky.groundColor.lerp(localLight.bounce,.72);
+    if(indirect&&localLight?.bounce)sky.groundColor.lerp(localLight.bounce,.78);
     sky.groundColor.lerp(fire,.49*blast);
     sky.position.set(0,1,0).applyQuaternion(inv);
     sky.intensity=2.7*exposure+3*flash+1.8*blast;
     bounce.position.set(.24*sun.x*direct,.24,.14);
-    bounce.color.copy(sky.color).lerp(sky.groundColor,.19).lerp(w.sunlight,.18*direct).lerp(fire,.72*blast);
-    bounce.intensity=.35*exposure+.84*blast;
+    bounce.color.copy(sky.color).lerp(sky.groundColor,.38).lerp(w.sunlight,.18*direct).lerp(fire,.72*blast);
+    bounce.intensity=(indirect ? .35*exposure : 0)+.84*blast;
     deck.update(dt,f,m,w,eye);body.update(dt,f,m,w,eye,tier);
     cam.userData.seekerOnGlass=eye.userData.seekerOnGlass;
     // The probe and the pilot see the same cabin in this frame. Whichever
     // camera renders first updates the directional light's shadow map.
-    if(key.shadow.mapSize.x!==mapSize){
+    if(!key.castShadow)lastShadow=-1;
+    else if(key.shadow.mapSize.x!==mapSize){
       key.shadow.mapSize.setScalar(mapSize);
       key.shadow.map?.setSize(mapSize,mapSize);
       lastShadow=-1;
     }
     // Refresh between scheduled frames in a fast roll to prevent a stale
     // shadow sweeping across the panel after the sun has already passed.
-    key.shadow.needsUpdate=cut||lastShadow<0||f.time-lastShadow>=shadowAge-1e-6||
-      shadowSun.dot(sun)<.9994;
+    key.shadow.needsUpdate=key.castShadow&&(cut||lastShadow<0||f.time-lastShadow>=shadowAge-1e-6||
+      shadowSun.dot(sun)<.9994);
     if(key.shadow.needsUpdate){lastShadow=f.time;shadowSun.copy(sun)}
     renderer.clearDepth();
-    if(width>0){
-      if(cut||reflection.width!==width||f.time-last>=probeAge-1e-6){
+    if(canopy){
+      if(cut||last<0||reflection.width!==width||f.time-last>=probeAge-1e-6){
         last=f.time;
         reflection.setSize(width,width*3/5);
         const target=renderer.getRenderTarget();

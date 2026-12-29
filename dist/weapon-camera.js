@@ -378,6 +378,7 @@ export function createWeaponCamera(ground,settings={}){
     return true;
   }
   return {before,after,apply,reset,cancel,get active(){return active()},get phase(){return phase},
+    get focusPoint(){return point},
     get impactPoint(){return impact?point:null},get impactAge(){return impact?elapsed-detonationTime:null},
     get impactScale(){return impact?scale:0},get nova(){return nova}};
 }

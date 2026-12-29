@@ -14,11 +14,11 @@ function fixture(tier=4){
   camera.position.set(-16352,75,4708);
   const pilot={},probe=waterProbe(renderer),u=probe.uniforms;
   let time=0;
-  function frame(owner=pilot,step=1/60,still=false){
+  function frame(owner=pilot,step=1/60,still=false,effects,level=tier){
     time+=step;
     camera.updateMatrixWorld();
     const before=draws;
-    probe.prepare(camera,tier,owner,time);
+    probe.prepare(camera,level,owner,time,effects);
     assert.equal(draws,before,'no second landscape or screen pass');
     return resolve.resolve(camera,true,still);
   }
@@ -45,6 +45,29 @@ test('high water reflections borrow the previous resolved image and its matching
     for(let i=0;i<15;i++)frame();
     assert.equal(u.waterHistoryMix.value,1);
   }
+});
+
+test('water detail can use temporal history independently and loses confidence through fast pans',()=>{
+  const {frame,u,camera}=fixture();
+  frame();
+  const previous=camera.position.clone();
+  camera.translateZ(-7);
+  const custom={waterReflections:true,reflections:false};
+  for(let i=0;i<15;i++){
+    frame(undefined,1/60,false,custom,0);
+    if(!i)assert.deepEqual(u.waterOrigin.value,previous);
+  }
+  assert.equal(u.waterHistoryMix.value,1);
+  camera.rotateY(.275);frame();
+  assert.ok(u.waterHistoryMix.value>0&&u.waterHistoryMix.value<.85);
+  camera.aspect=1.8;frame();
+  assert.equal(u.waterHistoryMix.value,0);
+  frame();
+  assert.ok(u.waterHistoryMix.value>0);
+  frame(undefined,1/60,false,{waterReflections:false,reflections:true});
+  assert.equal(u.waterHistoryMix.value,0);
+  assert.equal(u.waterHistory.value,null);
+  assert.equal(u.waterDepth.value,null);
 });
 
 test('lower graphics tiers, high-altitude passes, camera cuts and invalid history use the terrain reflection alone',()=>{

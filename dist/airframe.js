@@ -1,5 +1,6 @@
 import {liveries,livery} from './liveries.js';
 import {wrap,stencil,wingDetails,bodyDetails,finDetails} from './aircraft-paint.js';
+import {aircraftFinish,panelProfile} from './aircraft-surface.js';
 import {canopy,station} from './canopy.js';
 /*
  * F-16C. All dimensions in metres, local nose along -Z.
@@ -30,7 +31,7 @@ function noise(seed) {
   return () => ((seed = Math.imul(seed,1664525)+1013904223|0) >>> 0)/4294967296;
 }
 
-function canvasPaint(w,h,left,top,width,height,draw,reuse) {
+function canvasPaint(w,h,left,top,width,height,draw,reuse,profile) {
   const canvas=reuse?.image??document.createElement('canvas');
   if(!reuse){canvas.width=w; canvas.height=h}
   const ctx=canvas.getContext('2d'), random=noise(162018);
@@ -53,6 +54,7 @@ function canvasPaint(w,h,left,top,width,height,draw,reuse) {
     ctx.beginPath();ctx.arc(x,y,r,0,TAU);ctx.fillStyle=color;ctx.fill();
   };
   const seam=(p,closed=false,dots=false) => {
+    profile?.joint(ctx,p,closed,dots);
     line(p,'rgba(0,9,26,.068)',.03,closed);
     line(p.map(([x,y])=>[x+.005,y+.005]),'rgba(255,255,255,.86)',.011,closed);
     line(p,'rgba(22,32,40,.48)',.006,closed);
@@ -60,8 +62,13 @@ function canvasPaint(w,h,left,top,width,height,draw,reuse) {
       for(let i=0;i<p.length-1+(closed?1:0);i++) {
         const [a,b]=p[i],[c,d]=p[(i+1)%p.length];
         const n=Math.max(1,Math.round(Math.hypot(c-a,d-b)/.055));
-        for(let j=0;j<n;j++)circle(lerp(a,c,j/n)+.018,lerp(b,d,j/n)+.018,.005,'rgba(15,24,32,.52)');
+        for(let j=0;j<n;j++){
+          const x=lerp(a,c,j/n)+.018,y=lerp(b,d,j/n)+.018;
+          circle(x,y,.005,'rgba(15,24,32,.52)');
+          profile?.rivet(x,y);
+        }
       }
+      profile?.seal();
     }
   };
   const panel=(x,y,a,b,d=.022)=> {
@@ -84,7 +91,7 @@ function canvasPaint(w,h,left,top,width,height,draw,reuse) {
     patch(Array.from({length:10},(_,i)=>[Math.sin(i*PI/5)*(i%2?.335:.87),-Math.cos(i*PI/5)*(i%2?.335:.87)]),'#dee1e3');
     ctx.restore();
   };
-  draw({ctx,line,patch,circle,seam,panel,label,roundel,random});
+  draw({ctx,line,patch,circle,seam,panel,label,roundel,random,profile});
   ctx.restore();
 
   // Worn paint, with fine-scale grain underneath broader oxide streaks.
@@ -103,72 +110,6 @@ function canvasPaint(w,h,left,top,width,height,draw,reuse) {
   const t=new THREE.CanvasTexture(canvas);
   t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=4;
   return t;
-}
-
-// Under a grazing sun, reflected radiance from smooth grey paint can exceed
-// the diffuse contribution by orders of magnitude. Roll off just the narrow
-// specular lobe. Under normal incidence the paint still uses standard PBR.
-function enamel(material) {
-  const mapped=!!material.map;
-  material.customProgramCacheKey=()=>mapped?'weathered skin':'weathered hardware';
-  material.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader
-      .replace('#include <roughnessmap_fragment>',`
-        #include <roughnessmap_fragment>
-        float varnish=.89;
-        #ifdef USE_MAP
-          vec2 density=vec2(textureSize(map,0));
-          vec2 texel=vMapUv*density;
-          float span=length(fwidth(texel));
-          float nearDetail=1.-smoothstep(1.65,3.87,span);
-          float grain=fract(52.982*fract(dot(floor(texel),vec2(.06711,.00584))))-.5;
-          float pigment=sampledDiffuseColor.g;
-          float wash=textureLod(map,vMapUv,3.8).g;
-          float stain=clamp((pigment-wash)*.94,-.36,.13);
-          float wear=texture2D(map,vMapUv+vec2(2.03,1.04)/density).g-pigment;
-          varnish=clamp(.86+stain+.165*grain*nearDetail-.54*wear,.16,1.18);
-          roughnessFactor+=clamp(.088*grain*nearDetail-.19*stain-.26*wear,-.083,.093);
-        #endif
-      `)
-      .replace('#include <normal_fragment_maps>',`
-        #if defined(USE_MAP) && defined(USE_BUMPMAP)
-          // Reuse the filtered contrast of the panel wash as a shallow
-          // height field. Broad colour blocks stay flat, and grazing or
-          // subpixel joints fade before they can sparkle in the sunlight.
-          float recess=clamp(stain,-.205,.065);
-          vec2 slope=vec2(dFdx(recess),dFdy(recess));
-          float facing=abs(dot(normal,normalize(vViewPosition)));
-          float relief=.33*smoothstep(.08,.41,facing)*(1.-smoothstep(2.8,7.5,span));
-          normal=perturbNormalArb(-vViewPosition,normal,relief*slope,faceDirection);
-        #else
-          #include <normal_fragment_maps>
-        #endif
-      `)
-      .replace('#include <opaque_fragment>',`
-        float luminanceDirect=dot(reflectedLight.directSpecular,vec3(.2126,.7152,.0722));
-        vec3 enamelSpec=reflectedLight.directSpecular*varnish/(1.+.712*luminanceDirect);
-        outgoingLight=totalDiffuse*mix(.944,varnish,.41)+enamelSpec+reflectedLight.indirectSpecular+totalEmissiveRadiance;
-        #if NUM_DIR_LIGHTS > 0 && defined(USE_MAP)
-          // A high sunlit cloud bank reflected in the clear coat. The long
-          // broad lobe follows the sky, so the streak travels around a
-          // curved leading edge rather than remaining painted in place.
-          vec3 sight=normalize(vViewPosition);
-          vec3 skyRay=inverseTransformDirection(reflect(-sight,normal),viewMatrix);
-          vec3 sunward=inverseTransformDirection(directionalLights[0].direction,viewMatrix);
-          vec3 bank=normalize(vec3(.765*sunward.x-.643*sunward.z,
-            .435+.61*sunward.y,.643*sunward.x+.765*sunward.z));
-          float separation=max(0.,1.-dot(skyRay,bank));
-          float elevation=skyRay.y-bank.y;
-          float streak=exp(-16.*separation-31.*elevation*elevation);
-          float fleck=exp(-88.*separation-173.*elevation*elevation);
-          float reflection=mix(.024,.105,1.-smoothstep(.16,.235,metalness));
-          float brushed=clamp(varnish+nearDetail*grain*.47+stain*.84,.24,1.27);
-          outgoingLight+=directionalLights[0].color*reflection*brushed*(.59*streak+.55*fleck);
-        #endif
-        #include <opaque_fragment>
-      `);
-  };
-  return material;
 }
 
 // High-frequency detail for the two near-mirror surfaces. The reflection
@@ -663,9 +604,17 @@ function geometry(root) {
 export function createJet(compact=false) {
   // Logical coordinates stay identical. Only static exterior liveries
   // use smaller backing stores when starting in Performance mode.
+  const paintScale=w=>compact&&w>=1500?.5:1;
   const paint=(w,h,...drawing)=>{
-    const scale=compact&&w>=1500?.5:1;
+    const scale=paintScale(w);
     return canvasPaint(w*scale,h*scale,...drawing);
+  };
+  const {enamel,surfaceEffects}=aircraftFinish(compact);
+  const skinPaint=(w,h,...drawing)=>{
+    const scale=paintScale(w);
+    const chart=panelProfile(w*scale,h*scale);
+    const map=paint(w,h,...drawing,null,chart);
+    return {map,profile:chart.texture};
   };
   const group=new THREE.Group();
   group.name='F-16 Fighting Falcon 0837';
@@ -673,14 +622,13 @@ export function createJet(compact=false) {
   const paintMat=(name,metalness,roughness,map=null,extra={})=>new THREE.MeshStandardMaterial({
     name,metalness,roughness,map,vertexColors:true,...extra
   });
-  const coat=enamel(paintMat('polyurethane',.19,.59));
+  const coat=enamel('polyurethane',.19,.59);
   const metal=paintMat('machined alloy',.72,.34);
   const steel=paintMat('heat-treated nickel',.58,.49);
   let painted=livery;
-  const body=paintMat('skin',.31,.49,bodyPaint(paint));
-  const wing=paintMat('lifting surfaces',.31,.48,wingPaint(paint));
-  const fin=paintMat('fin',.21,.53,tailPaint(paint));
-  for(const skin of [body,wing,fin]){skin.bumpMap=skin.map;skin.bumpScale=.0024;enamel(skin)}
+  const body=enamel('skin',.31,.49,bodyPaint(skinPaint),8,3,.84);
+  const wing=enamel('lifting surfaces',.31,.48,wingPaint(skinPaint),-6,6,.69);
+  const fin=enamel('fin',.21,.53,tailPaint(skinPaint),5,2,.38);
   const glass=paintMat('canopy coating',.58,.094,null,{transparent:true,opacity:.24,depthWrite:false,envMapIntensity:1.6});
   const visor=paintMat('mirrored polycarbonate visor',.61,.107,null,{envMapIntensity:1.27});
   const reflection={localRidge:{value:null},localGain:{value:0}};
@@ -775,11 +723,7 @@ export function createJet(compact=false) {
   const cylinder=(mat,color,x,y,z,r,length,n=16)=>rod(mat,color,[x,y,z],[x,y,z+length],r,r,n,true);
 
   // Radome, pitot boom, forward fuselage and integrated engine trunk
-  const shellMat=(name,metalness,roughness,map)=>{
-    const m=paintMat(name,metalness,roughness,map);
-    m.bumpMap=map;m.bumpScale=.0016;return enamel(m);
-  };
-  const casing=shellMat('belly and stores',.247,.51,paint(1500,704,0,-PI,6,TAU,({ctx,line,seam,patch,random,panel,circle,label})=>{
+  const casing=enamel('belly and stores',.247,.51,skinPaint(1500,704,0,-PI,6,TAU,({ctx,line,seam,patch,random,panel,circle,label})=>{
     for(const x of [.809,1.304,1.339,2.201,2.348,3.265,3.757,4.504,4.55,5.296]){
       seam([[x,-PI],[x,PI]],false,true);
     }
@@ -805,18 +749,14 @@ export function createJet(compact=false) {
       label('CAUTION',0,0,.098,'#65696f',.25);
       label('NO LIFT',0,.123,.072,'#727679',.212);ctx.restore();
     }
-  }));
+  }),3,2,1.06);
   const skins=new Map([[body,bodyPaint],[wing,wingPaint],[fin,tailPaint]]);
   let rampSkins;
   function separateParkingPaint(model){
     // Simplified traffic reads only material and vertex colors. Keep those
     // neutral, and share a single set of smaller stock maps across the ramp.
     rampSkins=new Map();
-    for(const m of [...skins.keys(),casing]){
-      const neutral=enamel(m.clone());
-      neutral.color.set(0xffffff);
-      rampSkins.set(m,neutral);
-    }
+    for(const m of [...skins.keys(),casing,radar])rampSkins.set(m,m.parked());
     model.traverse(o=>{if(rampSkins.has(o.material))o.material=rampSkins.get(o.material)});
     if(painted.id!=='stock')keepStockMaps();
   }
@@ -846,7 +786,7 @@ export function createJet(compact=false) {
     finishLivery();
     painted=livery;
   }
-  const radar=shellMat('radome and nose',.112,.544,paint(1024,704,0,-PI,2.1,TAU,({ctx,line,seam,patch,random,circle})=>{
+  const radar=enamel('radome and nose',.112,.544,skinPaint(1024,704,0,-PI,2.1,TAU,({ctx,line,seam,patch,random,circle})=>{
     seam([[1.454,-PI],[1.454,PI]],false,true);
     for(let j=0;j<8;j++){
       const a=(j/8-.5)*TAU;
@@ -870,7 +810,7 @@ export function createJet(compact=false) {
     const shadow=ctx.createLinearGradient(0,0,2.15,0);
     shadow.addColorStop(0,'rgba(0,0,0,.12)');shadow.addColorStop(.79,'rgba(20,24,18,0)');shadow.addColorStop(1,'rgba(25,25,17,.22)');
     ctx.fillStyle=shadow;ctx.fillRect(0,-PI,2.2,TAU);
-  }));
+  }),1,1,.86);
   // Fence strips run continuously across the radome taper to the fastener ring.
   turn(metal,0xd2d1c9,[0,-.275,-8.35],[0,-.275,-7.733],[
     [0,.004],[.16,.007],[.18,.01],[.48,.011],[.52,.014],[.91,.017],[1,.023]
@@ -3620,7 +3560,7 @@ export function createJet(compact=false) {
     }
   }
   update(0);
-  return {group,update,parts,missiles,surfaces,releaseParts,separateParkingPaint,reflection};
+  return {group,update,parts,missiles,surfaces,releaseParts,separateParkingPaint,reflection,surfaceEffects};
 }
 
 function glowTexture(){

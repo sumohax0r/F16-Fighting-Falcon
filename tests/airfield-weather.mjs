@@ -47,6 +47,44 @@ test('an arriving shower fills hollows faster than they drain, independent of up
   }
 });
 
+test('water reduces rubber transfer and a blown tire marks the affected side',()=>{
+  function skid(rain,gearSide=0){
+    const field=surfaceClimate(airport),u=field.uniforms;
+    const jet={surface:'runway',grounded:true,speed:60,brake:.55,gearSide,
+      gearFailure:gearSide?'tire':'',pos:new Vector3(airport.x,airport.y+1.92,30)};
+    field.update(1,{rain},4,jet);
+    jet.pos.z-=1;
+    field.update(1+1/60,{rain},4,jet);
+    const i=u.treadStamp.value.findIndex(stamp=>stamp.w>0);
+    assert.ok(i>=0);
+    return {pressure:u.treadStamp.value[i].z,bias:u.treadBias.value[i]};
+  }
+  const dry=skid(0),wet=skid(1);
+  assert.ok(wet.pressure>0&&wet.pressure<dry.pressure);
+  assert.equal(dry.bias,0);
+  for(const side of [-1,1])assert.equal(Math.sign(skid(0,side).bias),side);
+});
+
+test('a pitched touchdown puts the skid under the compressed main gear and stops on rebound',()=>{
+  const field=surfaceClimate(airport),u=field.uniforms,angle=.14;
+  const jet={surface:'runway',grounded:true,speed:60,touch:.6,strut:.17,
+    pos:new Vector3(airport.x,airport.y+1.75,30),
+    forward:new Vector3(0,Math.sin(angle),-Math.cos(angle)),up:new Vector3(0,Math.cos(angle),Math.sin(angle))};
+  field.update(1,{},4,jet);
+  jet.pos.z-=1;
+  field.update(1+1/60,{},4,jet);
+  const i=u.treadStamp.value.findIndex(stamp=>stamp.w>0);
+  assert.ok(i>=0);
+  const line=u.treadLine.value[i],stamp=u.treadStamp.value[i];
+  const axle=jet.pos.z+.506*Math.cos(angle)-(1.599-jet.strut)*Math.sin(angle);
+  assert.ok(Math.abs(line.y+line.w*stamp.x-axle)<1e-6);
+  const before=u.treadStamp.value.map(s=>s.clone());
+  jet.rebound=true;
+  jet.pos.z-=1;
+  field.update(1+2/60,{},4,jet);
+  assert.deepEqual(u.treadStamp.value,before);
+});
+
 test('both runway surfaces and apron keep one pair of wheel tracks through a crosswind landing',t=>{
   const scene=new Scene(),cam=new PerspectiveCamera(),ctx=new Proxy({},{get:()=>()=>{}});
   const doc=globalThis.document;
@@ -58,7 +96,8 @@ test('both runway surfaces and apron keep one pair of wheel tracks through a cro
   const surfaces=scene.getObjectByName('North Coast Airfield').children.filter(o=>o.material.uniforms.pattern);
   const u=surfaces[0].material.uniforms;
   const version=surfaces.map(o=>o.material.version);
-  for(const o of surfaces)for(const key of ['treadLine','treadStamp','surfaceWet','surfaceTier'])
+  for(const o of surfaces)for(const key of ['treadLine','treadStamp','treadBias','surfaceWet','surfaceTier',
+    'surfaceTracks','surfaceReflections','surfaceGloss'])
     assert.equal(o.material.uniforms[key],u[key]);
   const w=weather(2);
   const jet={surface:'runway',grounded:true,speed:76,gear:1,touch:.64,
@@ -80,9 +119,32 @@ test('both runway surfaces and apron keep one pair of wheel tracks through a cro
   for(let tier=0;tier<=4;tier++){
     field.update(cam,2+tier,w,jet,tier);
     assert.equal(u.surfaceTier.value,tier);
+    assert.equal(u.surfaceTracks.value,tier>=2);
+    assert.equal(u.surfaceReflections.value,tier>=2);
+    assert.equal(u.surfaceGloss.value,true);
     assert.deepEqual(u.treadLine.value,before);
   }
   assert.deepEqual(surfaces.map(o=>o.material.version),version);
   field.update(cam,160,w,jet,4);
   assert.ok(u.treadStamp.value.every(x=>x.w===0));
+
+  jet.surface='runway';
+  jet.pos.addScaledVector(jet.forward,.02*jet.speed);
+  const wet=u.surfaceWet.value;
+  field.update(cam,160.02,w,jet,0,{tracks:true,reflections:false});
+  assert.equal(u.surfaceTracks.value,true);
+  assert.equal(u.surfaceReflections.value,false);
+  assert.equal(u.surfaceGloss.value,false);
+  assert.ok(u.treadStamp.value.some(s=>s.w>0));
+  // A paused toggle must clear active marks without drying the runway.
+  field.update(cam,160.02,w,jet,0,{tracks:false,reflections:true});
+  assert.equal(u.surfaceTracks.value,false);
+  assert.equal(u.surfaceReflections.value,true);
+  assert.equal(u.surfaceGloss.value,true);
+  assert.ok(u.treadStamp.value.every(s=>s.w===0));
+  jet.pos.addScaledVector(jet.forward,.02*jet.speed);
+  field.update(cam,160.04,w,jet,4,{tracks:false,reflections:false});
+  assert.ok(u.treadStamp.value.every(s=>s.w===0));
+  assert.equal(u.surfaceWet.value,wet);
+  assert.deepEqual(surfaces.map(o=>o.material.version),version);
 });

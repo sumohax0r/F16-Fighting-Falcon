@@ -1133,7 +1133,7 @@ function deckGrain(){
 }
 
 function deckFinish(material,grain,paint,uniforms){
-  material.customProgramCacheKey=()=>'carrier surface 6';
+  material.customProgramCacheKey=()=>'carrier surface 7';
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
     shader.uniforms.deckGrain={value:grain};
@@ -1214,8 +1214,9 @@ function deckFinish(material,grain,paint,uniforms){
       vec2 plateWidth=abs(px)+abs(py);
       vec2 span=abs(ddxDeck)+abs(ddyDeck);
       float pixel=max(span.x,span.y);
-      float deckGloss=0.,windowGloss=0.;
+      float deckGloss=0.,windowGloss=0.,fresh=0.;
       if(vDeck.z>.999){
+        fresh=tireMark(deckPos);
         // Preserve the broad rain value even across the close-detail
         // cutoff. Ultra Low does no per-pixel deck noise sampling.
         float damp=surfaceWet;
@@ -1226,7 +1227,11 @@ function deckFinish(material,grain,paint,uniforms){
           damp*=1.+grime.r*.55*weight;
         }
         diffuseColor.rgb*=1.-(deckPaint ? .13 : .27)*damp;
-        roughnessFactor=mix(roughnessFactor,.49,clamp(damp,0.,1.));
+        if(surfaceGloss)roughnessFactor=mix(roughnessFactor,.49,clamp(damp,0.,1.));
+        if(surfaceTier<2.){
+          diffuseColor.rgb*=1.-fresh*.36;
+          if(surfaceReflections)deckGloss=.52*damp*(1.-.65*fresh)*(1.-smoothstep(.55,2.,pixel));
+        }
       }
       if(surfaceTier>=2. && vDeck.z>.999 && pixel<2.){
         // Break up rolled strips and paint with independently oriented
@@ -1371,7 +1376,6 @@ function deckFinish(material,grain,paint,uniforms){
           }
           tone*=.24+.76*smoothstep(.02,.91,sqrt(shadow));
         }
-        float fresh=tireMark(deckPos);
         tone*=1.-fresh*.36;
         smoothness=max(smoothness,.39*fresh);
         if(surfaceTier>=3.){
@@ -1397,12 +1401,14 @@ function deckFinish(material,grain,paint,uniforms){
           float pool=smoothstep(.31,.55,hollow+surfaceWet*.41)*surfaceWet;
           pool*=1.-.65*fresh;
           tone*=1.-pool*(deckPaint ? .09 : .19);
-          float film=surfaceWet*(deckPaint ? .54 : .39)+pool*.55;
-          rough=mix(rough,.17+.09*surfaceRain,min(1.,film));
-          bump*=1.-.9*pool;
-          if(surfaceTier>=3.)deckGloss=pool*resolve;
-          if(surfaceTier>=4. && pixel<.036 && surfaceRain>.001)
-            bump+=transpose(skew)*rainSlope(skew*deckPos,pixel)*surfaceRain*pool;
+          if(surfaceGloss){
+            float film=surfaceWet*(deckPaint ? .54 : .39)+pool*.55;
+            rough=mix(rough,.17+.09*surfaceRain,min(1.,film));
+            bump*=1.-.9*pool;
+            if(surfaceReflections)deckGloss=pool*resolve;
+            if(surfaceTier>=4. && pixel<.036 && surfaceRain>.001)
+              bump+=transpose(skew)*rainSlope(skew*deckPos,pixel)*surfaceRain*pool;
+          }
         }
         diffuseColor.rgb=mix(diffuseColor.rgb,tone,resolve);
         roughnessFactor=mix(roughnessFactor,rough,resolve);
@@ -1415,7 +1421,7 @@ function deckFinish(material,grain,paint,uniforms){
         vec4 grit=aggregate(vPlate.xy,px,py,vec2(.37,.18));
         float distanceFade=1.-smoothstep(.19,.54,max(plateWidth.x,plateWidth.y));
         float glassPane=smoothstep(1.8,3.1,diffuseColor.b/max(.003,diffuseColor.r));
-        if(surfaceTier>=3. && vPlate.z>0.)
+        if(surfaceReflections && vPlate.z>0.)
           windowGloss=distanceFade*smoothstep(2.9,4.1,diffuseColor.b/max(.003,diffuseColor.r));
         float aged=grit.b*.24+salt.r*.21;
         vec3 enamel=diffuseColor.rgb*(1.+aged*(1.-glassPane));
@@ -1557,14 +1563,14 @@ export function makeCarrier(noiseTexture) {
     paint.addUpdateRange(start*3,12);
     paint.needsUpdate=true;
   }
-  group.userData.updateSurface=(time,weather,tier,f)=>{
+  group.userData.updateSurface=(time,weather,tier,f,effects)=>{
     const next=f?.arrest>0?carrier.wires.indexOf(f.caughtWire):-1;
     if(next!==held){
       if(held>=0)cable(held,carrier.wireHalfWidth);
       if(next>=0)cable(next,0);
       held=next;
     }
-    climate.update(time,weather,tier,f);
+    climate.update(time,weather,tier,f,effects);
     climate.uniforms.islandHeight.value=20.95*positions[mast]/intact;
   };
   deckFinish(group.children[0].material,grain,false,climate.uniforms);

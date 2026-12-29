@@ -1,6 +1,6 @@
 # F-16 Fighting Falcon
 
-[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.6](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
+[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.7](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
 
 F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and WebGL 2. Protect an airlift, thread a glacial gorge, strike a moving ship at night or dogfight with up to 10 players. Dynamic weather, customizable loadouts, and a detailed cockpit bring the jet to life on desktop and mobile.
 
@@ -18,19 +18,25 @@ Choose **Easy**, **Medium**, **Hard** or **Certain Death** in **Settings → Fli
 
 ### Graphics and frame rate
 
-**Settings → Graphics** defaults to **Auto** with native resolution. On a new display setup, Auto warms up the renderer and tests a short flight on Ultra. It steps down one preset at a time until the GPU can sustain 50 FPS (20 ms per frame). A few slower frames won't drop a preset. Browsers without GPU timing support use measured frame intervals. Slower devices can fall back to a 30 FPS budget.
+**Settings → Graphics** defaults to **Auto** with native resolution. On a new display setup, Auto warms up the renderer and tests a short flight on Ultra. It measures GPU time and frame delivery, stepping down one preset at a time to find the highest that sustains 50 FPS (20 ms per frame). A few slower frames won't drop a preset. Browsers without GPU timing support use measured frame intervals. Slower devices can fall back to a 30 FPS budget.
 
-This browser remembers successful results for up to seven days, separately for different display sizes, pixel densities and resolution settings. Auto checks for sustained slowdowns and recovery in flight. The menu never changes the saved recommendation. Use **Flight frame rate** to set a separate FPS cap.
+This browser remembers successful results for up to seven days, separately for different displays, resolutions and combinations of effects. Auto checks for sustained slowdowns and recovery in flight. Only the benchmark and sustained flight performance train the saved recommendation. Use **Flight frame rate** to set a separate FPS cap.
 
 | Profile | Rendering features |
 | --- | --- |
 | Ultra Low | Reduced scenery resolution, simple shading and fewer cloud samples |
 | Low | Sharper scenery, more foliage and texture filtering |
-| Medium | Local sun shadows, light shafts, bloom and spatial edge smoothing |
-| High | Longer shadows, temporal anti-aliasing, terrain reflections on water and cockpit reflections |
+| Medium | Local sun shadows, ambient occlusion, indirect light, light shafts, bloom, canopy reflections, wheel ruts and grime |
+| High | Longer shadows, temporal anti-aliasing, scenery reflections on water, dynamic focus and finer particles |
 | Ultra | Three shadow cascades, more detailed clouds, close-range rock relief and the highest reflection quality |
 
-Select a profile to hold its effects fixed. Adaptive scenery and adaptive clouds can still adjust their own resolution independently. Native resolution keeps the aircraft and instruments at display resolution up to the 4K limit. Use **~** to check frame timing and, on desktop, the active profile.
+Open **Settings → Graphics → Advanced graphics** to adjust materials, lighting, world interaction and cinematography. Each **Auto** button shows the current profile’s choice. Explicit settings stay fixed even when Auto adapts. Motion blur also offers Subtle and Cinematic. Automatic blur and focus respect the device’s reduced-motion preference.
+
+Select **Run benchmark** from the main menu’s advanced settings to test your changes with the Auto profile. **Reset effects to Auto** clears individual overrides and leaves the selected profile and resolution alone. Scenery reflections on water use temporal anti-aliasing, including when you force them on below High.
+
+Wheel marks on grass show compressed soil and raised edges for the current flight, with the oldest tracks replaced after long taxi runs. They leave the landing physics unchanged. Runway marks fade over two minutes. Rain rinses accumulated grime, and ground crews clean the aircraft when you refuel.
+
+Select a profile to hold its default effects fixed. Adaptive scenery and adaptive clouds can still adjust their own resolution independently. Native resolution keeps the aircraft and instruments at display resolution up to the 4K limit. Use **~** to check frame timing and, on desktop, the active profile.
 
 ### City flights
 

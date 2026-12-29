@@ -40,11 +40,11 @@ function rig(t){
     }
   };
   const deck=flightDeck(renderer,true);
-  function draw(tier,dt=1/60,light={direct:1},w=weather(1)){
+  function draw(tier,dt=1/60,light={direct:1},w=weather(1),effects){
     f.time+=dt;
     state.width=0;state.optics=null;
     deck.moveEye(dt,f,camera,0);
-    deck(dt,f,m,w,camera,null,0,0,2,tier,light);
+    deck(dt,f,m,w,camera,null,0,0,2,tier,light,effects);
     assert.equal(renderer.target,target);
     return state;
   }
@@ -76,6 +76,24 @@ test('only the pilot sees the weapon projector, including across reflection qual
   }
   camera.userData.hideGlass=true;
   assert.equal(draw(4).display,false);
+});
+
+test('a custom canopy still follows panel depth when shadows, ambient reflections and bounce are off',t=>{
+  const {draw}=rig(t);
+  const custom={reflections:false,canopyReflections:true,shadows:false,indirect:false};
+  const first=draw(0,1/60,undefined,undefined,custom);
+  assert.equal(first.width,320);
+  assert.ok(first.display&&first.optics.panelDepth.value.isDepthTexture);
+  assert.equal(first.key.castShadow,false);
+  assert.equal(first.key.shadow.needsUpdate,false);
+  assert.equal(first.environment,0);
+  assert.equal(first.bounce.intensity,0);
+  const dark=draw(4,1/60,undefined,undefined,{canopyReflections:false});
+  assert.equal(dark.width,0);
+  assert.equal(dark.optics,null);
+  assert.ok(dark.display&&dark.key.castShadow&&dark.key.shadow.needsUpdate);
+  assert.ok(dark.environment>0&&dark.bounce.intensity>0);
+  assert.equal(draw(4).width,640);
 });
 
 test('the cockpit follows terrain color and shade without flashing the outdoor scene or affecting night brightness',t=>{

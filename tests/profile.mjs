@@ -36,6 +36,24 @@ test('recommendations are scoped to equivalent workloads, including rotated mobi
   assert.notEqual(key(390,844,3),key(390,844,3,false));
   assert.notEqual(key(390,844,3),key(1024,768,3));
 });
+test('the Auto cache distinguishes explicit effects and motion settings from defaults',()=>{
+  const key=options=>displayKey(1920,1080,1,false,options);
+  assert.equal(key({}),key({effects:{}}));
+  assert.equal(key({effects:{shadows:false,bloom:true}}),key({effects:{bloom:true,shadows:false}}));
+  assert.notEqual(key({effects:{bloom:false}}),key({effects:{bloom:true}}));
+  assert.notEqual(key({effects:{bloom:false}}),key({}));
+  assert.notEqual(key({motionBlur:2,autoMotionBlur:true}),key({motionBlur:2,autoMotionBlur:false}));
+  assert.equal(key({motionBlur:2,autoMotionBlur:true}),key({motionBlur:0,autoMotionBlur:true}));
+  assert.notEqual(key({motionBlur:2,autoMotionBlur:false}),key({motionBlur:2,autoMotionBlur:false,reducedMotion:true}));
+  assert.notEqual(key({motionBlur:1,autoMotionBlur:false}),key({motionBlur:2,autoMotionBlur:false}));
+});
+test('a result from the previous renderer cannot skip the first updated trial',()=>{
+  const data=new Map([['f16-auto-graphics-v1',JSON.stringify([{key:'screen',tier:4,floor:50,time:1}])]]);
+  const memory=profileMemory({getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)},()=>1);
+  assert.equal(memory.load('screen'),undefined);
+  memory.save('screen',2,50);
+  assert.equal(memory.load('screen').tier,2);
+});
 
 test('old, corrupt and unavailable local storage cannot force a profile or prevent startup',()=>{
   let time=1,value='not JSON';

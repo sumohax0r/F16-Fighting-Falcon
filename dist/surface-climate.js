@@ -1,15 +1,20 @@
 import {Color,Vector3,Vector4} from './three.module.js';
 import {blendWeather,weather} from './atmosphere.js';
 import {carrier} from './airfields.js';
+import {mainAxle} from './wheel-contact.js';
 
 // A few swept patches of rubber, shared by every pavement and paint batch.
 // Coordinates are local metres, so the same decal crosses runway joints.
 const patches=5;
 export const surfaceContactGLSL=`
+uniform bool surfaceTracks,surfaceGloss,surfaceReflections;
 uniform vec4 treadLine[${patches}],treadStamp[${patches}];
+uniform float treadBias[${patches}];
 uniform vec4 treadBounds;
 float tireMark(vec2 point){
-  if(any(lessThan(point,treadBounds.xy))||any(greaterThan(point,treadBounds.zw)))return 0.;
+  if(!surfaceTracks||treadBounds.x>treadBounds.z)return 0.;
+  float pixel=max(length(dFdx(point)),length(dFdy(point)));
+  if(pixel>=.53||any(lessThan(point,treadBounds.xy))||any(greaterThan(point,treadBounds.zw)))return 0.;
   float ink=0.;
   for(int i=0;i<${patches};i++){
     vec4 stamp=treadStamp[i]; // length, inking at start and stop, fade
@@ -19,45 +24,60 @@ float tireMark(vec2 point){
     float reach=dot(dp,line.zw);
     float crossTrack=dot(dp,vec2(-line.w,line.z));
     float edge=abs(abs(crossTrack)-1.177);
-    float width=1.-smoothstep(.077,.142,edge);
-    float ends=smoothstep(-.08,.12,min(reach,stamp.x-reach));
+    if(edge>.32||reach<-.1||reach>stamp.x+.1)continue;
     float rubber=mix(stamp.y,stamp.z,clamp(reach/max(.1,stamp.x),0.,1.));
+    rubber*=1.-max(0.,-sign(crossTrack)*treadBias[i]);
+    // The main wheels are 208 mm wide with three circumferential grooves.
+    // Let loading widen the patch, filtering out the ribs before the edges.
+    float radius=.074+.03*rubber,aa=.015+.4*pixel;
+    float width=1.-smoothstep(radius-aa,radius+aa,edge);
+    float rib=min(edge,abs(edge-.034));
+    width*=1.-.58*(1.-smoothstep(.002,.006,rib))*(1.-smoothstep(.004,.019,pixel));
+    float ends=1.-smoothstep(0.,.1,max(-reach,reach-stamp.x));
     ink=max(ink,width*ends*rubber*stamp.w);
   }
-  return ink;
+  return ink*(1.-smoothstep(.14,.53,pixel));
 }`;
 
 const unit=x=>Math.max(0,Math.min(1,x));
 export function surfaceClimate(site,noiseTexture){
   const lines=Array.from({length:patches},()=>new Vector4());
   const stamps=Array.from({length:patches},()=>new Vector4(0,0,0,0));
+  const bias=new Float32Array(patches);
   const bounds=new Vector4(1,1,-1,-1);
   const uniforms={
     surfaceTier:{value:2},surfaceWet:{value:0},surfaceRain:{value:0},surfaceClock:{value:0},
+    surfaceTracks:{value:true},surfaceGloss:{value:true},surfaceReflections:{value:site!==carrier},
     surfaceHaze:{value:new Color(0xc6dded)},surfaceZenith:{value:new Color(0x003568)},
-    treadLine:{value:lines},treadStamp:{value:stamps},treadBounds:{value:bounds}
+    treadLine:{value:lines},treadStamp:{value:stamps},treadBias:{value:bias},treadBounds:{value:bounds}
   };
   const markedAt=new Float64Array(patches);
-  const axis=new Vector3();
+  const axis=new Vector3(),axle=new Vector3();
   let head=-1,writing=false,alive=false;
 
   function contact(time,dt,f){
     const paved=site===carrier?f?.surface==='carrier':f?.surface==='runway'||f?.surface==='pavement';
-    const press=paved&&f.grounded&&!f.rebound&&!f.crashed&&f.speed>12?
-      unit((f.touch||0)*1.75+(f.brake||0)*.48+(f.gearFailure==='tire'?.6:0)+(f.arrest?.26:0))*unit((f.speed-12)/36):0;
+    const rolling=paved&&f.grounded&&!f.rebound&&!f.crashed&&f.speed>12;
+    const flat=rolling&&f.gearFailure==='tire';
+    const load=rolling?unit((f.touch||0)*1.75+(f.brake||0)*.48+(f.strut||0)*.54+(f.arrest?.26:0)):0;
+    // Water reduces rubber transfer. A dragging flat darkens only its side.
+    const peak=flat?unit(load+.68):load;
+    const press=rolling?peak*unit((f.speed-12)/36)*(1-.48*uniforms.surfaceWet.value):0;
     if(press>.035){
+      const imbalance=flat?(f.gearSide||0)*(1-load/peak):0;
       if(f.forward)axis.copy(f.forward);
       else if(f.rot)axis.set(0,0,-1).applyQuaternion(f.rot);
       else axis.set(Math.sin(f.heading||0),0,-Math.cos(f.heading||0));
       axis.y=0;axis.normalize();
-      // The centre of the F-16 main axle is just aft of its origin.
-      const x=f.pos.x-site.x-.506*axis.x,z=f.pos.z-site.z-.506*axis.z;
+      mainAxle(f,axis,axle);
+      const x=axle.x-site.x,z=axle.z-site.z;
       const cur=lines[head],stamp=stamps[head];
       let sx=x-axis.x*Math.min(2,dt*f.speed),sz=z-axis.z*Math.min(2,dt*f.speed),strength=press;
       if(writing&&dt<=.15){
         const ex=cur.x+cur.z*stamp.x,ez=cur.y+cur.w*stamp.x;
         if(Math.hypot(x-ex,z-ez)<dt*f.speed*1.5+.6){
-          if(stamp.x<44&&axis.x*cur.z+axis.z*cur.w>.99992&&Math.abs(press-stamp.y)<.42){
+          if(stamp.x<44&&axis.x*cur.z+axis.z*cur.w>.99992&&Math.abs(press-stamp.y)<.42&&
+              Math.abs(imbalance-bias[head])<.2){
             sx=cur.x;sz=cur.y;strength=stamp.y;
           }else{
             sx=ex;sz=ez;strength=stamp.z;writing=false;
@@ -66,7 +86,7 @@ export function surfaceClimate(site,noiseTexture){
       }else writing=false;
       const len=Math.hypot(x-sx,z-sz);
       if(len>.001){
-        if(!writing)head=(head+1)%patches;
+        if(!writing){head=(head+1)%patches;bias[head]=imbalance}
         lines[head].set(sx,sz,(x-sx)/len,(z-sz)/len);
         stamps[head].set(len,strength,press,1);
         markedAt[head]=time;
@@ -95,13 +115,19 @@ export function surfaceClimate(site,noiseTexture){
   // A four-hertz sample of the existing volume is enough for moving fronts.
   const local=weather(3),probe={pos:site,time:0};
   let last=-Infinity,checkAt=-Infinity;
-  function update(time,w={},tier=2,f){
+  function update(time,w={},tier=2,f,effects){
     const dt=time-last,reset=dt<0||!Number.isFinite(dt)||time===0;
     last=time;
-    if(reset){
+    // Without overrides the low presets keep their broad wet sheen and
+    // retain the skid history for a later switch to a higher preset.
+    uniforms.surfaceTracks.value=effects?.tracks??(tier>=2);
+    uniforms.surfaceGloss.value=effects?.reflections!==false;
+    uniforms.surfaceReflections.value=effects?.reflections??(tier>=(site===carrier?3:2));
+    if(reset)checkAt=-Infinity;
+    if(reset||alive&&effects?.tracks===false){
       for(const stamp of stamps)stamp.w=0;
       bounds.set(1,1,-1,-1);
-      head=-1;writing=alive=false;checkAt=-Infinity;
+      head=-1;writing=alive=false;
     }
     const field=w.variable>0&&noiseTexture?.image?.data;
     if(field&&time>=checkAt){
@@ -126,7 +152,7 @@ export function surfaceClimate(site,noiseTexture){
     uniforms.surfaceTier.value=tier;
     if(w.zenith)uniforms.surfaceZenith.value.copy(w.zenith);
     if(w.haze)uniforms.surfaceHaze.value.copy(w.haze);
-    if(dt!==0)contact(time,reset?0:dt,f);
+    if(dt!==0&&effects?.tracks!==false)contact(time,reset?0:dt,f);
   }
   return {uniforms,update};
 }
