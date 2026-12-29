@@ -1,0 +1,22 @@
+F-16 Fighting Falcon | Scenery data
+
+The satellite material pages and packed forest maps are adaptations of data
+licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+
+© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data
+(2021) processed by ESA WorldCover consortium.
+Zanaga et al. (2022). ESA WorldCover 10 m 2021 v200.
+https://doi.org/10.5281/zenodo.7254221
+ESA WorldCover Sentinel-1 and Sentinel-2 10m Annual Composites.
+https://registry.opendata.aws/esa-worldcover-vito-composites/
+
+Meta and World Resources Institute (WRI), 2026. Version 2 High Resolution
+Canopy Height Maps (CHMv2). Source imagery for CHM © 2016 Vantor.
+https://registry.opendata.aws/dataforgood-fb-forestsv2/
+
+Accessed 28 December 2026. The game crops and resamples these sources,
+fills masked regions, removes selected surface classes and lighting,
+grades and tiles RGB variations, and combines classified land cover with
+quantized canopy heights. The samples have been relocated to a fictional
+world. Tree species, structures and local landforms are artistic choices.

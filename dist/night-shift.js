@@ -1,5 +1,7 @@
 import {clamp,NM,RAD,position} from './flight.js';
-import {transmit,launch,flyMissile,aimAt,visible} from './operations.js';
+import {transmit} from './operations.js';
+import {stepSalvo} from './air-salvo.js';
+import {scanSortie,nextTrack,cycleSortie,designate,releaseTrack} from './sortie-tracks.js';
 import {advanceEnemy} from './sandbox.js';
 import {strikeAirframe} from './contact.js';
 import {duelSkill} from './difficulty.js';
@@ -103,57 +105,55 @@ function inbound(f,m,s,ground,play,toast){
   }
 }
 
+const sight={cone:.96,minimum:0,reach:3*NM,seconds:.8};
+const assist=Object.freeze({response:.1,turn:158,boost:.45});
 function weapons(f,m,s,dt,play,toast,ground){
-  // A launch keeps its original target even if the other raider fires.
-  const busy=!!s.engaged;
-  if(s.engaged){
-    const target=s.engaged;
-    m.target=target.pos;
-    const result=flyMissile(f,m,dt,ground);
-    if(target.hidden&&!result)burst(m,f,m.rockets[0].pos);
-    if(result||target.hidden){
-      if(result==='hit'&&!target.hidden){
-        target.hidden=true;
-        burst(m,f,target.pos);play(target.kind==='missile'?'airBurst':'splashDrone');
-        if(target.kind==='missile'){
-          s.intercepts++;s.inbound=null;m.warning='';
-          toast('Missile intercepted',2);
-        }else{
-          target.down=true;s.kills++;
-          toast(target.label+' down',2);
-        }
-      }else toast('Missile missed',2);
-      m.rockets.shift();s.engaged=null;
+  if(m.rockets.length)stepSalvo(f,m,dt,ground,(shot,result)=>{
+    const target=shot.track;
+    if(result!=='hit'){
+      if(result==='lost')burst(m,f,shot.pos);
+      toast('Missile missed',2);
+      return;
     }
-  }
+    target.hidden=true;
+    burst(m,f,target.pos);m.impacts.at(-1).serial=shot.serial;
+    if(target.kind==='missile'){
+      play('airBurst');s.intercepts++;s.inbound=null;m.warning='';
+      toast('Missile intercepted',2);
+    }else{
+      play('splashDrone');target.down=true;s.kills++;
+      toast(target.label+' down',2);
+    }
+  });
+  s.engaged=m.rockets[0]?.track??null;
   const incoming=s.inbound&&!s.inbound.player?s.inbound:null;
-  const target=incoming??s.engaged??s.raids.findLast(r=>!r.jet.hidden)?.jet;
-  if(!target){s.lock=0;return false}
-  s.label=target.label;m.target=target.pos;
-  if(s.engaged===target){m.text=target.kind==='missile'?'Intercept underway':'Missile away  ·  '+target.label;return true}
+  const actors=s.raids.map(r=>r.jet);
+  if(incoming)actors.push(incoming);
+  const tracks=scanSortie(f,m,actors,dt,ground,sight);
+  // Intercepting a missile aimed at Lantern Two is a separate objective.
+  // Keep it prioritized through the previous shot, as in the briefing.
+  const current=tracks.find(t=>t.target===s.tracking),cycle=m.switchTarget;
+  const manual=cycleSortie(m,s,tracks,!!incoming);
+  const t=incoming?tracks.find(t=>t.target===incoming):manual||
+    (current?.valid?current:nextTrack(tracks)||tracks.find(a=>a.target===s.engaged)||tracks.at(-1));
+  if(!t){s.lock=0;s.lockReady=false;s.tracking=null;return false}
+  const hold=!!(incoming&&s.engaged);
+  const fire=designate(f,m,s,t,play,hold);
+  if(t.away){m.text=incoming?'Intercept underway':'Missile away  ·  '+t.id;return true}
   if(s.engaged&&!m.loadout.missiles){m.text='Last missile away';return true}
   if(!m.loadout.missiles&&s.kills===2){m.text='No missiles left  ·  Brace for impact';return true}
   if(!m.loadout.missiles){f.failure='Out of missiles. Save a shot for each raider.';return true}
-  if(s.tracking!==target){s.lock=0;s.tracking=target}
-  const range=f.pos.distanceTo(target.pos),inside=range<=3*NM;
-  m.aim=s.lock;
-  aimAt(f,m,dt,inside&&facing(f,target.pos)>.96&&visible(f.pos,target.pos,ground),incoming?.35:.8,play);
-  s.lock=m.aim;
-  // Track the inbound while the first round guides. A press during
-  // that flight cannot carry over to the frame the rail opens.
-  if(s.engaged){
-    m.text=m.ready?'Missile locked  ·  Wait for Fire':'Track missile  ·  '+nm(range);
-    m.ready=false;
+  if(hold){
+    m.text=t.lock===1?'Missile locked  ·  Wait for Fire':'Track missile  ·  '+nm(t.range);
     return true;
   }
-  m.button='Fire';
-  const cue=m.ready?(incoming?'Fire  ·  Intercept':'Fire  ·  '+target.label):(inside?'Center ':'Close on ')+target.label;
-  m.text=cue+'  ·  '+nm(range);
-  if(m.ready&&m.action&&!busy){
-    launch(f,m,true,play);
-    // Match Free Flight’s assisted closing-pass lead for fast head-on intercepts.
-    m.rockets[0].assist={response:.1,turn:158,boost:.45};
-    s.engaged=target;s.lock=0;
+  const cue=m.ready?(incoming?'Fire  ·  Intercept':'Fire  ·  '+t.id):
+    (t.lock===1?'Next  ·  ':t.range<=sight.reach?'Center ':'Close on ')+t.id;
+  m.text=cue+'  ·  '+nm(t.range);
+  if(fire&&!cycle){
+    const next=releaseTrack(f,m,s,t,play,assist);
+    s.engaged=m.rockets[0].track;
+    if(next)m.text='Next  ·  '+next.id;
   }
   return true;
 }

@@ -22,6 +22,55 @@ before(async()=>{
 });
 afterEach(resetScenery);
 
+test('street, balcony and skyline views retain the same destructible address',()=>{
+  let time=1;
+  for(const city of cities){
+    const layers=['skyline','balconies','frontage'].map(name=>town.getObjectsByProperty('name',city.name+' · '+name));
+    const {x,z}=city,lot=cityLots(city).find(l=>l.core&&l.h>375);
+    function view(height){
+      camera.position.set(x,city.y+height,z);
+      camera.lookAt(lot.x,city.y+40,lot.z);camera.updateMatrixWorld();
+      terrain.update(camera,time++,fronts[0],2);
+      return layers.map(group=>group.filter(m=>m.visible).length);
+    }
+    const [shell,balconies,frontage]=view(50);
+    assert.equal(shell,1);
+    assert.ok(balconies>0&&frontage>0&&frontage<layers[2].length);
+    const overflight=view(1350);
+    assert.ok(overflight[1]>0&&overflight[2]===0);
+    assert.deepEqual(view(5000),[1,0,0]);
+    // Hit the tower when its small parts aren't submitted. On returning
+    // to street level each affected batch must still carry the hole.
+    const original=layers.map(group=>group.map(m=>m.geometry.index.version));
+    assert.equal(damageScenery(p(lot.x,city.y+40,lot.z),1,time++),1);
+    view(50);
+    for(const [i,group] of layers.entries()){
+      assert.ok(group.some((m,j)=>m.visible&&m.geometry.index.version>original[i][j]),city.name+' level '+i);
+    }
+    resetScenery();
+  }
+});
+
+test('each district drive crosses the grass verge and tucks under the surveyed lane',()=>{
+  const streets=town.getObjectsByProperty('name','Downtown streets');
+  for(const city of cities){
+    const {geometry:g}=streets.find(m=>m.position.x===city.x&&m.position.z===city.z);
+    const {position,course}=g.attributes;
+    const homes=cityLots(city).filter(l=>l.district&&!l.spur);
+    let mouths=0;
+    for(let i=0;i<position.count;i++){
+      if(course.getZ(i)>=0||course.getW(i)!==3||position.getY(i)<=.14)continue;
+      const l=homes[mouths++],r=l.streetWidth-1.5;
+      assert.ok(position.getY(i)<.18);
+      assert.ok(Math.abs((position.getX(i)+position.getX(i+1))*.5-l.entry[0]-l.dz*r)<.001);
+      assert.ok(Math.abs((position.getZ(i)+position.getZ(i+1))*.5-l.entry[1]+l.dx*r)<.001);
+      i++;
+    }
+    assert.equal(mouths,homes.length);
+    assert.ok(g.index.array instanceof Uint16Array);
+  }
+});
+
 test('every farm track reaches an open apron between the cottage and barn',()=>{
   const profiles=new Set();
   for(const [i,[x,z,r]] of farms.entries()){
@@ -48,7 +97,7 @@ test('a glasshouse and its roof framing clear together without removing the main
   const [x,z,r]=farms[2],c=Math.cos(r),s=Math.sin(r);
   const roof=drop(x+17*c-23*s,z+17*s+23*c);
   assert.equal(roof?.kind,'barn');
-  const layers=['houses','yards'].map(name=>town.getObjectByName('South crofts · '+name).geometry);
+  const layers=['houses','yards','street detail'].map(name=>town.getObjectByName('South crofts · '+name).geometry);
   const originals=layers.map(g=>g.index.array.slice());
   assert.equal(damageScenery(roof,1,2),1);
   assert.equal(drop(roof.x,roof.z),null);
@@ -80,6 +129,9 @@ test('one blast removes nearby property, collision and roof shadows, then replay
   assert.equal(house.kind,'house');
   const plane={pos:p(1160,ground(1160,930)+2,930),agl:2,forward:p(0,0,-1),right:p(1,0,0)};
   const zone=town.getObjectByName('Port road · houses').geometry.index;
+  const trim=town.getObjectsByProperty('name','Coastal settlements · house trim')
+    .find(m=>m.geometry.boundingBox.distanceToPoint(house)<3).geometry.index;
+  const fittings=trim.array.slice();
   const original=zone.array.slice(),count=town.children.length;
   const image=scene.getObjectByName('Haldor Range').material.uniforms.street.value.image;
   const pixel=2*(Math.floor((1160+4100)/5)+Math.floor((930+11800)/5)*image.width)+1;
@@ -92,6 +144,7 @@ test('one blast removes nearby property, collision and roof shadows, then replay
   assert.equal(settlementHit(plane),false);
   assert.equal(image.data[pixel],0);
   assert.ok(zone.array.some((v,i)=>v===0&&original[i]!==0));
+  assert.ok(trim.array.some((v,i)=>v===0&&fittings[i]!==0));
   assert.equal(town.children.length,count+2);
   const rubble=town.getObjectByName('Scorched lots'),smoke=town.getObjectByName('Rising smoke');
   camera.position.set(1090,120,1040);camera.lookAt(plane.pos);camera.updateMatrixWorld();
@@ -101,6 +154,7 @@ test('one blast removes nearby property, collision and roof shadows, then replay
   seek(1);
   assert.ok(!rubble.visible&&!smoke.visible&&settlementHit(plane));
   assert.deepEqual(zone.array,original);
+  assert.deepEqual(trim.array,fittings);
   assert.equal(image.data[pixel],roof);
   seek(80);
   assert.ok(rubble.visible&&!smoke.visible&&!drop(1160,930));

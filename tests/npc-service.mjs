@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {stepNpcService} from '../dist/npc-service.js';
-import {serviceAt} from '../dist/airfields.js';
+import {carrier,catapults,serviceAt} from '../dist/airfields.js';
 import {coreFuel,fuelFlow} from '../dist/payload.js';
 import {relief,scenarios} from '../server/simulation.mjs';
 
@@ -76,6 +76,12 @@ function sortie(a,target,field,dt){
     if(a.servicePhase==='refuel'){
       assert.equal(a.speed,0);
       assert.equal(serviceAt(a),field);
+      if(field==='carrier'){
+        const rail=catapults[a.slot%2];
+        assert.equal(a.sortie.tz,carrier.z+carrier.touchdown);
+        assert.equal(x,carrier.x+rail.x);
+        assert.equal(z,carrier.z+rail.z);
+      }
       assert.equal(a.ammo,initialAmmo);
     }
     if(a.fuel>fuel){

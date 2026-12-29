@@ -276,15 +276,15 @@ function launch(){
     panel(ivory,...p.reverse(),alloy);
   }
   const model=finish();
-  model.add(roofGear(),breach(),engineFire());
+  model.add(rescueGear(),breach(),engineFire());
   return model;
 }
 
 // Separate batches preserve the hull's baked lighting and allow damaged
 // launches to share all their geometry with the undamaged fleet.
-function roofGear(){
-  const {box,line,post,rod,finish}=yard('Rescue equipment');
-  const webbing=0x293843,board=0xf4ae25;
+function rescueGear(){
+  const {box,line,post,rod,panel,finish}=yard('Rescue equipment');
+  const webbing=0x293843,board=0xf4ae25,alloy=0xbac5c7;
   // Transverse spine board in rubber saddles, with recessed hand grips,
   // head blocks and quick-release straps over the runners.
   for(const s of sides){
@@ -319,8 +319,123 @@ function roofGear(){
     for(let i=-1;i<=1;i++)box(steel,v,3.798+i*.041,2.423,.418,.015,.052,.42);
     box(ivory,v,3.89,2.245,.514,.035,.417);
     line(steel,.025,[v,3.87,2.07],[v,3.73,2.035]);
+
+    // The beacon cages hinge open towards the handrails. Run the power
+    // leads in clips along the roof to the mast junction box.
+    const bx=s*.94;
+    for(const k of sides){
+      line(alloy,.025,[bx+k*.186,3.78,.26],[bx+k*.175,4.063,.26]);
+      line(alloy,.025,[bx,3.78,.26+k*.186],[bx,4.063,.26+k*.175]);
+      box(rubber,s*(.37+k*.095),3.71,.75,.036,.07,.108);
+    }
+    line(alloy,.025,[bx-.174,4.063,.26],[bx+.174,4.063,.26]);
+    line(alloy,.025,[bx,4.063,.086],[bx,4.063,.434]);
+    line(rubber,.038,[bx,3.692,.46],[bx,3.692,.75]);
+    line(rubber,.038,[bx,3.692,.75],[s*.155,3.692,.75]);
+    for(const z of [-.34,.87,1.64]){
+      box(steel,s*1.2,3.682,z,.2,.028,.69);
+      for(let i=-2;i<=2;i++)box(webbing,s*1.2,3.701,z+i*.126,.156,.014,.085);
+    }
+    // Lenses sit behind the orange visor on the forward edge of the roof.
+    box(webbing,s*.52,3.739,-1.944,.74,.138,.18);
+    box(alloy,s*.52,3.759,-2.04,.695,.102,.04);
+    for(let j=0;j<5;j++){
+      const x=s*(.257+j*.132);
+      box(j<3?0x75c6de:ivory,x,3.758,-2.069,.115,.076,.028);
+      box(0xe4fbff,x,3.771,-2.087,.071,.025,.012);
+    }
+    box(orange,s*.52,3.825,-1.973,.766,.032,.264);
+
+    // Raised hatch lip, hinge pins and tread strips.
+    box(steel,s*.587,1.591,-3.33,.026,.02,.988);
+    for(let j=-2;j<=2;j++)box(ivory,s*.587,1.608,-3.33+j*.22,.03,.014,.03);
+    rod(steel,.028,[s*.405-.12,1.611,-2.82],[s*.405+.12,1.611,-2.82]);
+    for(let j=0;j<5;j++){
+      const z=-2.54-j*.304;
+      for(const k of sides)box(steel,s*1.07,1.48,z+.066*k,.462,.013,.025);
+    }
+
+    // Side boarding grips with recessed mounting pads. A hook pole is
+    // clipped along the port sill below the glass.
+    for(const z of [.31,1.355]){
+      const point=(h,d)=>[s*(1.42-.105*h+d),2.37+.99*h,z*(1-.11*h)+.15*h];
+      for(const h of [.14,.68]){
+        box(webbing,...point(h,.035),.061,.109,.091,0,0,s*.106);
+        line(alloy,.042,point(h,.034),point(h,.13));
+      }
+      line(alloy,.045,point(.14,.13),point(.68,.13));
+    }
+    for(const z of [-1.48,.22,1.44,2.14]){
+      const a=[s*1.432,2.37,z],b=[s*1.329,3.36,z*.89+.15];
+      line(steel,.032,a,b);
+    }
+
+    // Reflective cuffs follow the compound curve of each inflated pack.
+    // Lash handles bridge the top of the cuff, leaving the buckle visible.
+    const cx=1.14*s;
+    for(const k of sides){
+      const seam=(i,d)=>{
+        const a=i*Math.PI/14,r=Math.sqrt(1-(d/1.067)**2);
+        return [cx+.456*r*Math.sin(a),1.797+.371*r*Math.cos(a),3.68+d];
+      };
+      const a=.71*k+.071,b=.71*k-.071;
+      for(let i=-7;i<7;i++)
+        panel(i%4?ivory:alloy,seam(i,a),seam(i+1,a),seam(i+1,b),seam(i,b));
+      for(const u of sides)line(webbing,.043,seam(2*u,.71*k),[cx+.132*u,2.141,3.68+.71*k]);
+      box(webbing,cx,2.141,3.68+.71*k,.286,.044,.052);
+    }
+    // Folded boarding ladder, nonslip tread inserts and outboard controls.
+    const xg=s*.187;
+    rod(alloy,.022,[xg,1.472,4.842],[xg,1.795,4.965]);
+    rod(alloy,.022,[xg,1.795,4.965],[xg,1.795,5.33]);
+    rod(alloy,.022,[xg,1.795,5.33],[xg,1.422,5.526]);
+    for(const z of [3,3.56,4.12,4.68])
+      for(const k of sides)box(steel,s*.29,1.484,z+.107*k,.397,.016,.041);
+    const engine=s*.71;
+    box(rubber,engine,1.769,5.54,.452,.032,.387);
+    for(let j=-2;j<=2;j++)box(deck,engine,1.795,5.54+j*.066,.351,.025,.042,-.21);
+    for(const k of sides){
+      const side=engine+k*.481;
+      box(alloy,side,1.28,5.54,.034,.064,.595);
+      box(orange,side,1.2,5.54,.04,.065,.595);
+      for(let j=-1;j<=1;j++)box(webbing,side,1.08,5.54+j*.14,.038,.113,.064,.41);
+    }
   }
-  return finish().children[0];
+  box(webbing,0,3.747,.75,.377,.154,.42);
+  box(steel,0,3.831,.75,.343,.037,.39);
+  post(alloy,0,3.885,.75,.147,.078);
+  line(webbing,.032,[0,3.903,.851],[0,5.26,.851]);
+  for(const h of [4.02,4.337,4.65,5.095])post(alloy,0,h,.75,.121,.04);
+  for(const s of sides){
+    line(steel,.036,[0,4.754,.75],[s*.552,5.315,.75]);
+    box(navy,s*.734,5.396,.59,.311,.117,.02);
+    for(let i=0;i<3;i++)box(alloy,s*(.663+.075*i),5.396,.572,.03,.078,.019,0,0,.42);
+  }
+  // Match the 47 on either beam, readable from overhead.
+  for(const [x,z,u,v] of [[-.43,-3.2,-.205,-3.631],[-.47,-3.2,-.043,-3.2],
+    [-.133,-3.631,-.133,-3.029],[.051,-3.593,.443,-3.593],[.406,-3.593,.163,-3.029]])
+    line(ivory,.072,[x,1.556,z],[u,1.556,v]);
+  for(const z of [-1.07,.28,1.45]){
+    box(webbing,-1.489,2.329,z,.151,.082,.083);
+    box(alloy,-1.571,2.329,z,.046,.098,.107);
+  }
+  rod(board,.029,[-1.537,2.329,-1.29],[-1.537,2.329,1.89]);
+  rod(rubber,.039,[-1.537,2.329,-1.31],[-1.537,2.329,-1.092]);
+  rod(alloy,.039,[-1.537,2.329,1.726],[-1.537,2.329,1.931]);
+  line(alloy,.042,[-1.537,2.329,1.89],[-1.537,2.458,1.785]);
+  line(alloy,.042,[-1.537,2.458,1.785],[-1.537,2.458,1.701]);
+  for(const y of [.59,.83,1.07,1.31])box(rubber,0,y+.026,5.531,.288,.017,.085);
+
+  // Waterproof emergency case beside the stern hatch.
+  box(webbing,.846,1.974,2.454,.648,.605,.122);
+  box(board,.846,1.974,2.536,.591,.547,.131);
+  box(0x21735a,.846,1.974,2.608,.373,.343,.02);
+  box(ivory,.846,1.974,2.621,.075,.254,.017);
+  box(ivory,.846,1.974,2.622,.254,.075,.017);
+  for(const s of sides)box(steel,.846+.187*s,2.222,2.604,.085,.115,.037);
+  const mesh=finish().children[0];
+  mesh.userData.closeFittings=true;
+  return mesh;
 }
 
 function breach(){

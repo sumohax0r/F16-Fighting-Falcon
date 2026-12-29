@@ -6,6 +6,7 @@ import {radius} from './air-contest.js';
 import {duelSkill} from './difficulty.js';
 import {serviceDestination} from './fuel-guide.js';
 import {refuel} from './payload.js';
+import {serviceSeconds} from './service.js';
 import {clearWaypoint,setWaypoint,waypoint} from './navigation.js';
 import {loseRescue} from './rescue.js';
 import {selectBaseMode,updateBaseRounds,baseEvent,aimBase} from './base-sortie.js';
@@ -18,11 +19,37 @@ import {damageScenery} from './ruins.js';
 export function createFormation(net){
   const id=net.id,life=net.frame?.actors.find(a=>a.id===id)?.life??1;
   const target=new Vector3(),delta=new Vector3(),rounds=new Map();
+  const airTracks=[],tracksById=new Map();
   const impact=new Vector3(),baseRounds=new Map();
   let latest=life>1?net.frame.events.at(-1)?.id??0:0;
   let buildings=0;
   let hillMarked=false,recovery=net.recovery;
   let pending=-Infinity,countdown=0,refills=0,autoMark,markedEmpty=false;
+
+  function trackContacts(m,frame,me){
+    // The server owns every lock. Reuse the display points for the whole
+    // engagement and keep outgoing missile marks after the pilot turns.
+    airTracks.length=0;m.airTracks=airTracks;
+    if(!me||frame.won){tracksById.clear();return}
+    for(const a of frame.actors){
+      if(a.team===me.team||!a.alive||a.grace)continue;
+      const other=me.tracks?.find(row=>row[0]===a.id);
+      const lock=a.id===me.target?me.lock:other?.[1]??0;
+      const away=frame.shots.some(s=>s.from===id&&s.to===a.id);
+      if(!lock&&!away&&m.targetId!==a.id)continue;
+      let track=tracksById.get(a.id);
+      if(!track){
+        track={id:a.id,pos:new Vector3()};
+        tracksById.set(a.id,track);
+      }
+      track.pos.fromArray(a.pos);track.label=a.name;track.lock=lock;track.away=away;
+      track.selected=a.id===m.targetId;
+      track.wait=other?.[2]??me.cooldown;
+      track.ready=lock===1&&!track.wait&&frame.time-pending>=.5;
+      airTracks.push(track);
+    }
+    for(const [key,track] of tracksById)if(!airTracks.includes(track))tracksById.delete(key);
+  }
 
   function select(f,m,frame,me){
     const alive=frame.actors.filter(a=>a.team!==me.team&&a.alive);
@@ -31,7 +58,23 @@ export function createFormation(net){
     // Keep the selected contact as formations cross. Cycling follows the
     // roster's stable order, independent of distance and frame rate.
     const current=opponents.findIndex(a=>a.id===m.targetId);
-    if(current>=0)return opponents[(current+Number(!!m.switchTarget))%opponents.length];
+    if(current>=0&&m.switchTarget)return opponents[(current+1)%opponents.length];
+    // Wait for a launch acknowledgement. Rejected shots, repeated frames
+    // and an explicit next-target press cannot trigger a second handoff.
+    const fired=frame.events.some(e=>e.id>latest&&e.type==='fire'&&e.from===id&&e.to===m.targetId);
+    if(fired||current<0){
+      let next,priority=-Infinity;
+      for(const a of opponents){
+        const spare=me.tracks?.find(row=>row[0]===a.id);
+        const lock=a.id===me.target?me.lock:spare?.[1];
+        if(!lock||a.grace||a.id===m.targetId||frame.shots.some(s=>s.from===id&&s.to===a.id))continue;
+        delta.fromArray(a.pos).sub(f.pos);
+        const score=lock*10+delta.normalize().dot(f.forward);
+        if(score>priority){priority=score;next=a}
+      }
+      if(next)return next;
+    }
+    if(current>=0)return opponents[current];
     const tracked=opponents.find(a=>a.id===me.target);
     if(tracked)return tracked;
     let best=Infinity,chosen;
@@ -102,7 +145,7 @@ export function createFormation(net){
       }else if(e.type==='miss'){
         m.burst=new Vector3().fromArray(e.pos);m.burstTime=now-age;m.bombMiss=false;
         m.burstWater=waterContact(m.burst,f.ground);
-        if(m.burstWater)splash(m,m.burst,m.burstTime,'missile',e.id);
+        if(m.burstWater)splash(m,m.burst,m.burstTime,'missile',e.roundId??e.id);
         if(e.from===id){if(!m.burstWater)play('airBurst');toast('Missile missed')}
         else if(e.to===id){m.dodges=(m.dodges||0)+1;play('gate');toast('Missile evaded')}
       }else if(e.type==='fire'&&e.from===id){
@@ -121,7 +164,9 @@ export function createFormation(net){
     }
     m.threat=0;
     for(const a of frame.actors){
-      if(a.alive&&a.team!==m.team&&a.target===id)m.threat=Math.max(m.threat,a.lock);
+      if(!a.alive||a.team===m.team)continue;
+      const lock=a.target===id?a.lock:a.tracks?.find(row=>row[0]===id)?.[1]??0;
+      m.threat=Math.max(m.threat,lock);
     }
     if((m.incoming&&!inbound)||(!m.incoming&&previous<.32&&m.threat>=.32))play('alert');
     // The break manoeuvre changes the server's intercept. These flares
@@ -147,10 +192,12 @@ export function createFormation(net){
     const active=me?.alive&&!f.failure&&!f.crashed;
     const strike=selectBaseMode(m,frame,me,active&&!frame?.won,toast);
     const contact=active&&!strike?select(f,m,frame,me):null;
-    const action=m.action,switched=m.switchTarget,ready=m.ready&&m.targetId===contact?.id;
+    const changed=contact&&m.targetId!=null&&contact.id!==m.targetId;
+    const action=m.action&&!changed,switched=m.switchTarget,ready=m.ready&&m.targetId===contact?.id;
     m.action=m.switchTarget=m.chooseWeapon=false;
     m.targetId=contact?.id??null;
     m.target=contact?target.fromArray(contact.pos):null;
+    trackContacts(m,frame,contact?me:null);
     m.ready=false;m.button='';m.aim=m.ratio=0;m.sensor=null;
     // Null designation means automatic tracking in the room. Keep it
     // from locking a passing fighter while the sight is aimed at a base.
@@ -234,8 +281,8 @@ export function createFormation(net){
       // The server confirms a stop even when the magazine was already
       // full. Consume that confirmation once, including during relaunch.
       const serviced=me.refills>refills;
-      if(serviced){refills=me.refills;refuel(f)}
-      if(life>1&&f.grounded&&f.time<8&&me.ammo===4){
+      if(serviced){refills=me.refills;refuel(f);f.parkOnDeck?.()}
+      if(life>1&&f.grounded&&!f.arrested&&f.time<8&&me.ammo===4){
         m.code='LAUNCH';m.text=me.team==='red'?'Catapult  ·  Hold afterburner':
           'Runway 36  ·  Afterburner, pull up at 145 kt';
         return;
@@ -245,9 +292,20 @@ export function createFormation(net){
         autoMark=null;markedEmpty=false;play('select');
         toast('Refueled and rearmed  ·  4 missiles'+(m.battle?' and 2 bombs':''),3);
       }
+      if(f.arrested){
+        const hostile=m.battle&&me.team!=='red';
+        // On the opposing deck a jet may clear the landing lane and
+        // relaunch with its remaining fuel, but never receive supplies.
+        if(!f.arrest&&!f.speed&&!f.settling&&(hostile||serviced||me.service>=serviceSeconds))f.catReady=true;
+        if(f.catReady||!me.service){
+          m.code=hostile||f.catAligned?'LAUNCH':'BASE';m.ratio=f.catReady?1:0;
+          m.text=hostile?'Enemy carrier  ·  No resupply':f.catReady?'Service complete':'Carrier recovery';
+          return;
+        }
+      }
       if(me.service>0){
-        m.code='BASE';m.ratio=me.service/5;
-        m.text=me.service<5?'Refueling and rearming  ·  '+Math.ceil(5-me.service)+' s':'Ready for takeoff';
+        m.code='BASE';m.ratio=me.service/serviceSeconds;
+        m.text=me.service<serviceSeconds?'Refueling and rearming  ·  '+Math.ceil(serviceSeconds-me.service)+' s':'Ready for takeoff';
         return;
       }
       if(m.contest&&!me.ammo){
@@ -272,6 +330,7 @@ export function createFormation(net){
     const waiting=frame.time-pending<.5;
     function requestFire(mark,pose){
       pending=frame.time;m.ready=false;
+      for(const track of airTracks)track.ready=false;
       net.fire(mark,pose).catch(error=>{
         if(net.id!==id||f.crashed||m.networkFrame?.match!==net.room?.match)return;
         pending=-Infinity;toast(error.message,1.5);
@@ -293,7 +352,9 @@ export function createFormation(net){
       m.code='HOLD';m.text=contact.name+'  ·  Protected '+contact.grace+' s';
       return;
     }
-    m.aim=m.ratio=me.target===contact.id?me.lock:0;
+    const sight=tracksById.get(contact.id);
+    m.aim=m.ratio=sight?.lock??0;
+    m.cooldown=sight?.wait??me.cooldown;
     if(m.aim>0)m.sensor=m.target;
     m.ready=m.aim>=1&&!m.cooldown&&!waiting;
     m.code=m.cooldown?'COOL':m.ready?'LOCK':'SEEK';

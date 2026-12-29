@@ -62,7 +62,7 @@ for(const city of cities)test(city.name+' grows out from connected subdivisions 
   }
 });
 
-test('each address has a solid weapon target and both detail levels fall and rewind together',async()=>{
+test('each address has a solid weapon target and all detail levels fall and rewind together',async()=>{
   const scene=new Scene(),camera=new PerspectiveCamera(60,1,1,50000);
   const fetch=globalThis.fetch;
   globalThis.fetch=async url=>new Response(await readFile(url));

@@ -77,6 +77,38 @@ test('a hit collapses a single structure across all LODs and replay restores eac
   assert.equal(down(400,-613).kind,'hangar');
 });
 
+test('close fittings cull by apron but still follow hidden damage and replay',()=>{
+  const field=scene.getObjectByName('North Coast Airfield');
+  const cells=field.children.filter(m=>m.name==='Apron fittings');
+  const bay=cells.find(m=>m.boundingBox.containsPoint(new T.Vector3(363,6,-613)));
+  const visit=(x,z,t,tier=2)=>{
+    cam.position.copy(v(x,6,z));
+    airport.update(cam,t,{},null,tier);
+  };
+  visit(345,-613,0,0);
+  const base=bay.count;
+  visit(345,-613,0);
+  const close=bay.count;
+  assert.ok(bay.visible&&base>0&&close>base);
+  assert.ok(cells.some(m=>!m.visible));
+  const fittings=()=>bay.instanceMatrix.array.slice(base*16,close*16);
+  const initial=fittings();
+  visit(-310,810,1);
+  assert.ok(!bay.visible&&cells.some(m=>m.visible));
+  assert.equal(bay.count,base);
+  assert.equal(strikeWorld(down(400,-613),3,2,'missile'),1);
+  visit(-310,810,6);
+  const wreck=fittings();
+  assert.notDeepEqual(wreck,initial);
+  assert.ok(wreck.every(Number.isFinite));
+  visit(345,-613,6);
+  assert.equal(bay.count,close);
+  assert.deepEqual(fittings(),wreck);
+  visit(-310,810,1);
+  visit(345,-613,1);
+  assert.deepEqual(fittings(),initial);
+});
+
 test('the tower loses its beacon without switching off runway lights',()=>{
   const lamps=scene.getObjectByName('Airfield lights').geometry.attributes;
   const id=Array.from({length:lamps.position.count},(_,i)=>i)

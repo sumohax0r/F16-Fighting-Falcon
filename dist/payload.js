@@ -13,13 +13,15 @@ export const catalog={
   bombLaser:{type:'bomb',name:'L-12 Halo laser bomb',code:'L-12',mass:184,drag:.24,fuel:0,laser:.65,detail:'Quick laser lock, keep target ahead after release'},
   bombLaserHeavy:{type:'bomb',name:'L-28 Corona laser bomb',code:'L-28',mass:510,drag:.51,fuel:0,laser:1.15,detail:'Large blast, hold laser on target through descent'},
   bombHeavy:{type:'bomb',name:'B-455 heavy bomb',code:'B-455',mass:455,drag:.44,fuel:0,detail:'455 kg, broad impact, steep descent'},
-  bombXL:{type:'bomb',name:'B-910 heavy bomb',code:'B-910',mass:910,drag:.72,fuel:0,detail:'910 kg, largest impact, heavy handling'},
+  bombXL:{type:'bomb',name:'B-910 heavy bomb',code:'B-910',mass:910,drag:.72,fuel:0,detail:'910 kg, large impact, heavy handling'},
   tankLite:{type:'tank',name:'Compact tank',code:'Compact',mass:58,drag:.28,fuel:310,detail:'Low drag for short flights'},
   tank:{type:'tank',name:'Standard tank',code:'Std',mass:90,drag:.485,fuel:530,detail:'Balanced range and handling'},
   tankXL:{type:'tank',name:'Long-range tank',code:'XL',mass:135,drag:.485*880/530,fuel:880,detail:'Maximum fuel, higher drag'},
   jammer:{type:'pod',name:'J-4 Echo jammer',code:'J-4',mass:134,drag:.27,fuel:0,detail:'Slows enemy jet locks in Free Flight'},
   recon:{type:'pod',name:'R-3 survey pod',code:'R-3',mass:112,drag:.21,fuel:0,detail:'Extended camera range and zoom'},
-  empty:{type:'empty',name:'Empty',code:'None',mass:0,drag:0,fuel:0,detail:'Leave both stations empty'}
+  empty:{type:'empty',name:'Empty',code:'None',mass:0,drag:0,fuel:0,detail:'Leave both stations empty'},
+  bombNova:{type:'bomb',name:'NOVA nuclear bomb',code:'NOVA',mass:1000,drag:.8,fuel:0,
+    detail:'Under 5 km, your aircraft is destroyed · 5–7 km heavy damage · 7–10 km loss of control'}
 };
 export const kitNames=Object.fromEntries(Object.entries(catalog).map(([id,item])=>[id,item.name]));
 // The first choice in each row is also the fallback for a missing or
@@ -29,7 +31,7 @@ const bombs=['bomb','bombLite','bombGlide','bombLaser','bombLaserHeavy','bombHea
 export const rails={
   tip:[...singleMissiles,'empty'],
   outer:[...bombs,...singleMissiles,'rocketPod','empty'],
-  inner:['tank','tankLite','tankXL',...singleMissiles,...bombs,'recon','jammer','empty']
+  inner:['tank','tankLite','tankXL',...singleMissiles,...bombs,'bombNova','recon','jammer','empty']
 };
 export const presets={
   Ultralight:{tip:'empty',outer:'empty',inner:'empty'},
@@ -57,7 +59,7 @@ const missiles={
   missileCruise:{boost:656,life:26,turn:.96,spread:0,guidedLife:10,lock:1.27,range:1.34,ramp:.72},
   rocketPod:{boost:425,life:9,turn:.36,spread:.042,guidedLife:4}
 };
-const power={missileSprint:.85,missileCruise:1.14,bombLaser:.85,bombLaserHeavy:1.46,missileLite:.8,missileHeavy:1.3,rocketPod:.54,bombLite:.72,bombHeavy:1.37,bombXL:1.83};
+const power={missileSprint:.85,missileCruise:1.14,bombLaser:.85,bombLaserHeavy:1.46,missileLite:.8,missileHeavy:1.3,rocketPod:.54,bombLite:.72,bombHeavy:1.37,bombXL:1.83,bombNova:2};
 export const missileSpec=id=>missiles[id]??missiles.missile;
 export const damageScale=id=>power[id]??1;
 // A repeatable pattern for each pair of tubes. Both sights launch along
@@ -74,9 +76,12 @@ export function spreadRocket(shot){
   return shot;
 }
 const pairSize=id=>2*(catalog[id].rounds??1);
-export function configure(plan={},id=0){
+export function configure(plan={},id=0,online=false){
   const fit={};
   for(const [key,choices] of Object.entries(rails))fit[key]=choices.includes(plan?.[key])?plan[key]:choices[0];
+  // A saved NOVA pair is for solo Free Flight. Start other sorties with
+  // the normal fallback, then apply any required mission equipment below.
+  if((id!==0||online)&&fit.inner==='bombNova')fit.inner=rails.inner[0];
   if(id===5||id>=12&&id<=19){
     if(catalog[fit.tip].type!=='missile')fit.tip='missile';
     if(catalog[fit.outer].type!=='missile'||id>=12&&fit.outer==='rocketPod')fit.outer='missile';
@@ -115,15 +120,22 @@ export function loseRack(kit,site){
   const rail=site<2?'inner':'tip',type=catalog[kit[rail]].type;
   if(type!=='missile'&&type!=='bomb')return;
   const n=remaining(kit,rail);
-  if(n&&(site!==2||n===2))kit[type+'s']--;
+  if(n&&(site!==2||n===2)){
+    kit[type+'s']--;
+    if(kit.tipLeft!=null)kit[rail+'Left']=n-1;
+  }
   kit.rackLosses=site+1;
+  advanceStore(kit);
 }
-// Release outside in. Subtract matching pairs held in reserve so the
-// recorder needs only the two ammunition totals to restore all six rails.
+// In the default release order the two category totals are sufficient.
+// Choosing a particular weapon can leave, for example, a full tip and
+// one empty inner rail. Record those remaining rounds as scalar values
+// so a snapshot never shares a mutable magazine with a live sortie.
 export function remaining(kit,rail,losses=kit.rackLosses??0){
   const id=kit[rail],type=catalog[id].type;
   if(type==='empty')return 0;
   if(type==='tank'||type==='pod')return kit.droppedAt<0?Math.max(0,2-losses):0;
+  if(kit.tipLeft!=null)return Math.min(kit[rail+'Left'],rackSize(kit,rail,losses));
   let total=type==='missile'?kit.missiles:kit.bombs;
   if(rail!=='inner'&&catalog[kit.inner].type===type)total-=rackSize(kit,'inner',losses);
   if(rail==='tip'&&catalog[kit.outer].type===type)total-=pairSize(kit.outer);
@@ -133,11 +145,40 @@ export function weaponSide(kit,rail){
   if(rail==='inner'&&kit.rackLosses===1)return 1;
   return remaining(kit,rail)%2?-1:1;
 }
+const firingOrder=['tip','outer','inner'];
+export function weaponChoices(kit){
+  const ids=[];
+  if(kit)for(const type of ['missile','bomb'])for(const rail of firingOrder){
+    const id=kit[rail];
+    if(catalog[id].type===type&&!ids.includes(id)&&remaining(kit,rail))ids.push(id);
+  }
+  return ids;
+}
 export function weaponRail(kit,air){
-  if(air&&remaining(kit,'tip'))return 'tip';
   const type=air?'missile':'bomb';
+  const id=kit.selectedStore;
+  if(id&&catalog[id].type===type){
+    for(const rail of firingOrder)if(kit[rail]===id&&remaining(kit,rail))return rail;
+    // Keep the empty station identified while waiting for resupply.
+    if(!kit[type+'s'])for(const rail of firingOrder)if(kit[rail]===id)return rail;
+  }
+  if(air&&remaining(kit,'tip'))return 'tip';
   if(catalog[kit.inner].type===type&&(catalog[kit.outer].type!==type||!remaining(kit,'outer')))return 'inner';
   return air&&catalog[kit.outer].type!=='missile'?'tip':'outer';
+}
+// Stay in the chosen sight until Q or T changes modes. Emptying the
+// current pair may advance to another missile but never to a bomb.
+export function advanceStore(kit){
+  const type=catalog[kit.selectedStore]?.type;
+  if(type&&kit[type+'s'])kit.selectedStore=kit[weaponRail(kit,type==='missile')];
+}
+export function weaponCount(kit,air){
+  if(!kit)return 0;
+  const id=kit[weaponRail(kit,air)];
+  if(catalog[id].type!==(air?'missile':'bomb'))return 0;
+  let count=0;
+  for(const rail of firingOrder)if(kit[rail]===id)count+=remaining(kit,rail);
+  return count;
 }
 export function weaponCode(kit,air){
   if(!kit)return air?'AIM-9':'T-47';
@@ -145,8 +186,11 @@ export function weaponCode(kit,air){
   if(item.type===(air?'missile':'bomb'))return item.code;
   return air?'MSL':'BOMB';
 }
-const firingOrder=['tip','outer','inner'];
+export function activeWeaponLabel(kit,air,separator=' × '){
+  return weaponCode(kit,air)+separator+weaponCount(kit,air);
+}
 export function weaponLabel(kit,air,separator=' × '){
+  if(kit?.selectedStore)return activeWeaponLabel(kit,air,separator);
   const type=air?'missile':'bomb';
   let last,group=0,counts='';
   // Group identical rounds in firing order. A different pair further
@@ -206,7 +250,7 @@ export function survey(f){
   return f.loadout?.inner==='recon'&&remaining(f.loadout,'inner',f.losses)>0;
 }
 export function attach(f,m,plan){
-  f.loadout=m.loadout=configure(plan,m.id);
+  f.loadout=m.loadout=configure(plan,m.id,m.online);
   f.missionFuel=!!m.id&&!m.online;
   refuel(f);
 }

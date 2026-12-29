@@ -2,7 +2,7 @@ import {sortieStatus,sortieWeapon,threatWarning} from './sortie-hud.js';
 import {missileCue,drawSeeker} from './seeker.js';
 import * as T from './three.module.js';
 import {clamp,DEG,RAD,NM,FT,rangeLabel,headingText} from './flight.js';
-import {weaponLabel,lowFuel,criticalFuel} from './payload.js';
+import {activeWeaponLabel,weaponLabel,lowFuel,criticalFuel} from './payload.js';
 import {baseTarget,battleWeapon,battleCue} from './battle-hud.js';
 import {guidance,waypoint,waypointCue} from './navigation.js';
 
@@ -109,7 +109,7 @@ export function projector(deck){
   const up=new T.Vector3(),ray=new T.Vector3(),axis=new T.Vector3(1,0,0);
   const inverse=new T.Quaternion();
   let lastFlight=null;
-  let last=-1,lastWarn='',lastMark,lastCode;
+  let last=-1,lastWarn='',lastMark,lastCode,lastTarget,lastStore;
   function path(...p){
     c.beginPath();c.moveTo(p[0],p[1]);
     for(let i=2;i<p.length;i+=2)c.lineTo(p[i],p[i+1]);
@@ -190,8 +190,8 @@ export function projector(deck){
     }else unis.sunBeam.value.set(0,0,0,0);
     // Collimation itself is evaluated at display rate. The source avionics
     // feed is allowed to refresh more slowly, like the two MFDs.
-    if(f===lastFlight&&f.time>0&&f.time>=last&&f.time-last<.029&&m.warning===lastWarn&&waypoint(f)===lastMark&&m.code===lastCode)return;
-    last=f.time;lastFlight=f;lastWarn=m.warning;lastMark=waypoint(f);lastCode=m.code;
+    if(f===lastFlight&&f.time>0&&f.time>=last&&f.time-last<.029&&m.warning===lastWarn&&waypoint(f)===lastMark&&m.code===lastCode&&m.target===lastTarget&&lastStore===m.loadout?.selectedStore)return;
+    last=f.time;lastFlight=f;lastWarn=m.warning;lastMark=waypoint(f);lastCode=m.code;lastTarget=m.target;lastStore=m.loadout?.selectedStore;
     c.setTransform(1,0,0,1,cx,cy);
     c.shadowBlur=0;c.shadowColor='transparent';c.fillStyle='#000';c.fillRect(-cx,-cy,896,896);
     c.scale(layout,layout);
@@ -307,7 +307,7 @@ export function projector(deck){
     }else if(f.damage>.01)text('SYS '+round(100-f.damage*100),0,lock?-76:m.storyFlight?135:206,24);
     else if(m.id===5&&m.cooldown>0)text('WAIT '+m.cooldown.toFixed(1)+' S',0,209,21);
     else if(m.battle)text(battleWeapon(m,' '),0,209,21);
-    else if(m.sandbox||m.freeAim||m.id===5||m.id===7)text(weaponLabel(m.loadout,m.id===5||m.air,' '),0,209,21);
+    else if(m.sandbox||m.freeAim||m.id===5||m.id===7)text((m.sandbox?activeWeaponLabel:weaponLabel)(m.loadout,m.id===5||m.air,' '),0,209,21);
     tex.needsUpdate=true;
   };
 }

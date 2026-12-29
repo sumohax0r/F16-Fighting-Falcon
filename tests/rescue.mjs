@@ -7,6 +7,8 @@ import {beginRescue,stepRescue,loseRescue,rescueSurface,descentTime,cutHoldSecon
   ejectHoldSeconds,holdEject,resetEject} from '../dist/rescue.js';
 import {ignitionSeconds,burnoutSeconds,seatSeconds,deploySeconds,maxDescentSeconds} from '../dist/rescue-limits.js';
 import {carrier} from '../dist/airfields.js';
+import {carrierFixtures} from '../dist/carrier-solids.js';
+import {tractorPositions} from '../dist/carrier-tractors.js';
 import {along} from '../dist/pass.js';
 import {createTerrain,ground,riverWater} from '../dist/terrain.js';
 import {damageScenery,resetScenery} from '../dist/settlements.js';
@@ -164,7 +166,16 @@ test('braking trades range for a softer landing, diving or turning into the grou
 
 test('carrier deck is dry, its island is unsafe and missing the deck means water',()=>{
   assert.deepEqual(rescueSurface(carrier.x,carrier.z,sea),{y:carrier.y,hazard:''});
-  assert.equal(rescueSurface(carrier.x+36,carrier.z,sea).hazard,'structure');
+  assert.equal(rescueSurface(carrier.x+36,carrier.z,sea).hazard,'');
+  assert.equal(rescueSurface(carrier.x+36+carrier.islandShift.x,carrier.z+carrier.islandShift.z,sea).hazard,'structure');
+  for(const [id,[x,z]] of tractorPositions.entries()){
+    const fitting=carrierFixtures.get(id);
+    assert.equal(rescueSurface(carrier.x+x,carrier.z+z,sea).hazard,'structure');
+    try{
+      fitting.broken=true;
+      assert.equal(rescueSurface(carrier.x+x,carrier.z+z,sea).hazard,'');
+    }finally{fitting.broken=false}
+  }
   assert.equal(rescueSurface(carrier.x-90,carrier.z,sea).hazard,'water');
   const deck=fly(pilot(45,sea,carrier.x,carrier.z+220));
   assert.equal(deck.status,'safe');

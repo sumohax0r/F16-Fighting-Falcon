@@ -6,6 +6,7 @@ import {damageScale} from './payload.js';
 import {droneScale} from './contact.js';
 import {airborne} from './airborne.js';
 import {waterImpacts} from './water-impact.js';
+import {novaEffects} from './nova-effects.js';
 import {gearY} from './airfields.js';
 
 const tau=Math.PI*2,side=[-1,1];
@@ -88,6 +89,48 @@ const black=0x11161c,graphite=0x303b47,steel=0x64717c,red=0xe23824,ivory=0xe7e0c
 function drone(){
   const batch=metalwork();
   const {hull,surface,panel,finish}=batch;
+  // Keep the large fittings first in one auxiliary index buffer. The scope
+  // can resolve these, but the fasteners and joint hardware need a flyby.
+  const trim=metalwork(),small=[];
+  const lip=0x9aa7af,gasket=0x1b252d,alloy=0x53616e,amber=0xf2bd58;
+  // A local chart maps a recessed fixture onto a curved skin. Profiles run
+  // from the gasket, across the rolled lip, to the inset face or lens.
+  function bezel(point,profile,n=20,shape=1){
+    trim.surface(steel,n,profile.length-1,(u,v,i,j)=>{
+      const [r,h,c]=profile[j];
+      return [...point(r*spow(Math.cos(tau*u),shape),r*spow(Math.sin(tau*u),shape),h),c];
+    });
+  }
+  function fastener(point,x,y,rx,ry,h){
+    bezel((a,b,lift)=>point(x+a*rx,y+b*ry,h+lift),
+      [[1,0,gasket],[.73,.005,steel],[.49,.006,lip],[.07,.005,graphite]],8);
+  }
+  function hatch(point,col,wide=false){
+    bezel(point,[[1,0,black],[.96,.006,gasket],[.92,.013,steel],[.84,.013,col],
+      [.8,.009,col],[.01,.009,col]],24,.36);
+    small.push(()=>{
+      for(const i of side)for(const j of side)fastener(point,i*.7,j*.7,wide?.038:.071,.075,.011);
+      for(const i of side){
+        trim.surface(gasket,3,3,(u,v,a,b)=>[
+          ...point((u-.5)*(wide?.22:.43),i*.535+.138*(v-.5),.013),
+          a===0||a===3||b===0||b===3?black:lip
+        ]);
+      }
+    });
+  }
+  // Interleaved heat shield and lift-off grille, with the leading edge of
+  // each blade catching light and the trailing edge falling into the slot.
+  function grille(point,count){
+    bezel(point,[[1,.002,gasket],[.965,.011,steel],[.89,.012,alloy],
+      [.86,.004,black],[.001,.004,black]],24,.28);
+    for(let i=0;i<count;i++){
+      trim.surface(graphite,3,4,(u,v,k,j)=>{
+        const lift=[.008,.021,.044,.006][k]*Math.min(1,j,4-j);
+        return [...point(.826*(2*(i+.04+.73*u)/count-1),1.65*(v-.5),.007+lift),
+          j===0||j===4?gasket:[graphite,steel,lip,black][k]];
+      });
+    }
+  }
   // A common skin for wings, rudders and stabilators. Each station defines
   // span, leading and trailing edges, centreline and half depth.
   function foil(s,stations,colors,fin=false){
@@ -132,6 +175,38 @@ function drone(){
         i===0||i===3?black:j===1?0x647383:graphite
       ]);
     }
+    // Tie each moving surface back to the spar with a forked fairing,
+    // a sliding actuator rod, and retaining plates along the hinge line.
+    function servo(q,k,width){
+      const pivot=(x,t,h)=>pt(q+x*width,t,k,h);
+      const fairing=[[.536,.23,.002],[.577,.77,.033],[.671,1,.073],
+        [.696,.95,.074],[.706,.93,.066],[.708,.81,.002]];
+      trim.surface(alloy,10,fairing.length-1,(u,v,i,j)=>{
+        const [t,w,h]=fairing[j];
+        return [...pivot(w*Math.cos(Math.PI*u),t,.004+h*Math.sin(Math.PI*u)),
+          j===3?steel:j>=4||!i||i===10?gasket:alloy];
+      });
+      small.push(()=>{
+        for(const a of side){
+          trim.surface(steel,4,4,(u,v,i,j)=>{
+            const t=[.691,.714,.762,.781,.836][j];
+            return [...pivot(a*(.48+.32*u),t,.004+Math.sin(Math.PI*u)*[.035,.05,.061,.034,0][j]),
+              !i||i===4?gasket:j===2?lip:alloy];
+          });
+          fastener(pivot,a*.824,.65,.123,.004,.04);
+        }
+        trim.surface(steel,10,5,(u,v,i,j)=>[
+          ...pivot(Math.cos(tau*u)*[.32,.32,.19,.19,.32,.32][j],
+            [.698,.729,.731,.806,.808,.841][j],
+            .051-.035*v+.013*Math.sin(tau*u)),
+          [alloy,gasket,lip,lip,gasket,steel][j]
+        ]);
+      });
+    }
+    const cover=(k,q,t,w,h)=>(x,y,lift)=>pt(q+w*x,t+h*y,k,.011+lift);
+    // Spanwise tracks follow the existing skin between the two hinge cuts.
+    const inlay=(color,k,a,b,t,w,h=.011)=>trim.surface(color,6,1,(u,v)=>
+      pt(mix(a,b,u),t+(v-.5)*w,k,h));
     if(fin){
       for(const q of [.55,1.38,2.244])hinge(q,1);
       for(const k of side){
@@ -148,6 +223,18 @@ function drone(){
       mark(1.8,2.17,.5,.522);mark(1.8,2.17,.561,.583);
       for(const y of [1.8,2.115])mark(y,y+.055,.522,.561);
       mark(2.115,2.17,.611,.696);mark(1.8,2.115,.625,.648,.672,.696);
+      // Dielectric tip, rudder service hatch and a segmented formation
+      // light on the outboard face below the serial.
+      for(const k of side){
+        hatch(cover(k,.725,.481,.26,.069),0x384857);
+        grille(cover(k,1.067,.647,.285,.046),7);
+        inlay(gasket,k,2.59,3.067,.285,.081);
+        inlay(0xf48b44,k,2.625,3.037,.285,.039,.017);
+      }
+      hatch(cover(1,2.823,.902,.16,.062),0x682620);
+      inlay(black,1,1.465,1.708,.576,.201);
+      for(let i=0;i<5;i++)inlay(0xb7c8ad,1,1.491,1.673,.507+.034*i,.027,.018);
+      for(const q of [.55,1.38,2.244])servo(q,-1,.072);
     }else if(stations.length>5){
       for(const q of [2.47,3.72,5.49,6.68,7.28])hinge(q,-1,.058);
       // Recessed fuel caps. Convert the circular perimeter back to local
@@ -176,6 +263,49 @@ function drone(){
         });
       }
       for(const k of side){
+        // Squared service doors and a pair of dark slat joints. Tiny
+        // sacrificial strips stop short of the red wingtip panels.
+        for(const [a,b] of [[2.16,3.39],[3.45,5.716],[6.454,7.418]]){
+          inlay(gasket,k,a,b,.105,.008);
+          inlay(steel,k,a,b,.112,.004);
+          inlay(gasket,k,a,b,.705,.006);
+        }
+        for(const [q,w] of [[4.218,.29],[5.147,.214],[5.743,.121],[6.964,.171]]){
+          hatch(cover(k,q,.86,w,.059),k<0?0x374553:0x3c4957,true);
+        }
+        grille(cover(k,2.575,.375,.211,.044),9);
+        hatch(cover(k,5.48,.419,.196,.064),alloy);
+        hatch(cover(k,6.56,.432,.267,.095),0x80271f);
+        // A contrasting walkway around the inboard wing with breakaway
+        // corners and a directional row of caution chevrons.
+        if(k>0){
+          for(const t of [.432,.672])inlay(0x9ba3a6,k,2.317,5.278,t,.008);
+          for(const q of [2.317,5.278]){
+            trim.surface(0x9ba3a6,1,5,(u,v)=>pt(q+.018*u,.428+.248*v,k,.014));
+          }
+          for(let i=0;i<3;i++)for(const a of side)trim.surface(amber,2,2,(u,v)=>
+            pt(3.328+a*.153*v,.634-.045*i-.032*v+.013*u,k,.017));
+        }
+        small.push(()=>{
+          // Segmented leading-edge shoes and their countersunk screws.
+          for(const q of [2.437,3.15,3.862,4.575,5.288,5.81,6.272,6.915,7.33]){
+            const shoe=cover(k,q,.094,.024,.059);
+            trim.surface(gasket,2,5,(u,v)=>shoe(2*u-1,2*v-1,.001));
+            for(const t of [-.65,.57])fastener(shoe,0,t,.66,.072,.004);
+          }
+          for(const q of [2.53,3.86,4.81]){
+            const rim=cover(k,q+.195,.5545,.195,.0855);
+            for(const a of side)for(const b of side)fastener(rim,a*.756,b*.805,.066,.037,.008);
+          }
+          if(k===1)for(const q of [3.06,4.58]){
+            const [,a,b]=at(q),z=mix(a,b,.414);
+            const cap=(x,y,h)=>{
+              const [,front,back]=at(q+x);
+              return pt(q+x,(z+y-front)/(back-front),k,h+.022);
+            };
+            for(let i=0;i<8;i++)fastener(cap,.142*Math.cos(tau*i/8),.142*Math.sin(tau*i/8),.011,.011,0);
+          }
+        });
         strip(red,k,2.25,3.4,.231,.278,.328,.392);
         strip(red,k,3.4,5.66,.328,.392,.212,.279);
         strip(ivory,k,5.82,5.913,.219,.612);
@@ -186,7 +316,18 @@ function drone(){
           for(const d of [.06,.292])strip(steel,k,q+d,q+d+.043,.493,.513,.493,.513,.022);
         }
       }
-    }else for(const q of [2.22,2.95,3.55])hinge(q,-1);
+      for(const q of [2.47,3.72,5.49,6.68,7.28])servo(q,1,.084);
+    }else{
+      for(const q of [2.22,2.95,3.55]){
+        hinge(q,-1);servo(q,1,.073);
+      }
+      for(const k of side){
+        hatch(cover(k,2.503,.341,.311,.108),0x384655);
+        hatch(cover(k,3.538,.387,.146,.121),0x722822);
+        inlay(gasket,k,2.021,3.295,.63,.014);
+        inlay(steel,k,2.027,3.289,.644,.007);
+      }
+    }
   }
   // Recess the skin at each frame. The same interpolated section is used
   // for the inspection plates, so they stay flush around the chines.
@@ -212,6 +353,56 @@ function drone(){
       else if(k<n*.125&&z>-.6)pt[3]=0x424d58;
       return pt;
     });
+    for(const s of x?[Math.sign(x)]:side){
+      const patch=(z,u,w,r)=>(a,b,h)=>sample(z+w*a,s*(u+r*b),.01+h).slice(0,3);
+      if(!x){
+        // A pair of flush tracking cameras in the radome, looking out
+        // through blue glass set behind a stepped black retaining ring.
+        const window=patch(-6.077,.222,.185,.057);
+        bezel(window,[[1,.001,gasket],[.943,.017,steel],[.867,.019,lip],[.816,.014,black],
+          [.694,.01,black],[.65,.017,0x296576],[.53,.024,0x123845],[.43,.031,0x0b1926],
+          [.23,.035,0x1f4454],[.002,.036,black]],32);
+        bezel((a,b,h)=>window(a*.102-.32,b*.142-.298,h+.031),[[1,0,0x326774],[.1,.004,0xa6d3d5]],10);
+        hatch(patch(-4.008,.19,.281,.044),0x465462);
+        grille(patch(-3.07,.143,.328,.031),6);
+        hatch(patch(-1.632,.068,.367,.027),alloy);
+        // Match the spine bays and overlapping exhaust slats on the belly.
+        for(const t of [.061,.447]){
+          hatch(patch(-.234,t,.484,.032),0x36424d,true);
+          hatch(patch(1.379,t,.581,.036),0x3c4954,true);
+          grille(patch(2.919,t,.509,.031),8);
+          hatch(patch(4.189,t,.317,.038),0x485862);
+        }
+        const warning=patch(-4.807,.332,.238,.047);
+        for(const [w,h,c] of [[1,.001,black],[.865,.003,amber],[.538,.006,graphite]]){
+          trim.surface(c,5,3,(u,v)=>warning((2*u-1)*(.04+.96*v)*w,(v*1.5-1)*w,h));
+        }
+        small.push(()=>{
+          for(const z of [-5.439,-4.455,-3.592])for(const t of [.167,.215,.263,.311,.359]){
+            fastener(patch(z,t,.017,.004),0,0,1,1,0);
+          }
+          for(const z of [-1.019,.692,2.024,3.78]){
+            for(const t of [.031,.063,.097,.404,.436,.468])fastener(patch(z,t,.019,.0027),0,0,1,1,0);
+          }
+        });
+      }else{
+        hatch(patch(-1.868,.139,.283,.043),0x384654);
+        grille(patch(-.553,.097,.551,.037),10);
+        hatch(patch(1.538,.094,.588,.032),0x36434f,true);
+        hatch(patch(2.989,.064,.284,.038),alloy);
+        grille(patch(4.203,.071,.274,.044),6);
+        hatch(patch(-.511,.397,.486,.039),alloy,true);
+        grille(patch(3.047,.375,.359,.041),7);
+        hatch(patch(4.187,.334,.243,.046),0x363c43);
+        small.push(()=>{
+          for(const z of [-2.789,-1.373,.26,2.471,3.514,4.604]){
+            for(const u of [.062,.095,.126,.344,.375,.406,.438]){
+              fastener(patch(z,u,.019,.004),0,0,1,1,.002);
+            }
+          }
+        });
+      }
+    }
     return (s,col,z,end,u,w,h,steps=6)=>{
       surface(col,steps,2,(a,b)=>{
         const pt=sample(mix(z,end,b),s*(u+(a-.5)*w),h);
@@ -254,6 +445,22 @@ function drone(){
       0x152735,0x254657,0x182b38,0x0c151b][k];
     return [w*spow(Math.sin(tau*u),.86),y+h*spow(Math.cos(tau*u),.86),z,tint];
   });
+  // Metal bows seat over the sensor glazing. The sill follows the glass
+  // stations so the narrow strip stays tangent along the changing section.
+  for(const s of side){
+    const glass=(j,t,r)=>{
+      const [z,y,w,h]=blister[j];
+      return [s*(w+r)*spow(Math.sin(t),.86),y+(h+r)*spow(Math.cos(t),.86),z];
+    };
+    trim.surface(gasket,5,blister.length-1,(u,v,i,j)=>[
+      ...glass(j,.604+.177*u,[.002,.012,.013,.018,.008,.003][i]),
+      [black,gasket,lip,alloy,gasket,black][i]
+    ]);
+    for(const j of [4,9])trim.surface(steel,12,3,(u,v,i,k)=>{
+      const a=glass(j,.785*u,.016),b=glass(j+1,.785*u,.016);
+      return [...a.map((x,i)=>mix(x,b[i],v)),[black,steel,alloy,gasket][k]];
+    });
+  }
   plate(1,red,-5.733,-5.603,.5,1,.008,40);
   hull(0x212b33,0,[[-2.369,.84,.116,.059],[-.92,.855,.201,.124,.61],
     [-.36,.854,.206,.149,.58,steel],[-.294,.854,.211,.151,.58],
@@ -305,6 +512,16 @@ function drone(){
       hull(graphite,a,[[-2.975,-.232,.009,.244,.4,steel],[-2.927,-.232,.016,.255,.5],
         [-2.675,-.232,.011,.227,.5,black]],8);
     }
+    // Swept first-stage blades catch light behind the fixed guide vanes.
+    small.push(()=>{
+      trim.hull(steel,intake,[[-2.841,-.232,.003,.003,1,lip],
+        [-2.804,-.232,.069,.067],[-2.694,-.232,.084,.083,1,graphite]],20);
+      for(let i=0;i<18;i++)trim.surface(alloy,3,3,(u,v,j)=>{
+        const t=tau*(i+.86*u+.95*v*v)/18,r=.072+.132*v;
+        return [intake+r*Math.sin(t),-.232+r*Math.cos(t),-2.712-.048*u+.014*v,
+          [black,graphite,steel,0x29323b][j]];
+      });
+    });
     // Shallow louvres inset into the dorsal service panel.
     const deck=z=>.661+.0031*(z-.409);
     const deckPt=(u,z,h)=>[x+u,deck(z)-.32*u*u+h,z];
@@ -337,6 +554,32 @@ function drone(){
       [5.421,.376,black],[5.419,.001,black]]);
     for(let j=0;j<16;j++){
       const leaf=(u,r,z)=>polar((j+u)/16,r,z);
+      // Layered shroud band clamps, recessed pivot bearings, and a
+      // ribbed ceramic liner just inside the hot lip of the nozzle.
+      trim.surface(alloy,5,4,(u,v,i,k)=>[
+        ...leaf(.047+.906*u,[.603,.611,.607,.601,.595][k],
+          [4.873,4.901,4.931,5.013,5.042][k]),
+        i===0||i===5?gasket:[steel,0x999690,j%2?0x726c64:0x646067,0x514f55,black][k]
+      ]);
+      small.push(()=>{
+        trim.surface(graphite,6,5,(u,v,i,k)=>[
+          ...leaf(.01+.98*u,[.378,.383,.392,.401,.418,.424][k]-(i===1||i===5?.009:0),
+            [5.532,5.611,5.632,5.723,5.817,5.889][k]),
+          !i||i===6?black:[0x36282a,0x80675c,0x392f31,0x514340,0x756055,0xb09a89][k]
+        ]);
+        const bearing=(a,b,h)=>leaf(.5+a*.199,.631+h,5.219+b*.046);
+        bezel(bearing,[[1,-.012,graphite],[.91,.002,steel],[.75,.006,lip],
+          [.61,.002,black],[.45,.006,alloy],[.01,.008,steel]],12);
+        for(const k of side){
+          fastener((a,b,h)=>leaf(.5+.31*k+.072*a,.604+h,4.95+.016*b),0,0,1,1,.003);
+          // Heat scales lap over the edge of the next leaf.
+          trim.surface(steel,2,4,(u,v,i,t)=>[
+            ...leaf(.5+k*(.324+.157*u),[.594,.583,.531,.502,.477][t]+(i===1?.008:0),
+              [5.277,5.363,5.614,5.748,5.867][t]),
+            [0x484248,0x948172,0x302a2c][i]
+          ]);
+        }
+      });
       surface(steel,4,5,(u,v,i,h)=>{
         const edge=i===0||i===4;
         const r=[.58,.597,.591,.499,.478,.452][h]-(edge?.01:0);
@@ -368,9 +611,11 @@ function drone(){
       return [s*1.374+r*Math.cos(tau*u),-.057+r*Math.sin(tau*u),5.513-v*.026,tint];
     });
   }
-  const jet=finish('Kestrel range drone');
-  jet.userData.coldCount=coldCount;
-  return jet;
+  const target=finish('Kestrel range drone'),scopeCount=trim.count;
+  target.userData.coldCount=coldCount;
+  for(const add of small)add();
+  const detail=trim.finish('Kestrel service panels and fittings');
+  return {target,detail,scopeCount};
 }
 
 // One retractable assembly for the two main wheels and the nose wheel.
@@ -416,10 +661,47 @@ function undercarriage(){
   return finish('Kestrel landing gear');
 }
 
-export function rocketModel(){
+// Rounds share immutable geometry, even between the pursuit and story pools.
+// Swap only the geometry so a replay keeps the same pose, layers and wake.
+const rocketShapes=[];
+function rocketShape(distance){
+  const level=distance<32?0:distance<135?1:2;
+  return rocketShapes[level]??=level===2?distantRocket():buildRocket(level===0);
+}
+export function rocketGeometry(distance){
+  return rocketShape(distance).geometry;
+}
+export function rocketModel(distance=0){
+  return rocketShape(distance).clone();
+}
+
+function distantRocket(){
+  // Below two pixels across, keep the hot throat, bands and swept planform.
+  const {hull,panel,finish}=metalwork();
+  hull(0xd9dcd7,0,[[-1.73,0],[-1.536,.069],[-1.237,.094],[-1.205,.097,graphite],
+    [-1.174,.098],[-1.022,.098],[-.982,.098,0xf2aa34],[-.941,.098],[-.172,.098],[.584,.098],
+    [.621,.098,0x9f3929],[.658,.098],[1.32,.098],[1.39,.101,steel],[1.61,.09,graphite],
+    [1.61,.072,0xff893b],[1.566,0,0xffdb80]].map(([z,r,c])=>[z,0,r,r,1,c]),10);
+  for(let i=0;i<4;i++){
+    const a=(i+.5)*Math.PI/2,s=Math.sin(a),c=Math.cos(a);
+    // Closed tips and trailing edges keep the cross visible from astern.
+    function fin(tint,front,back,span,lead,trail){
+      const pt=(r,z,w)=>[r*s+w*c,r*c-w*s,z];
+      const corners=w=>[pt(.085,front,3*w),pt(span,lead,w),pt(span,trail,w),pt(.085,back,3*w)];
+      const left=corners(-.003),right=corners(.003);
+      panel(tint,...left);panel(tint,...right);
+      for(let j=0;j<3;j++)panel(tint,left[j],left[j+1],right[j+1],right[j]);
+    }
+    fin(steel,-.81,-.485,.224,-.582,-.491);
+    fin(graphite,.914,1.445,.32,1.262,1.422);
+  }
+  return finish('Training rocket');
+}
+
+function buildRocket(close){
   const {hull,surface,panel,finish}=metalwork();
   const ceramic=0xe0e2dc,alloy=0xa1aaad,amber=0xf2aa34,oxide=0x9f3929;
-  const n=20;
+  const n=close?48:20;
   // Adjacent profiles share a rim so the colored collars sit flush.
   function shell(color,...rings){
     hull(color,0,rings.map(([z,r,c])=>[z,0,r,r,1,c]),n);
@@ -431,7 +713,11 @@ export function rocketModel(){
   cap(steel,-1.73,.008);
   shell(ceramic,[-1.73,.008,alloy],[-1.696,.027],[-1.62,.052],[-1.536,.069],
     [-1.421,.083],[-1.29,.092],[-1.237,.094,0xbfc5c4]);
-  shell(black,[-1.237,.094],[-1.229,.096],[-1.187,.097]);
+  if(close){
+    // Rolled retaining ring and dark rubber seal behind the ceramic nose.
+    shell(steel,[-1.237,.094],[-1.233,.096,alloy],[-1.226,.096],[-1.224,.095,black],
+      [-1.217,.095],[-1.213,.097,alloy],[-1.199,.097],[-1.195,.096,black],[-1.187,.097]);
+  }else shell(black,[-1.237,.094],[-1.229,.096],[-1.187,.097]);
   shell(alloy,[-1.187,.097],[-1.174,.098]);
   shell(ceramic,[-1.174,.098],[-1.022,.098]);
   shell(amber,[-1.022,.098],[-.941,.098]);
@@ -445,11 +731,62 @@ export function rocketModel(){
   shell(oxide,[.691,.098],[.71,.098]);
   shell(0xcaced0,[.71,.098],[.866,.098],[1.32,.098,alloy]);
   shell(graphite,[1.32,.098],[1.332,.101,steel],[1.39,.101],[1.449,.091,black]);
+  if(close){
+    // The two cable covers tuck into the case between the blades and
+    // the stencils. The centre coupling interrupts both runs.
+    const cover=[[-.107,.096,graphite],[-.085,.101,steel],[-.048,.104,alloy],
+      [.048,.104,alloy],[.085,.101,steel],[.107,.096,graphite]];
+    for(const a of [.435,Math.PI+.435]){
+      for(const [start,end] of [[-.887,-.174],[-.105,1.312]]){
+        const rows=[[start,.01],[start+.038,1],[end-.041,1],[end,.01]];
+        surface(steel,cover.length-1,3,(u,v,k,j)=>{
+          const [offset,r,tint]=cover[k],[z,t]=rows[j];
+          const radius=.096+(r-.096)*t;
+          return [radius*Math.sin(a+offset*t),radius*Math.cos(a+offset*t),z,tint];
+        });
+      }
+      for(const z of [-.765,-.28,.018,.49,.905,1.242]){
+        const rows=[[-.011,0],[-.008,.003],[.008,.003],[.011,0]];
+        surface(steel,cover.length-1,3,(u,v,k,j)=>{
+          const [offset,r]=cover[k],[dz,lift]=rows[j];
+          const radius=r+lift-.0007;
+          return [radius*Math.sin(a+offset*1.14),radius*Math.cos(a+offset*1.14),z+dz,j===1||j===2?steel:graphite];
+        });
+      }
+    }
+    // Socket heads seated in the two raised bands, clear of the fin roots.
+    const socket=[[.1,.011,graphite],[.103,.01,steel],[.104,.008,alloy],
+      [.104,.005,alloy],[.102,.004,black],[.102,0,black]];
+    for(const z of [-.139,1.358])for(let i=0;i<8;i++){
+      const a=tau*(i+.5)/8,s=Math.sin(a),c=Math.cos(a);
+      surface(steel,8,socket.length-1,(u,v,k,j)=>{
+        const [r,w,tint]=socket[j],offset=w*Math.sin(tau*u);
+        return [s*r+c*offset,c*r-s*offset,z+w*Math.cos(tau*u),tint];
+      });
+    }
+  }
   // Burnished nozzle, raised lip and recessed hot core.
-  shell(0x746157,[1.449,.091],[1.46,.094,alloy],[1.496,.094],[1.52,.085,graphite],
-    [1.59,.088],[1.596,.09,alloy],[1.61,.09,steel]);
-  shell(0x403533,[1.61,.09],[1.61,.079],[1.593,.074,0xff893b],[1.566,.067,0xffdb80]);
-  cap(0xffdb80,1.566,.067);
+  if(close){
+    // Heat staining around the weld and scalloped outer nozzle stiffeners.
+    // The weapon camera looks directly into this recess.
+    shell(0x746157,[1.449,.091],[1.46,.094,alloy],[1.484,.094],[1.487,.095,0xb89472],
+      [1.492,.095,0x887469],[1.496,.094,0x595264],[1.52,.085,graphite]);
+    const ribs=[[1.52,.085,0,graphite],[1.528,.085,.004,steel],[1.581,.087,.004,0xb89472],
+      [1.59,.088,0,steel],[1.596,.09,0,alloy],[1.61,.09,0,steel]];
+    surface(steel,n,ribs.length-1,(u,v,i,j)=>{
+      const [z,r,lift,tint]=ribs[j],ridge=i%3!==0;
+      const radius=r+(ridge?lift:0);
+      return [radius*Math.sin(tau*u),radius*Math.cos(tau*u),z,ridge||!lift?tint:graphite];
+    });
+    shell(0x403533,[1.61,.09],[1.61,.082,0x978b82],[1.608,.079],[1.599,.076,black],
+      [1.593,.074,0xff893b],[1.566,.067,0xffdb80],[1.558,.051,0xffae4f],[1.551,.045,0xffedba]);
+    cap(0xffedba,1.551,.045);
+  }else{
+    shell(0x746157,[1.449,.091],[1.46,.094,alloy],[1.496,.094],[1.52,.085,graphite],
+      [1.59,.088],[1.596,.09,alloy],[1.61,.09,steel]);
+    shell(0x403533,[1.61,.09],[1.61,.079],[1.593,.074,0xff893b],[1.566,.067,0xffdb80]);
+    cap(0xffdb80,1.566,.067);
+  }
 
   // Two rail shoes with a flared sole, a neck and a retaining flange.
   // Both mounting pads bury their bottom edges in the cylindrical skin.
@@ -469,23 +806,37 @@ export function rocketModel(){
     const pt=(r,z,w=0)=>[r*s+w*c,r*c-w*s,z];
     // Swept blades have a ground leading edge, taper and painted tip.
     function blade(rows,paints){
-      const chord=[[0,.13],[.14,.86],[.42,1],[.86,.6],[1,.12]];
+      const chord=close?[[0,.13],[.032,.39],[.06,.55],[.14,.86],[.42,1],[.73,.785],
+        [.86,.6],[.92,.46],[.956,.32],[1,.12]]:[[0,.13],[.14,.86],[.42,1],[.86,.6],[1,.12]];
+      const last=chord.length-1;
       function edge(j,k,h){
         const [r,front,back,w]=rows[j],[u,t]=chord[k];
         return pt(r,mix(front,back,u),w*t*h);
       }
       for(let j=0;j<rows.length-1;j++){
-        for(const h of side)surface(paints[j],4,1,(u,v,k)=>
-          [...edge(j+v,k,h),k===0?alloy:paints[j]]);
-        for(const k of [0,4])panel(k?graphite:alloy,edge(j,k,-1),edge(j,k,1),
+        for(const h of side)surface(paints[j],last,1,(u,v,k)=>
+          [...edge(j+v,k,h),k===0||close&&k===1?alloy:close&&k===last-1?graphite:paints[j]]);
+        for(const k of [0,last])panel(k?graphite:alloy,edge(j,k,-1),edge(j,k,1),
           edge(j+1,k,1),edge(j+1,k,-1));
       }
-      surface(steel,4,1,(u,v,k)=>edge(rows.length-1,k,2*v-1));
+      surface(steel,last,1,(u,v,k)=>edge(rows.length-1,k,2*v-1));
     }
     blade([[.096,-.81,-.485,.009],[.12,-.77,-.486,.008],[.194,-.636,-.489,.005],
       [.219,-.591,-.49,.004],[.224,-.582,-.491,.003]],[graphite,steel,amber,graphite]);
     blade([[.096,.914,1.445,.012],[.132,.968,1.441,.01],[.267,1.174,1.428,.006],
       [.295,1.217,1.425,.005],[.32,1.262,1.422,.003]],[steel,graphite,ceramic,oxide]);
+    if(close){
+      // A knurled rolleron and a concentric bearing on each side of the
+      // aft fins. Its rim disappears into the taper on the inboard side.
+      const wheel=[[.038,.002,graphite],[.038,.007,steel],[.034,.009,alloy],
+        [.03,.009,steel],[.027,.008,graphite],[.015,.008,black],[.013,.011,alloy],
+        [.008,.011,steel],[.006,.012,graphite],[0,.012,black]];
+      for(const h of side)surface(steel,24,wheel.length-1,(u,v,k,j)=>{
+        const [r,w,tint]=wheel[j],angle=tau*u;
+        const rib=j>0&&j<4&&k%2;
+        return [...pt(.266+r*Math.cos(angle),1.37+r*Math.sin(angle),h*(w+(rib?.0015:0))),rib?alloy:tint];
+      });
+    }
 
     // Tapered actuator housings at the base of each blade.
     for(const [front,back] of [[-.846,-.453],[.864,1.478]]){
@@ -1205,7 +1556,7 @@ function breakup(parent,fire,glow,uniforms,nearPuff,nearGlow){
 
 // Near rocket motors briefly share the player depth pass. Everything else
 // remains in the landscape so terrain and weather can hide a distant contact.
-export function pursuit(landscape,planeScene){
+export function pursuit(landscape,planeScene,volume){
   const uniform={clock:{value:0},eddy:{value:vaporMap()},lightTint:{value:new T.Color()}};
   const plume=billows(landscape,728,uniform,false);
   const flare=billows(landscape,624,uniform,true);
@@ -1214,28 +1565,48 @@ export function pursuit(landscape,planeScene){
   const smoke=ribbons(landscape,uniform),closeSmoke=ribbons(planeScene,uniform,true);
   const batches=[plume,flare,nearby,nearPuff,smoke,closeSmoke];
   const explosion=breakup(landscape,plume,flare,uniform,nearPuff,nearby);
-  const target=drone(),missile=rocketModel();
-  target.visible=false;landscape.add(target);
-  const tracks=[];
-  for(const s of side){
-    tracks.push(stream(0,V(s*1.374,-.057,6.01),s*6.65));
-    tracks.push(stream(1,V(s*7.643,.592,5.538),s*12.74));
+  const prototype=drone(),missile=rocketModel(Infinity);
+  // Independent draw ranges for the cold engine and scope LOD, sharing
+  // every vertex and material with the first contact. No second airframe
+  // or wake is allocated until an additional aircraft is actually present.
+  function sharedShell(mesh){
+    const shell=mesh.clone(false),g=mesh.geometry,copy=new T.BufferGeometry();
+    for(const key in g.attributes)copy.setAttribute(key,g.attributes[key]);
+    copy.setIndex(g.index);copy.boundingSphere=g.boundingSphere;
+    shell.geometry=copy;
+    return shell;
+  }
+  function createTarget(index){
+    const target=index?sharedShell(prototype.target):prototype.target;
+    const detail=index?sharedShell(prototype.detail):prototype.detail;
+    const tracks=[];
+    for(const s of side){
+      tracks.push(stream(0,V(s*1.374,-.057,6.01),s*6.65+index*11));
+      tracks.push(stream(1,V(s*7.643,.592,5.538),s*12.74+index*11));
+    }
+    target.visible=false;landscape.add(target);
+    return {target,detail,tracks,id:null,gear:null};
+  }
+  const craft=[createTarget(0)];
+  function clearTracks(rig){
+    for(const trace of rig.tracks){trace.nodes.length=0;trace.run=0}
   }
   const flights=new Map(),standard=[],pod=[];
   const pools=new Map(['missileSprint','missileCruise','missileLite','missileHeavy','rocketPod'].map(id=>[id,id==='rocketPod'?pod:[]]));
   const p=V(),tail=V(),aim=V();
-  let owner=null,previous=-1,counter=0,gear;
+  let owner=null,previous=-1,counter=0,nova;
   function recycle(entry){
     entry.model.visible=false;
     entry.pool.push(entry.model);
   }
   function reset(){
-    explosion.reset();target.visible=false;
+    explosion.reset();nova?.reset();
+    for(const rig of craft){
+      rig.target.visible=false;rig.id=null;
+      clearTracks(rig);
+    }
     for(const entry of flights.values())recycle(entry);
     flights.clear();
-    for(const trace of tracks){
-      trace.nodes.length=0;trace.run=0;
-    }
     counter=0;
     for(const layer of batches){layer.begin();layer.end()}
   }
@@ -1245,22 +1616,35 @@ export function pursuit(landscape,planeScene){
       smoke.write(trace,time,cam,false);closeSmoke.write(trace,time,cam,true);
     }
   }
-  function updateTarget(m,time,cam,observer){
-    const pos=m.sandbox?m.foe?.pos:m.target;
+  function updateTarget(rig,m,time,cam,observer,jet){
+    const {target,detail,tracks}=rig;
+    const pos=m.sandbox?jet?.pos:m.target;
     target.visible=!!pos&&(m.sandbox||!m.blast&&!m.hit);
     if(!target.visible)return;
-    if(m.sandbox&&target.position.distanceToSquared(pos)>600*600){
-      for(const trace of tracks){trace.nodes.length=0;trace.run=0}
-    }
+    if(m.sandbox&&target.position.distanceToSquared(pos)>600*600)clearTracks(rig);
     target.position.copy(pos);
-    if(m.rotation)target.quaternion.copy(m.rotation);
+    const rotation=jet?.rot||m.rotation;
+    if(rotation)target.quaternion.copy(rotation);
     else target.rotation.set(0,Math.PI*.5-.34*Math.cos(.046*time),.27*Math.sin(.046*time),'YXZ');
-    const d=cam.position.distanceTo(target.position);
-    const jet=m.sandbox?m.foe:null,phase=jet?.servicePhase;
+    const d=cam.position.distanceTo(target.position),phase=jet?.servicePhase;
     const extension=fade(0,1,jet?.gear||0);
     const scale=mix(droneScale(m.id===5&&observer?observer.distanceTo(pos):d),1,extension);
     target.scale.setScalar(scale);
-    if(extension>0&&!gear){gear=undercarriage();target.add(gear)}
+    // The main view and scope share this scene. Use apparent size in
+    // the main lens, keeping only large fittings on a locked distant jet.
+    const span=d*2*Math.tan((cam.fov??52)*Math.PI/360)/((cam.zoom||1)*scale);
+    detail.visible=span<179||!!m.sensor&&target.position.distanceToSquared(m.sensor)<32**2;
+    if(detail.visible){
+      if(!detail.parent)target.add(detail);
+      // Layer 1 belongs to the sensor camera. Avoid paying for the
+      // sight's magnified contacts again in the distant main view.
+      detail.layers.set(span<179?0:1);
+      detail.geometry.setDrawRange(0,span<74?detail.geometry.index.count:prototype.scopeCount);
+    }
+    let gear=rig.gear;
+    if(extension>0&&!gear){
+      gear=rig.gear=undercarriage();target.add(gear);
+    }
     if(gear){
       gear.visible=extension>0;
       gear.position.y=.93*(1-extension);
@@ -1269,7 +1653,7 @@ export function pursuit(landscape,planeScene){
     const parked=phase==='refuel',cold=parked||jet?.fuel===0;
     target.geometry.setDrawRange(0,cold?target.userData.coldCount:target.geometry.index.count);
     if(parked){
-      for(const trace of tracks)trace.nodes.length=0;
+      clearTracks(rig);
       return;
     }
     const power=cold?0:phase==='approach'?.12:phase==='launch'?fade(0,12,jet.speed):
@@ -1336,6 +1720,7 @@ export function pursuit(landscape,planeScene){
       entry.active=true;
       const {model,wake,exhaust}=entry;
       const d=cam.position.distanceTo(rocket.pos);
+      if(pool===standard)model.geometry=rocketGeometry(d);
       const close=d<Math.max(13,cam.near*(inbound?1.6:1)+5);
       const layer=close?nearby:flare,scene=close?planeScene:landscape;
       if(inbound)model.layers.enable(inboundLayer);
@@ -1379,7 +1764,7 @@ export function pursuit(landscape,planeScene){
     }
   }
   return (f,m,dt,cam,w)=>{
-    if(!m||!m.storyFlight&&!m.sandbox&&!m.incoming&&!m.rockets?.length&&!m.manualShots?.length&&!m.impacts?.length&&![3,5,7,9,10,11].includes(m.id)){
+    if(!m||!m.storyFlight&&!m.sandbox&&!m.incoming&&!m.rockets?.length&&!m.manualShots?.length&&!m.impacts?.length&&!m.novaBlasts?.length&&![3,5,7,9,10,11].includes(m.id)){
       if(owner){reset();owner=null}
       return;
     }
@@ -1392,10 +1777,40 @@ export function pursuit(landscape,planeScene){
     c.r+=.443+.19*w.sunlight.r;c.g+=.445+.197*w.sunlight.g;c.b+=.453+.206*w.sunlight.b;
     for(const layer of batches)layer.begin();
     if(m.storyFlight||m.id===2||m.id===6||m.id===7||m.id>=9||m.id===0&&!m.sandbox){
-      target.visible=false;
+      for(const rig of craft)rig.target.visible=false;
     }else{
-      updateTarget(m,time,cam,f.pos);
-      for(const trace of tracks)track(trace,time,cam);
+      const jets=m.sandbox&&m.foes;
+      if(jets){
+        // The selected enemy moves to the front of the list. Keep each
+        // physical airframe and its trails assigned to the same pilot.
+        for(const rig of craft){
+          rig.target.visible=false;
+          if(rig.id!=null&&!jets.some(j=>j.id===rig.id))rig.id=null;
+        }
+        for(const jet of jets){
+          let rig=craft.find(slot=>slot.id===jet.id);
+          if(!rig){
+            rig=craft.find(slot=>slot.id==null);
+            if(!rig){rig=createTarget(craft.length);craft.push(rig)}
+            clearTracks(rig);rig.id=jet.id;
+          }
+          updateTarget(rig,m,time,cam,f.pos,jet);
+        }
+      }else{
+        // A pilot may disable the second enemy in the middle of a sortie.
+        // Do not join the old lead's wake to the new single contact.
+        if(craft[0].id!=null){
+          if(craft[0].id!==m.foe?.id)clearTracks(craft[0]);
+          craft[0].id=null;
+        }
+        for(let i=1;i<craft.length;i++){
+          const wing=craft[i];
+          wing.target.visible=false;
+          if(wing.id!=null){clearTracks(wing);wing.id=null}
+        }
+        updateTarget(craft[0],m,time,cam,f.pos,m.sandbox?m.foe:null);
+      }
+      for(const rig of craft)for(const trace of rig.tracks)track(trace,time,cam);
     }
     updateRockets(m,time,cam);
     // A self-destruct has a single brief flash, no aircraft debris.
@@ -1412,6 +1827,8 @@ export function pursuit(landscape,planeScene){
       }
     }
     explosion.draw(m,time,cam,f.ground,w);
+    if(m.novaBlasts?.length&&!nova)nova=novaEffects(landscape,volume,uniform.eddy,flare);
+    nova?.draw(m.novaBlasts,time,cam,f.ground,w);
     for(const layer of batches)layer.end();
     return nearPuff.visible||!!(m.incoming?.hostile&&nearby.visible);
   };

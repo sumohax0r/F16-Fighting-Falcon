@@ -92,3 +92,200 @@ function waves(ctx,x,y,s,mid,tip){
   }
   ctx.restore();
 }
+
+// A fine keyline keeps safety stencils readable where decorative paint
+// crosses a letter. The service grey scheme uses its low-visibility ink.
+export function stencil(label,scheme){
+  if(scheme.id==='stock')return label;
+  return (text,x,y,h,color,width,rotation)=>{
+    const d=Math.min(.009,h*.119);
+    for(const [dx,dy] of [[-d,0],[d,0],[0,-d],[0,d]]){
+      label(text,x+dx,y+dy,h,'#19222d',width,rotation);
+    }
+    label(text,x,y,h,'#edece5',width,rotation);
+  };
+}
+
+// The paint, bump and roughness response all read the same texels. Pair
+// each cut with a narrow bright return so it catches raking light.
+function fasteners({ctx},points,r=.009){
+  for(const [offset,radius,color] of [[.003,r,'rgba(255,250,235,.68)'],[0,r*.87,'rgba(29,38,42,.72)']]){
+    ctx.beginPath();
+    for(const [x,y] of points){
+      ctx.moveTo(x+offset+radius,y+offset);
+      ctx.arc(x+offset,y+offset,radius,0,2*Math.PI);
+    }
+    ctx.fillStyle=color;ctx.fill();
+  }
+}
+
+// Directional film behind seals, drains and vent louvers. The two axes
+// of each atlas have different scales, particularly on the fuselage.
+function wash({ctx,patch,random},x,y,width,reach,angle=0){
+  ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(reach,width);
+  const trail=ctx.createLinearGradient(0,0,1,0);
+  trail.addColorStop(0,'rgba(42,32,22,.29)');
+  trail.addColorStop(.24,'rgba(71,56,41,.15)');
+  trail.addColorStop(1,'rgba(67,52,32,0)');
+  patch([[0,-.45],[.73,-.73],[1,.17],[.91,.67],[0,.46]],trail);
+  ctx.fillStyle=trail;
+  for(let i=0;i<11;i++)ctx.fillRect(0,random()-.5,.15+random()*.84,.018+random()*.049);
+  ctx.restore();
+}
+
+// Metal tape over the leading edges, with exposed chips concentrated
+// along the forward fold and short screws along the inboard seams.
+function shield(p,ax,ay,bx,by,width){
+  const {ctx,line,random}=p,length=Math.hypot(bx-ax,by-ay);
+  ctx.save();ctx.translate(ax,ay);ctx.rotate(Math.atan2(by-ay,bx-ax));
+  const edge=ctx.createLinearGradient(0,0,0,width);
+  edge.addColorStop(0,'rgba(56,63,72,.57)');
+  edge.addColorStop(.41,'rgba(201,201,190,.17)');
+  edge.addColorStop(1,'rgba(121,129,132,.29)');
+  ctx.fillStyle=edge;ctx.fillRect(0,0,length,width);
+  line([[0,width],[length,width]],'rgba(40,42,42,.46)',.008);
+  line([[0,width+.007],[length,width+.007]],'rgba(255,250,243,.58)',.006);
+  const rivets=[];
+  for(let x=.026;x<length;x+=.068)rivets.push([x,width-.016]);
+  fasteners(p,rivets,.006);
+  for(let i=0;i<length*46;i++){
+    ctx.fillStyle=random()<.31?'rgba(48,43,37,.28)':'rgba(255,247,221,.44)';
+    ctx.fillRect(random()*length,width*random()**3,.006+.047*random()**2,.004+.009*random());
+  }
+  ctx.restore();
+}
+
+function cover(p,x,y,r){
+  const {circle,line}=p;
+  circle(x,y+.006,r+.004,'rgba(246,245,232,.75)');
+  circle(x,y,r+.003,'#59636c');
+  circle(x,y,r-.007,'#b4bdc3');
+  circle(x,y,r*.58,'#747f85');
+  circle(x,y+.003,r*.46,'#cdd2d4');
+  line([[x-r*.23,y-.004],[x+r*.23,y+.004]],'#4e565b',.011);
+  const bolts=[];
+  for(let j=0;j<6;j++){
+    const a=j*Math.PI/3;
+    bolts.push([x+r*.76*Math.cos(a),y+r*.76*Math.sin(a)]);
+  }
+  fasteners(p,bolts,.007);
+}
+
+export function wingDetails(p,edge){
+  const {line,patch}=p;
+  shield(p,1.39,edge(1.39),4.68,edge(4.68),.064);
+  shield(p,1.075,4.077,2.924,5.706,.08);
+  // Wing-root non-slip coating and the polished path to the step.
+  patch([[1.293,-.92],[1.45,-.83],[1.45,.434],[1.589,.65],[1.532,1.252],
+    [1.27,1.632],[1.148,2.71],[.877,2.71],[1.114,.01]],'rgba(37,45,54,.18)');
+  line([[1.378,-.76],[1.39,.491],[1.49,.671],[1.443,1.209],[1.218,1.56]],'rgba(226,222,209,.13)',.09);
+  for(const [x,z] of [[1.8,.48],[1.8,.70],[1.8,.92],[2.35,.48],[2.35,.70],[2.35,.92],[2.9,.92]]){
+    cover(p,x,z,.066);
+  }
+  cover(p,1.27,4.53,.087);
+  // The hinge grease and access slots follow each flaperon pivot.
+  for(const x of [1.53,1.989,2.41,2.653,2.924,3.287,3.637]){
+    const z=1.899+(x-1.071)*.167;
+    wash(p,x,z+.015,.079,.43,Math.PI/2);
+    const plate=[[x-.051,z-.012],[x-.041,z-.077],[x-.022,z-.095],[x+.031,z-.086],[x+.052,z+.004]];
+    patch(plate,'rgba(173,175,172,.51)');
+    line(plate,'rgba(41,44,45,.73)',.007,true);
+    line([[x-.038,z-.015],[x+.04,z-.002]],'#58646c',.021);
+    fasteners(p,[[x-.022,z-.06],[x+.02,z-.054]]);
+  }
+  for(const [x,z] of [[1.471,6.5],[2.02,6.5],[2.531,6.5],[2.17,2.744],[2.878,2.744],[3.576,2.744]]){
+    line([[x,z-.023],[x,z+.064]],'rgba(55,62,69,.56)',.049);
+    fasteners(p,[[x,z-.011],[x,z+.034]]);
+  }
+  // Dark rail bed immediately inboard of the tip launchers.
+  patch([[4.548,1.57],[4.686,1.656],[4.69,2.82],[4.553,2.82]],'rgba(54,67,76,.29)');
+  fasteners(p,Array.from({length:13},(_,j)=>[4.579,1.698+j*.09]));
+}
+
+export function bodyDetails(p,side){
+  const {ctx,line,patch,random,circle,label}=p;
+  // The dielectric nose joint and the cheek sensor share a rubber seal.
+  const rim=ctx.createLinearGradient(-5.96,0,-5.867,0);
+  rim.addColorStop(0,'rgba(15,22,31,.62)');
+  rim.addColorStop(.36,'rgba(35,41,50,.16)');
+  rim.addColorStop(1,'rgba(28,34,42,0)');
+  ctx.fillStyle=rim;ctx.fillRect(-5.96,0,.093,Math.PI);
+  fasteners(p,Array.from({length:17},(_,j)=>[-5.927,.095+j*.183]),.011);
+  const sensor=[[-5.685,1.52],[-5.635,1.329],[-5.456,1.347],[-5.342,1.503],[-5.453,1.701],[-5.621,1.71]];
+  patch(sensor,'rgba(42,49,55,.21)');
+  line(sensor,'rgba(52,56,57,.55)',.01,true);
+  fasteners(p,sensor);
+  wash(p,-5.334,1.513,.157,.422);
+  // Data block next to the service hatch on the forward cheek.
+  ctx.save();ctx.translate(-5.371,1.983);ctx.scale(-side,1.77);
+  ctx.fillStyle='rgba(234,232,216,.79)';ctx.fillRect(-.151,-.086,.302,.172);
+  ctx.fillStyle='#48515a';ctx.fillRect(-.147,-.079,.294,.056);
+  label('F-16C   88-0837',0,-.049,.049,'#f5f1ed',.265);
+  for(let j=0;j<4;j++)line([[-.128,.002+.018*j],[.121-.018*(j%3),.002+.018*j]],'#54575b',.009);
+  ctx.restore();
+
+  // The three louver banks face aft. Light dust collects on the lips,
+  // darker streaks start between slats and disperse over the next frame.
+  for(const [x,y] of [[-.174,.591],[1.598,.591],[3.407,.707]]){
+    wash(p,x+.126,y,.19,.671);
+    for(const s of [-1,1]){
+      line([[x+.103,y+s*.096],[x+.394,y+s*.1]],'rgba(241,233,213,.24)',.01);
+    }
+  }
+  for(const [x,y] of [[-1.416,.56],[-.856,.591],[.447,.74],[2.116,.671],[4.031,.729]]){
+    const latch=[[x-.055,y-.026],[x-.039,y-.046],[x+.054,y-.046],
+      [x+.054,y+.046],[x-.039,y+.046],[x-.055,y+.026]];
+    patch(latch,'rgba(118,127,129,.45)');
+    line(latch,'rgba(48,54,58,.71)',.008,true);
+    line([[x-.012,y-.018],[x+.034,y-.018]],'#dbe1df',.014);
+    fasteners(p,[[x-.027,y],[x+.028,y+.02]]);
+  }
+  // The outer ring of the engine bay picks up heat and oil. Break up
+  // the broad tint at each removable skin panel.
+  const hot=ctx.createLinearGradient(3.64,0,5.32,0);
+  hot.addColorStop(0,'rgba(85,64,53,0)');
+  hot.addColorStop(.67,'rgba(87,67,48,.089)');
+  hot.addColorStop(.9,'rgba(69,56,53,.18)');
+  hot.addColorStop(1,'rgba(36,44,55,.34)');
+  ctx.fillStyle=hot;ctx.fillRect(3.64,0,1.68,Math.PI);
+  for(let i=0;i<16;i++){
+    const y=.176+i*.182;
+    wash(p,4.97,y,.036+random()*.05,.24+random()*.25);
+    circle(5.166,y,.021,'rgba(46,50,50,.53)');
+    circle(5.168,y+.004,.014,'#b2b2a8');
+  }
+  // Worn boom guides around the actual receptacle, clear of the socket.
+  line([[-1.245,.153],[-1.19,.204],[-.787,.204],[-.718,.139]],'#dfd9c1',.025);
+  line([[-.712,.204],[-.671,.163]],'#706c62',.021);
+  for(let i=0;i<58;i++){
+    const x=-1.26+.489*random(),y=.148+random()*.097;
+    line([[x,y],[x+.008+random()*.083,y+random()*.033-.023]],
+      random()>.48?'rgba(74,67,58,.31)':'rgba(251,249,230,.62)',.004+.009*random());
+  }
+}
+
+export function finDetails(p){
+  const {line,patch}=p;
+  shield(p,3.332,-1.177,5.509,-3.108,.061);
+  // Weathered hinge strip along the rudder with inspection cutouts and
+  // the three small grounding straps aligned to the static dischargers.
+  const hinge=h=>4.999+(h-1.177)*.662;
+  for(const [dx,width,color] of [[.012,.052,'rgba(35,38,41,.28)'],[-.043,.011,'rgba(247,238,216,.64)']]){
+    line([[hinge(1.177)+dx,-1.177],[hinge(3.108)+dx,-3.108]],color,width);
+  }
+  for(const [h,z] of [[1.387,5.994],[2.03,6.245],[2.624,6.519]]){
+    const x=hinge(h);
+    wash(p,x+.029,-h,.061,.422);
+    const plate=[[x-.043,-h+.051],[x+.023,-h-.049],[x+.162,-h-.049],[x+.115,-h+.051]];
+    patch(plate,'rgba(139,149,152,.51)');
+    line(plate,'rgba(34,43,48,.67)',.008,true);
+    fasteners(p,[[x+.051,-h+.023],[x+.091,-h-.022]]);
+    line([[z-.131,-h],[z+.008,-h]],'rgba(58,63,69,.74)',.029);
+    line([[z-.115,-h+.003],[z+.009,-h+.003]],'rgba(204,204,198,.87)',.01);
+    fasteners(p,[[z-.117,-h],[z-.076,-h]]);
+  }
+  for(const h of [1.372,1.592,2.139,2.561,2.859]){
+    const x=3.334+1.106*(h-1.177);
+    wash(p,x+.102,-h,.044,.355);
+  }
+}

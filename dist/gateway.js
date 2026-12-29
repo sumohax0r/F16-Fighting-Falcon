@@ -91,6 +91,34 @@ function board(detail,near,P,s,offset,label,exit){
   }
 }
 
+// Reinforced deck over the service road. Follow the surveyed deck edge
+// on the curved approach, leaving headroom for the vans below.
+function overpass(detail,near,point,last,open){
+  if(open){
+    for(const u of [-11.6,-7.7,-3.85,0,3.85,7.7,11.6]){
+      const strip=(a,b,h,k,c)=>detail.face(c,[last(a,h),last(b,k),point(b,k),point(a,h)]);
+      strip(u,u,-1.22,-1.64,0x51595c);
+      strip(u-.27,u+.27,-1.64,-1.64,0x9e9c8f);
+    }
+    for(const s of sides){
+      const a=last(12.5*s,-1.21),b=point(12.5*s,-1.21);
+      detail.face(0x97a1a1,[a,b,point(12.62*s,-1.08),last(12.62*s,-1.08)]);
+      for(const u of [0,2.2,4.4,6.6,8.8,11]){
+        const p=last(u*s,-1.22);
+        if(u>0||s>0)near.solid(frame(...p),0,-.37,0,.18,.37,.17,steel);
+      }
+    }
+  }
+  for(const s of sides){
+    const a=last(s*12.5),b=point(s*12.5),x=(a[0]+b[0])*.5,z=(a[2]+b[2])*.5;
+    const dx=b[0]-a[0],dz=b[2]-a[2],r=Math.hypot(dx,dz);
+    // The amber reflectors face the inward lane of each parapet.
+    const P=(u,h,v)=>[x+(u*dz+v*dx)/r,(a[1]+b[1])*.5+h,z+(v*dz-u*dx)/r];
+    near.solid(P,-s*.46,.53,0,.11,.21,.46,0x454c4e);
+    near.face(0xe79931,[P(-s*.523,.57,-.17),P(-s*.523,.57,.17),
+      P(-s*.523,.7,.17),P(-s*.523,.7,-.17)]);
+  }
+}
 function motorway({zone,ground,poles,stamp}){
   const [g,detail,near]=zone('Airport bypass');
   const step=ceil(length/9),p=new T.Vector3(),t=new T.Vector3();
@@ -117,7 +145,8 @@ function motorway({zone,ground,poles,stamp}){
       const middle=(last.z+z)/2,open=abs(middle-120)<opening;
       const strip=(layer,col,a,b,h=0,k=h,kind=0)=>layer.face(col,
         [last.point(a,h),last.point(b,k),point(b,k),point(a,h)],kind,abs(a-b),last.distance,distance);
-      strip(g,0x736f65,-1.36,1.36);
+      const nose=i===2||i===step-1,median=i>=2&&i<=step-1;
+      strip(g,median?0x736f65:asphalt,-1.36,1.36);
       for(const side of sides){
         // Each half has two lanes with its own painted shoulders. Adjacent
         // surfaces share vertices along the verge and centre reservation.
@@ -128,20 +157,45 @@ function motorway({zone,ground,poles,stamp}){
           const a=P(side*12.5);a[1]=open?a[1]-1.22:ground(a[0],a[2])-.37;return a;
         };
         g.face(open?steel:0x888883,[last.point(side*12.5),point(side*12.5),skirt(point,side),skirt(last.point,side)]);
-        if(distance>22&&distance<length-20)
-          strip(g,0x959895,side*.61,side*.34,0,.89);
+        if(median&&!nose)strip(g,0x959895,side*.61,side*.34,0,.89);
         if(abs(middle-120)<151){
           strip(detail,stone,side*12.5,side*12.5,0,.84);
           strip(detail,white,side*12.5,side*12.09,.84);
           strip(detail,steel,side*12.09,side*12.09,.84,0);
         }
       }
+      if(abs(middle-120)<151)overpass(detail,near,point,last.point,open);
       if(open)strip(g,0x464b50,-12.5,12.5,-1.22);
       if(last.open!==undefined&&last.open!==open){
         const end=s=>{const a=last.point(s);a[1]=ground(a[0],a[2])-.25;return a};
         g.face(stone,[last.point(-12.5),last.point(12.5),end(12.5),end(-12.5)]);
+        const into=open?1:-1;
+        for(const u of [-11.6,-7.7,-3.85,0,3.85,7.7,11.6]){
+          const bearing=frame(...last.point(u));
+          detail.solid(bearing,0,-2.25,into*.23,1.22,.42,.52,0xadafa9);
+          detail.solid(bearing,0,-1.83,into*.25,.81,.19,.49,0x383e41);
+          near.solid(bearing,0,-2.06,into*.16,.36,.94,.38,steel);
+        }
+        for(const u of [-10.68,10.68]){
+          const drain=frame(...last.point(u));
+          near.solid(drain,0,-7.68,into*.13,.29,6.36,.31,steel);
+          for(const h of [-6.8,-4.3,-1.9])near.solid(drain,0,h,into*.17,.42,.13,.39,white);
+        }
       }
-      if(distance>22&&distance<length-20)strip(g,0xc3c1af,-.34,.34,.89);
+      if(nose){
+        // The centre barrier ends low at the mouth, with a striped
+        // concrete taper. Its wide end uses the next panel's vertices.
+        const tip=i===2?last.point:point,stem=i===2?point:last.point;
+        for(const s of sides){
+          g.face(stone,[stem(s*.61),stem(s*.34,.89),tip(s*.19,.17),tip(s*.31)]);
+          const a=tip(s*.92,.024),b=stem(s*.92,.024);
+          const mark=(t,u)=>a.map((x,j)=>x+(b[j]-x)*t+(tip(u*s,.024)[j]-a[j]));
+          for(const t of [.15,.38,.61,.84])
+            near.face(0xdcb965,[mark(t,1.28),mark(t+.08,.69),mark(t+.12,.69),mark(t+.04,1.28)]);
+        }
+        g.face(0xc3c1af,[stem(-.34,.89),stem(.34,.89),tip(.19,.17),tip(-.19,.17)]);
+        g.face(0xba8832,[tip(-.31),tip(.31),tip(.19,.17),tip(-.19,.17)]);
+      }else if(median)strip(g,0xc3c1af,-.34,.34,.89);
       last={point,distance,z,open};
     }else last={point,distance,z};
     if(i%9===4){
@@ -293,8 +347,9 @@ function precinct({zone,ground,stamp,register,gardenTrees,poles,parkedCar}){
           P(a+.082,.18,p+2.93),P(a-.082,.18,p+2.93)]);
         if(j===9||random()<.49)continue;
         const u=a+k*1.54,dir=random()<.78?side:-side;
-        const finish=track(register(x+u,z+p,1.82,4.28,y+1.61),y+.14,'car',[near]);
-        parkedCar(near,(i,h,j)=>P(u+dir*i,.14+h,p+dir*j),vehiclePaint[Math.floor(random()*vehiclePaint.length)]);
+        const car=register(x+u,z+p,1.82,4.28,y+1.61);
+        const finish=track(car,y+.14,'car',[near]);
+        parkedCar(near,(i,h,j)=>P(u+dir*i,.14+h,p+dir*j),vehiclePaint[Math.floor(random()*vehiclePaint.length)],car);
         finish();
       }
     }

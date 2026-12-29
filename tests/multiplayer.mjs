@@ -341,12 +341,14 @@ test('movement credit covers lost updates and cannot be banked for later jumps',
   assert.equal(game.state(a.id,pose(90,5000)),false);
 });
 
-test('long sorties continue through repeated scenery with the Flight speed cap',()=>{
+test('long sorties continue over open ocean beyond the single terrain survey',()=>{
   assert.equal(terrain(2000,0),35);
   assert.equal(terrain(2000,-960),35);
   assert.equal(terrain(-33000,5000),0);
   assert.ok(terrain(20000,-5000)>1500);
-  assert.equal(terrain(20000,-5000),terrain(20000-102400,-5000+102400));
+  for(const dx of [-102400,0,102400])for(const dz of [-102400,0,102400]){
+    if(dx||dz)assert.equal(terrain(20000+dx,-5000+dz),0);
+  }
   const players=new Map([['A',{id:'A',name:'Pilot',team:'blue'}]]);
   const game=new Match({match:1,players,mode:'teams',scenario:'high',separation:4000},terrain);
   const [a]=game.frame().actors;

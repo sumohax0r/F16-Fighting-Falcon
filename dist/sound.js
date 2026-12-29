@@ -2,9 +2,11 @@
 // Decoding is deferred until the user enables audio. An unavailable asset doesn't stop flight.
 const clip = value => Math.min(1, Math.max(0, value));
 import {flightResource} from './assets.js';
+import {relayCalls} from './relay-voices.js';
 import {dialogue} from './dialogue.js';
 import {storyScript,evidenceLine} from './story-script.js';
 import {ignitionSeconds,burnoutSeconds} from './rescue-limits.js';
+import {NOVA_SOUND} from './nova.js';
 const recording = key => flightResource('sfx/' + key + '.mp3')
   .then(response => response.ok ? response.arrayBuffer() : null).catch(() => null);
 // Start and duration in the controller recording, in seconds.
@@ -25,21 +27,6 @@ const transmissions = {
 
 // Mission recordings load at the briefing. Share the tower radio bus
 // so terrain warnings can interrupt the ground crews and muting stops both.
-const relayCalls = {
-  relayIntro: [0, 3.78],
-  relayLost:  [4, 3.08],
-  relay6:     [7.3, 2.68],
-  relay9:     [10.2, 2.28],
-  relay1:     [12.70, 2.47],
-  relay2:     [15.39, 2.89],
-  relay3:     [18.50, 2.61],
-  relay4:     [21.33, 2.71],
-  relay5:     [24.26, 2.55],
-  relay7:     [27.03, 2.04],
-  relay8:     [29.29, 3.54],
-  relay10:    [33.05, 2.73],
-};
-
 const towerReturn = {
   satoFinal: [0,2.93],
   satoChair: [3.15,3.0],
@@ -400,7 +387,8 @@ export function createSound() {
   function resumeRadio(age) {
     const cue = waiting;
     waiting = null;
-    if (cue && ctx.currentTime - cue.time < age) transmit(cue.name,cue.skip,cue.caption);
+    // A caption has a more precise lifetime than a fire-and-forget chime.
+    if (cue && (cue.caption || ctx.currentTime - cue.time < age)) transmit(cue.name,cue.skip,cue.caption);
   }
   function prepareRadio(id) {
     const pack=radioPacks[id];
@@ -412,20 +400,35 @@ export function createSound() {
       const cast=new Set(lines.map(line=>missionVoice.get(line.join(' · '))).filter(Boolean));
       return Promise.all([...cast].map(loadVoices));
     }
-    if(id===20||id===22||id===25){
-      const sorties=dialogue.find(p=>p.file==='sorties');
-      if(sorties)return loadVoices(sorties);
-    }
+    const unit=dialogue.find(p=>p.flights?.includes(id));
+    if(unit)return loadVoices(unit);
   }
   function loadVoices(pack) {
     if (!ctx || !enabled || !level || recordings.has(pack)) return;
     if (!voiceLoads.has(pack)) {
-      const file = fetch(new URL('./radio/'+pack.file+'.mp3',import.meta.url))
-        .then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
-      voiceLoads.set(pack,decode(file, audio => {
-        recordings.set(pack,audio);
-        if (waiting && missionVoice.get(waiting.name)===pack) resumeRadio(2);
-      }).finally(() => voiceLoads.delete(pack)));
+      const url=new URL('./radio/'+pack.file+'.mp3',import.meta.url);
+      const load=async()=>{
+        // Retry transient failures once. A muted channel or retired scene
+        // must never restart itself when the network recovers.
+        for(let attempt=0;attempt<2;attempt++){
+          try{
+            const r=await fetch(url,{cache:attempt?'reload':'default'});
+            if(!r.ok){if(r.status>=400&&r.status<500)break;continue}
+            const audio=await ctx.decodeAudioData(await r.arrayBuffer());
+            recordings.set(pack,audio);
+            break;
+          }catch{if(!enabled||!level)break}
+        }
+      };
+      voiceLoads.set(pack,load().finally(()=>{
+        voiceLoads.delete(pack);
+        if(!waiting||missionVoice.get(waiting.name)!==pack)return;
+        if(recordings.has(pack))resumeRadio(2);
+        else {
+          const cue=waiting;waiting=null;
+          cue.caption?.failed?.();
+        }
+      }));
     }
     return voiceLoads.get(pack);
   }
@@ -654,10 +657,31 @@ export function createSound() {
             pan(Math.random() * 1.2 - .6, bus));
     }
   }
+  function novaWave(t,air,underGlass){
+    // One dry transient, then a descending pressure pulse. Keep some of the
+    // attack in the low mids for speakers that can't reproduce the bass.
+    source(blastFront(ctx),.87,gain(.81,air),false,0,t);
+    spray(t,2370,410,.82,.001,.013,.32,.77,air);
+    spray(t+.004,378,92,2.76,.005,.04,.91,.73,air);
+    tone(t+.006,103,43,.25,.036,.75,air);
+    tone(t+.043,61,32,.19,.073,1.77,air);
+    spray(t+.036,126,48,3.63,.034,.15,2.18,.69,air);
+    // A rolling tail moves across the stereo field. Stagger the low returns
+    // without repeating the leading crack. Shorten the spread in the cockpit.
+    for(const side of [-1,1]){
+      const bus=pan(side*(underGlass?.32:.74),air);
+      const when=t+(side<0?.146:.392);
+      spray(when,610,100,1.06,.029,.066,1.14,.89,bus);
+      spray(when+.044,114,47,2.95,.16,.21,2.74,.69,bus);
+      spray(when+(side<0?.68:1.07),83,39,2.23,.38,.38,4.47,.72,bus);
+      spray(when+(side<0?1.93:2.26),147,49,.94,.57,.22,3.43,1.03,bus);
+    }
+  }
   function blastWave(t,meters=0,scale=1,atCamera=false) {
     // Simulation has already applied propagation delay. The front lands
     // on this sample, followed by the lower tail and scattered returns.
-    const range=Math.max(0,meters), near=1/(1+range/940);
+    const nova=scale===NOVA_SOUND;
+    const range=Math.max(0,meters), near=1/(1+range/(nova?16000:940));
     const power=Math.min(1.18,Math.max(0,scale))*(.13+.87*near);
     if(!power||t-lastBlast<.044)return;
     const strength=power*(t-lastBlast<.35?.62:1);
@@ -671,6 +695,7 @@ export function createSound() {
     const underGlass=cockpit&&!atCamera;
     const hz=538+(underGlass?2870:atCamera?11800:8270)*near*near;
     const air=gain(strength,filter('lowpass',hz,-2,effects));
+    if(nova)return novaWave(t,air,underGlass);
     source(blastFront(ctx),.74,gain(.93,air),false,0,t);
     spray(t,1440,216,.91,.001,.011,.31,.68,air);
     spray(t+.003,292,71,2.58,.004,.04,.73,.88,air);
@@ -689,6 +714,7 @@ export function createSound() {
     }
   }
   function cameraImpact(t,scale=1) {
+    if(scale===NOVA_SOUND)return blastWave(t,8,scale,true);
     // The lens starts a few metres behind the round. The dry pressure
     // crack precedes the low rolling body as the camera pulls away.
     const mix=.5+.62*Math.sqrt(clip(scale));
@@ -866,7 +892,7 @@ export function createSound() {
   }
   // The caption is always available, even when a take is missing or radio is off.
   function speak(name,skip=0,caption){
-    if(ctx&&missionVoice.has(name))transmit(name,skip,caption);
+    return !!(ctx&&missionVoice.has(name)&&transmit(name,skip,caption));
   }
   // Buffer source offsets are relative to the start of the take, excluding
   // the receiver click. Repeated pauses must accumulate the elapsed words.
@@ -889,13 +915,16 @@ export function createSound() {
     const buffer = pack ? recordings.get(pack) : controller;
     // A new signal can supersede a missed one. Never drown out PULL UP.
     if (pack && (onAir?.name === 'terrain' || waiting?.name === 'terrain')) {
-      if(caption&&onAir?.name==='terrain')waiting={name,time:now,skip,caption};
-      return;
+      if(!caption)return false;
+      waiting={name,time:now,skip,caption};
+      if(!buffer)loadVoices(pack);
+      return true;
     }
+    if (!pack&&name!=='terrain'&&(waiting?.caption||onAir?.caption?.current()))return false;
     if (!buffer) {
       waiting = { name, time: now, skip, caption };
       if (pack) loadVoices(pack);
-      return;
+      return true;
     }
     if (name === 'terrain') {
       if (now - lastWarning < 3.9) return;
@@ -908,13 +937,13 @@ export function createSound() {
     const interrupted=name==='terrain'?speechPosition():null;
     silence();
     if(interrupted?.caption)waiting={...interrupted,time:now};
-    const [start, length] = (pack?.cues ?? transmissions)[name];
+    const [start, length, trim=1] = (pack?.cues ?? transmissions)[name];
     const offset=start+skip,duration=length-skip;
     if(duration<=.02)return;
     const t = Math.max(now + .026, name === 'mach' ? lastBoom + .92 : 0);
     const end = t + duration + .077;
     const output = gain(radioLevel, effects);
-    const voice = gain(.97, output);
+    const voice = gain(.97*trim, output);
     const speech = ctx.createBufferSource();
     speech.buffer = buffer;
     speech.connect(voice);
@@ -934,6 +963,7 @@ export function createSound() {
       onAir = null;
       resumeRadio(3.5);
     };
+    return true;
   }
   function play(name, index, wing, sink) {
     if (!ctx) return;
@@ -1163,6 +1193,30 @@ export function createSound() {
         tone(t + 1.74, 133, 49, .145, .016, .3);
         if (cockpit) flex(t+1.77, .74);
         break;
+      case 'wireCatch': {
+        // Seat the hook with one clank. Cable strain falls away as the
+        // jet slows, then the tensioner releases at the predicted stop.
+        const duration=Math.min(3,Math.max(.4,index||1.8));
+        spray(t,1760,460,.93,.002,.009,.21,1.2,flight);
+        tone(t,140,46,.115,.019,.42,flight);
+        tone(t+.016,832,540,.045,.024,.38,flight);
+        spray(t+.018,630,123,.78,.044,duration*.48,duration*.5,3.8,flight);
+        spray(t+duration,1940,680,.48,.004,.012,.16,.82,flight);
+        break;
+      }
+      case 'shuttleLaunch': {
+        // Separate the mechanical release from the engine's own ignition.
+        const duration=Math.min(2.6,Math.max(.4,index||2.4));
+        latch(t,.93);
+        tone(t+.018,103,38,.14,.032,.48,flight);
+        spray(t+.012,245,1160,.64,.051,.27,duration*.85,1.5,flight);
+        spray(t+.048,2090,350,.46,.11,.19,1.38,.75,flight);
+        for(let i=1;i<=6;i++){
+          const seam=t+duration*.86*Math.sqrt(i/6);
+          spray(seam,246,102,.68-.06*i,.003,.009,.114,.73,flight);
+        }
+        break;
+      }
       case 'touchdown':
         touchdown(t,index);
         break;
@@ -1221,12 +1275,16 @@ export function createSound() {
     const fuel = clip(engine);
     // Flight already tapers throttle and burner pressure during starvation.
     // Follow those values for timbre; the shared engine bus fades the output.
-    const power = clip(throttle), flame = clip(burner);
-    if (!primed) {
-      cold = grounded && speed<3 && power<.12;
+    // A serviced jet is cold again even in the middle of a sortie. The
+    // tug moves the wheels, but neither tug speed nor held throttle should
+    // start the turbine before the pilot commits to a launch.
+    const parked = !!state.deckParked;
+    const power = parked ? 0 : clip(throttle), flame = parked ? 0 : clip(burner);
+    if (!primed || parked) {
+      cold = parked || (grounded && speed<3 && power<.12);
       rpm = power; primed = true;
     }
-    if (cold && (state.lever>.012 || power>.012 || flame>.025 || !grounded)) {
+    if (cold && !parked && (state.lever>.012 || power>.012 || flame>.025 || !grounded)) {
       cold = false; started = t;
       starter(t+.006);
     }
@@ -1243,7 +1301,7 @@ export function createSound() {
     if (t - lastTick < .025) return;
     lastTick = t;
     const smooth = (param, next, lag = .07) => param.setTargetAtTime(next, t, lag);
-    if (!state.dry && t>=nextPuff) {
+    if (!parked && !state.dry && t>=nextPuff) {
       if(state.flameout&&state.relight>0)compressorPuff(t+.005,.39+.61*clip(state.relight*.5));
       else if(!state.flameout&&t-relit<.91)compressorPuff(t+.005,clip(1-(t-relit)/.91));
     }

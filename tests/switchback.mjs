@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {flightRadio} from '../dist/flight-radio.js';
 import relay from '../dist/switchback.js';
 import {position} from '../dist/flight.js';
 import {along,passFloor} from '../dist/pass.js';
@@ -107,13 +108,18 @@ test('only announce the turn and bridge clearance once the whole jet is past eac
   const f={speed:155,ias:296,time:0,pos:position()};
   relay.prepare(m,s);
   const calls=[];
-  for(let at=0;at<34700&&!m.done&&!f.failure;at+=15.5){
+  let at=0;
+  m.id=18;
+  const radio=flightRadio({speak(text){calls.push({at,text})}});
+  for(;at<34700&&!m.done&&!f.failure;at+=15.5){
     f.time+=.1;
     along(at,f.pos);
     if(at>10000&&at<11600)f.pos.y=passFloor(at)+84;
     if(at>15500&&at<17300)f.pos.y=passFloor(at)+144;
-    relay.tick(f,m,.1,name=>{if(name.startsWith('relay'))calls.push({name,at,text:m.transmission})},()=>{},()=>0,s);
+    relay.tick(f,m,.1,()=>{},()=>{},()=>0,s);
+    radio.update(f,m);
   }
+  assert.match(m.closingCall,/We can hear both sides/);
   assert.equal(calls.length,9,'last call plays over the completion film');
   assert.ok(calls[3].at>11430&&calls[3].at<11460);
   assert.match(calls[3].text,/Hard right/);

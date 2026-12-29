@@ -5,9 +5,15 @@ import {forestCeiling} from './biomes.js';
 import {fractureTalus} from './rock-fracture.js';
 import {registerSolids,boxHit} from './solids.js';
 const {min,max,abs,sqrt,floor,cos,sin}=Math;
+// Talus continues well above the treeline. Include the reach of a full
+// rockfall and the chips it can scatter across a neighbouring tile.
+const rockCeiling=3900,rockMargin=42;
 let forest;
 export function damageTrees(p,radius,time,ground){
   return forest?.strike(p,radius,time,ground)??0;
+}
+export function forestWave(p,time,reach,speed,width){
+  if(p.y-reach<=forestCeiling&&p.y+reach>=0)return forest?.wave(p,time,reach,speed,width);
 }
 export function resetTrees(){forest?.reset()}
 export function traceTrees(a,b){return forest?.trace(a,b)??null}
@@ -23,7 +29,7 @@ function entry(x,y,z,dx,dy,dz,r,h){
   const disc=b*b-c*(dx*dx+dy*dy+dz*dz);
   return disc<0?Infinity:c/(sqrt(disc)-b);
 }
-// The near tile also owns the river talus. Undo the horizontal rotation
+// The near tile also owns the talus. Undo the horizontal rotation
 // and approximate the bedding shear of talusVertex before clipping against
 // the slab and its four bevels. No GPU buffer or camera visibility needed.
 const start=new T.Vector3(),end=new T.Vector3();
@@ -55,22 +61,31 @@ function treeHit(a,b,pad,data,n){
 
 function trace(a,b,span,read,pad,stone=false,candidates){
   const lo=min(a.y,b.y)-pad,hi=max(a.y,b.y)+pad;
-  if(lo>forestCeiling||hi<0)return Infinity;
+  const ceiling=stone?rockCeiling:forestCeiling;
+  if(lo>ceiling||hi<0)return Infinity;
   const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
   if(!Number.isFinite(dx+dy+dz+pad))return Infinity;
   // Scattered fragments may cross the boundary of their source tile.
-  const margin=(stone?42:16)+pad;
+  const margin=stone?rockMargin+Math.SQRT2*pad:16+pad;
   const x0=min(a.x,b.x)-margin,z0=min(a.z,b.z)-margin,x1=max(a.x,b.x)+margin,z1=max(a.z,b.z)+margin;
   let nearest=Infinity;
   for(let i=floor(x0/span);i<=floor(x1/span);i++)for(let j=floor(z0/span);j<=floor(z1/span);j++){
-    if(boxHit(a,b,margin,i*span,0,j*span,(i+1)*span,forestCeiling,(j+1)*span)>=(candidates?Infinity:nearest))continue;
-    const {data,rocks,box}=read(i,j);
+    if(boxHit(a,b,margin,i*span,0,j*span,(i+1)*span,ceiling,(j+1)*span)>=(candidates?Infinity:nearest))continue;
+    const tile=read(i,j,lo);
+    if(!tile)continue;
+    const {data,rocks,box}=tile;
     if(lo>box.max.y||hi<box.min.y)continue;
     if(stone){
       for(let n=0;n<rocks.length;n+=10){
-        const x=rocks[n],y=rocks[n+1],z=rocks[n+2],w=rocks[n+3]*1.5;
-        if(y-w>hi||y+w<lo||x<x0||x>x1||z<z0||z>z1)continue;
-        nearest=min(nearest,slabHit(a,b,pad,rocks,n));
+        const x=rocks[n],y=rocks[n+1],z=rocks[n+2],h=rocks[n+4];
+        // A narrow slab can become a wide chip after splitting. Include
+        // both axes and the bedding incline before the exact bevel test.
+        const extent=rocks[n+3]+rocks[n+5],inset=rockMargin-extent;
+        if(x<x0+inset||x>x1-inset||z<z0+inset||z>z1-inset)continue;
+        const tilt=.45*(abs(rocks[n+8])+abs(rocks[n+9]))*(extent+Math.SQRT2*pad);
+        if(y-1.85*h-tilt>hi||y+.86*h+tilt<lo)continue;
+        if(candidates)candidates.push(rocks,n);
+        else nearest=min(nearest,slabHit(a,b,pad,rocks,n));
       }
       continue;
     }
@@ -85,6 +100,7 @@ function trace(a,b,span,read,pad,stone=false,candidates){
       nearest=min(nearest,treeHit(a,b,pad,data,n));
     }
   }
+  if(stone&&candidates)return candidates.length?0:Infinity;
   return nearest<=1?nearest:Infinity;
 }
 
@@ -117,13 +133,91 @@ export function connectForestDamage(scene,uniforms,common,baseGround,span,prepar
   forest?.disconnect();
   const near=new Map(),far=new Map(),events=[];
   let head=0,clock=0;
-  const read=(i,j)=>readTile(i,j,false,near);
+  // A district can contain hundreds of thousands of roots. Store the
+  // wave, not a survey of every unloaded tile or a mesh per fallen tree.
+  // Renderers, collision and later strikes all see the same survivors.
+  const waves=[],empty=new Float32Array();
+  let revision=0,masks=new WeakMap();
+  function wave(p,time,reach,speed,width){
+    const front={p,time,reach,speed,width,radius:-1};
+    waves.push(front);
+    return radius=>{
+      front.radius=radius;
+      revision++;
+    };
+  }
+  function trees(tile){
+    if(!waves.length||!tile?.data.length)return tile;
+    let cached=masks.get(tile);
+    if(cached?.revision===revision)return cached.result;
+    const {box,data}=tile;
+    let survivors=data;
+    for(const {p,radius} of waves){
+      if(radius<0||box.distanceToPoint(p)>radius)continue;
+      const dx=max(abs(p.x-box.min.x),abs(p.x-box.max.x));
+      const dy=max(abs(p.y-box.min.y),abs(p.y-box.max.y));
+      const dz=max(abs(p.z-box.min.z),abs(p.z-box.max.z));
+      if(dx*dx+dy*dy+dz*dz<=radius*radius){survivors=empty;break}
+      let write=0;
+      for(let i=0;i<survivors.length;i+=10){
+        const x=survivors[i]-p.x,y=survivors[i+1]-p.y,z=survivors[i+2]-p.z;
+        if(x*x+y*y+z*z<=radius*radius)continue;
+        if(write!==i){
+          if(survivors.buffer===data.buffer)survivors=survivors.slice();
+          survivors.copyWithin(write,i,i+10);
+        }
+        write+=10;
+      }
+      if(write===0){survivors=empty;break}
+      if(write<survivors.length)survivors=survivors.subarray(0,write);
+    }
+    if(!cached)masks.set(tile,cached={});
+    cached.revision=revision;
+    // Preserve object identity for the instanced renderer while the front
+    // moves through other tiles. Once cleared, even a rewind is reversible.
+    if(survivors===data)return cached.result=tile;
+    if(survivors!==empty||cached.result?.data!==empty)cached.result={...tile,data:survivors};
+    return cached.result;
+  }
+  // Don't generate full forest tiles for high flights over low ground.
+  // The 25 m survey triangles peak at their vertices. Include the apron
+  // around each tile and allow 70 m above it for relief detail, crowns,
+  // inclined rock and debris. Only cache a local working set of maxima.
+  const roofs=new Map();
+  let survey;
+  function read(i,j,lo){
+    const field=uniforms.relief.value.image?.data;
+    if(lo>70&&field?.length===4096*4096*4){
+      if(survey!==field){roofs.clear();survey=field}
+      const id=i*65536+j;
+      let roof=roofs.get(id);
+      if(roof===undefined){
+        const x0=floor((i*span-rockMargin)/25)+1608,z0=floor((j*span-rockMargin)/25)+2448;
+        const x1=Math.ceil(((i+1)*span+rockMargin)/25)+1608,z1=Math.ceil(((j+1)*span+rockMargin)/25)+2448;
+        if(x0<0||z0<0||x1>=4096||z1>=4096)return null;
+        roof=-Infinity;
+        for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++){
+          const k=4*(x+z*4096);
+          roof=max(roof,(field[k]<<4)+(field[k+1]>>4)-224+70);
+        }
+        if(roofs.size>=512)roofs.clear();
+        roofs.set(id,roof);
+      }
+      if(lo>roof)return null;
+    }
+    return readTile(i,j,false,near);
+  }
   function apply(event,on){
     for(const swap of event.swaps)swap.map.set(swap.id,on?swap.after:swap.before);
     if(event.mesh)event.mesh.visible=on;
   }
   function seek(time,eye){
     clock=time;
+    for(const front of waves){
+      const {width,reach,speed}=front;
+      const radius=time<front.time?-1:min(reach,width*floor((time-front.time)*speed/width+1e-7));
+      if(front.radius!==radius){front.radius=radius;revision++}
+    }
     // Reverse in impact order so overlapping blasts restore the survivor
     // list from immediately before each strike, including a replay seek.
     while(head>0&&events[head-1].time>time+.0001)apply(events[--head],false);
@@ -141,18 +235,20 @@ export function connectForestDamage(scene,uniforms,common,baseGround,span,prepar
       scene.remove(mesh);mesh.geometry.dispose();mesh.material.dispose();
     }
     events.length=head=0;near.clear();far.clear();
+    waves.length=0;masks=new WeakMap();
   }
   function strike(p,radius,time,ground=baseGround){
-    if(!uniforms.relief.value||p.y-radius>forestCeiling||p.y+radius<0||radius<0||
+    if(!uniforms.relief.value||p.y-radius>rockCeiling||p.y+radius<0||radius<0||
        !Number.isFinite(p.x+p.y+p.z+radius+time))return 0;
     prepare();
     const swaps=[],fallen=[];
     function clear(map,distant){
-      const side=distant?span*3:span,pad=radius+(distant||p.x+radius>=10145?42:16);
+      const side=distant?span*3:span,pad=radius+rockMargin;
       for(let i=floor((p.x-pad)/side);i<=floor((p.x+pad)/side);i++)
         for(let j=floor((p.z-pad)/side);j<=floor((p.z+pad)/side);j++){
-          const tile=readTile(i,j,distant,map),src=tile.data;
-          if(tile.box.distanceToPoint(p)>radius)continue;
+          const tile=distant?readTile(i,j,true,map):read(i,j,p.y-radius);
+          if(!tile||tile.box.distanceToPoint(p)>radius)continue;
+          const src=trees(tile).data;
           const broken=!distant&&tile.rocks.length&&fractureTalus(tile,p,radius,ground,slabHit);
           let survivors,write=0;
           for(let n=0;n<src.length;n+=10){
@@ -183,10 +279,11 @@ export function connectForestDamage(scene,uniforms,common,baseGround,span,prepar
     events.push(event);apply(event,true);head++;
     return fallen.length;
   }
+  function standingTile(i,j,lo){return trees(read(i,j,lo))}
   function standing(a,b,r,candidates){
     if(!uniforms.relief.value||min(a.y,b.y)>forestCeiling+r)return Infinity;
     prepare();
-    return trace(a,b,span,read,r,false,candidates);
+    return trace(a,b,span,standingTile,r,false,candidates);
   }
   // One tile scan per flight step. The nose, wings and tail sweep only
   // trees inside the padded path. Camera and weapon queries are independent.
@@ -207,22 +304,32 @@ export function connectForestDamage(scene,uniforms,common,baseGround,span,prepar
     }
     return nearest;
   });
-  const removeRocks=registerSolids('rock',(a,b,r)=>{
-    const river=uniforms.runoff?.value?.image;
-    if(!river||!uniforms.relief.value||min(a.y,b.y)>300+r||max(a.x,b.x)<10145-r||
-       min(a.x,b.x)>10255+river.width*25+r||max(a.z,b.z)<-18455-r||
-       min(a.z,b.z)>-18345+river.height*25+r)return Infinity;
+  const stones=[];
+  const removeRocks=registerSolids('rock',(a,b,r,jet,broad)=>{
+    if(broad)stones.length=0;
+    else if(jet){
+      let nearest=Infinity;
+      for(let n=0;n<stones.length;n+=2)
+        nearest=min(nearest,slabHit(a,b,r,stones[n],stones[n+1]));
+      return nearest;
+    }
+    if(!uniforms.relief.value||min(a.y,b.y)>rockCeiling+r||max(a.y,b.y)<-r)return Infinity;
     prepare();
-    return trace(a,b,span,read,r,true);
+    return trace(a,b,span,read,r,true,broad?stones:null);
   });
-  forest={strike,reset,disconnect(){removeTrees();removeRocks()},trace(a,b){
-    const t=standing(a,b,0);
+  forest={strike,wave,reset,disconnect(){removeTrees();removeRocks()},trace(a,b){
+    // Real projectiles use this path, not the camera/airframe providers.
+    // Resolve the nearest object before the caller compares it to roofs.
+    if(!uniforms.relief.value||min(a.y,b.y)>rockCeiling||max(a.y,b.y)<0)return null;
+    prepare();
+    const tree=trace(a,b,span,standingTile,0),rock=tree===0?Infinity:trace(a,b,span,read,0,true);
+    const t=min(tree,rock);
     if(t===Infinity)return null;
     const point=new T.Vector3().lerpVectors(a,b,t);
-    point.kind='tree';
+    point.kind=rock<tree?'rock':'tree';
     return point;
   }};
-  return {near,far,seek};
+  return {near,far,seek,trees};
 }
 
 // Ring heights run from butt to crown. Fracture offsets are in radii so

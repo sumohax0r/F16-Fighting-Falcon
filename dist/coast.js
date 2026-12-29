@@ -10,6 +10,8 @@ import {expressway} from './gateway.js';
 import {roads,lanes,roadCurve,belowRunway,tracks,streetPlan} from './roads.js';
 export {roads};
 import {span} from './landmarks.js';
+import {ferryEquipment,workboatEquipment,containerDoors,shedEquipment,quayEquipment,
+  gantryEquipment,lanternEquipment,turbineEquipment} from './coast-detail.js';
 export {landmarks} from './landmarks.js';
 
 const V=(...a)=>new T.Vector3(...a);
@@ -60,14 +62,45 @@ function parts(){
     const l=x-w/2,r=x+w/2,u=z-d/2,v=z+d/2;
     quad([l,y,u],[l,y,v],[r,y,v],[r,y,u],color);
   }
-  function geometry(){
+  // The tail is a second draw range, sharing the same material and
+  // buffers. A close pass and a distant pass still each cost one draw.
+  function geometry(detail){
     const g=new T.BufferGeometry();
-    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
-    g.setAttribute('color',new T.Float32BufferAttribute(rgb,3));
+    g.setAttribute('position',new T.Float32BufferAttribute(detail?pos.concat(detail.pos):pos,3));
+    g.setAttribute('color',new T.Float32BufferAttribute(detail?rgb.concat(detail.rgb):rgb,3));
+    if(detail)g.userData.silhouette=pos.length/3;
     g.computeVertexNormals();
     return g;
   }
-  return {box,pole,beam,triangle,quad,plate,geometry,get cursor(){return pos.length/3}};
+  return {box,pole,beam,triangle,quad,plate,geometry,pos,rgb,get cursor(){return pos.length/3}};
+}
+
+function indexed(g){
+  const n=g.attributes.position.count;
+  g.setIndex(Array.from({length:n},(_,i)=>i));
+  return g;
+}
+
+function detailScale(camera,tier){
+  const zoom=Math.min(4,Math.max(1,camera.projectionMatrix.elements[5]*.69));
+  return (.4+.15*tier)*zoom;
+}
+
+// Quays and lights have world-space bounds. Moving ferries share a
+// buffer, so choose their ranges independently just before each draw.
+function rangeDetail(mesh,reach,moving=false){
+  const g=mesh.geometry;
+  if(!moving)g.computeBoundingBox();
+  const origin=V(),eye=V();
+  const total=g.attributes.position.count;
+  mesh.onBeforeRender=(_,scene,camera)=>{
+    eye.setFromMatrixPosition(camera.matrixWorld);
+    const scale=detailScale(camera,mesh.material.uniforms.fidelityTier.value);
+    const distance=moving?origin.setFromMatrixPosition(mesh.matrixWorld).distanceTo(eye):
+      g.boundingBox.distanceToPoint(eye);
+    const close=distance<reach*scale;
+    g.setDrawRange(0,close?total:g.userData.silhouette);
+  };
 }
 
 function ferry(index){
@@ -422,13 +455,14 @@ function ferryFittings(){
   pole(0,31.16,-33,.41,.3,.6,slate,8);
   box(0,31.92,-33,4.62,.37,.54,white);
   box(0,31.91,-33.28,4.38,.18,.08,glass);
-  return geometry();
+  const detail=parts();
+  ferryEquipment(detail);
+  return geometry(detail);
 }
 
-function lighthouses(terrain,sites,spans){
-  const batch=parts(),{box,pole,beam,geometry}=batch;
+function lighthouses(terrain,sites,register){
   for(const [x,z] of sites){
-    const start=batch.cursor;
+    const batch=parts(),detail=parts(),{pole}=batch,{box,beam}=detail;
     const y=terrain(x,z)+3;
     pole(x,y-12,z,10,9,13,slate,12);
     pole(x,y+.78,z,9.2,8.97,.32,0x99988d,12);
@@ -486,10 +520,12 @@ function lighthouses(terrain,sites,spans){
       box(face+.36*side,mid+.24,z,.09,.1,1.2,white);
       box(face+.12*side,mid-1.15,z,.85,.2,1.94,slate);
     }
-    spans.push({start,count:batch.cursor-start});
+    lanternEquipment(detail,x,y,z);
+    register(indexed(batch.geometry(detail)));
   }
-  // Channel markers share the lighthouse draw and flash pass. Red port
+  // Channel markers share the lighthouse flash pass. Red port
   // cans and green starboard cones differ in shape as well as hue.
+  const {pole,beam,geometry}=parts();
   for(const [x,z,side] of channel){
     const color=side<0?0xd32e24:0x12814a;
     pole(x,-1.63,z,.83,1.36,1.78,slate,8);
@@ -673,13 +709,14 @@ function crushedStack(batch,b,ground,origin,chunks){
 }
 
 function harbor(ground,berth,port,lots){
-  const mesh=parts(),{beam,plate,geometry}=mesh;
+  let mesh=parts(),detail=parts();
+  const {beam,plate}=mesh;
   // Each reversible span owns its fittings and solid boxes. Keep road
   // paint, aprons and the supporting pier outside the spans.
   function begin(x,z,w,d,bottom,eaves,tiers=0){
-    const start=mesh.cursor,first=port.length;
+    const start=mesh.cursor,first=port.length,offset=detail.cursor;
     return ()=>lots.push({x,z,w,d,bottom,eaves,tiers,boxes:port.slice(first),
-      start,count:mesh.cursor-start});
+      start,count:mesh.cursor-start,offset,extra:detail.cursor-offset});
   }
   function box(x,y,z,w,h,d,color){
     mesh.box(x,y,z,w,h,d,color);
@@ -688,8 +725,8 @@ function harbor(ground,berth,port,lots){
   const orange=0xe19636;
   const freight=[0x955343,0x38637f,0xb3b2a7,0x9e402f,0x44736b,0xcd8839,0x445169];
   // Stagger the stacks, leaving aisles between bays and a visible roof lip.
-  function containers(x,y,z,bays,rows,seed,hull){
-    const {box:crate,plate,quad}=hull??{box,plate:mesh.plate,quad:mesh.quad};
+  function containers(x,y,z,bays,rows,seed,hull,fine=detail){
+    const crate=hull?.box??box,{plate,quad}=fine;
     for(let i=0;i<bays;i++)for(let j=0;j<rows;j++){
       const a=x+i*12.6,b=z+(j-(rows-1)/2)*2.73,k=seed+11*i+17*j;
       const tiers=containerTiers(i,j,seed);
@@ -704,6 +741,7 @@ function harbor(ground,berth,port,lots){
             const l=b+offset-.055,r=l+.11;
             quad([end,base+.12,l],[end,base+.12,r],[end,base+2.47,r],[end,base+2.47,l],offset?cream:slate);
           }
+          containerDoors(fine,end,base,b);
         }
         for(const s of [-1,1]){
           if(j+s>=0&&j+s<rows&&containerTiers(i,j+s,seed)>n)continue;
@@ -719,9 +757,9 @@ function harbor(ground,berth,port,lots){
         if(hull&&Math.abs(a-(.11*b-.16*base))<5){
           for(const s of [-1,1]){
             const p=(u,v,d)=>[.11*(b+u)-.16*(base+v)+s*d,base+v,b+u];
-            quad(p(-1.23,0,.22),p(1.23,0,.22),p(1.23,2.6,.22),p(-1.23,2.6,.22),0x332e28);
+            hull.quad(p(-1.23,0,.22),p(1.23,0,.22),p(1.23,2.6,.22),p(-1.23,2.6,.22),0x332e28);
             for(const u of [-1.12,.03])for(const v of [.1,1.3])
-              quad(p(u,v,.18),p(u+1.08,v,.18),p(u+1.08,v+1.1,.18),p(u,v+1.1,.18),0xb89a6b);
+              hull.quad(p(u,v,.18),p(u+1.08,v,.18),p(u+1.08,v+1.1,.18),p(u,v+1.1,.18),0xb89a6b);
           }
         }
       }
@@ -735,6 +773,7 @@ function harbor(ground,berth,port,lots){
   box(996,1.12,1230,21,4.27,96,0x64635d);
   for(const x of [991,1011])plate(x,3.56,1230,.86,94,slate);
   for(const z of pierRows){
+    quayEquipment(detail,z);
     box(937,2,z,150,3,22,0x99968b);
     plate(936,3.55,z,144,8.1,0x757570);
     for(const side of [-1,1]){
@@ -754,10 +793,12 @@ function harbor(ground,berth,port,lots){
   // Bake each moored hull and its cargo about the keel, independently of
   // the pier. Rotate local -Z to face west when placing it in the harbour.
   for(const [x,z,length,width,height,color] of berths){
-    const hull=parts();
+    const hull=parts(),fine=parts();
     alongside(hull,-length/2,0,length,width,height,color);
-    if(length>50)containers(27-length/2,height,0,5,5,7,hull);
-    berth(hull.geometry().rotateY(-Math.PI/2),x+length/2,z,length,width,height);
+    workboatEquipment(fine,length,width,height);
+    if(length>50)containers(27-length/2,height,0,5,5,7,hull,fine);
+    berth(hull.geometry().rotateY(-Math.PI/2),x+length/2,z,length,width,height,
+      fine.geometry().rotateY(-Math.PI/2));
   }
   containers(919,3.5,1093,4,2,3);
   containers(898,3.5,1227,3,2,23);
@@ -775,7 +816,7 @@ function harbor(ground,berth,port,lots){
       const b=z+j*13;
       box(1024,7,b,.9,7,9,slate);
       // Roller shutter slats, safety jambs and a recessed vision strip.
-      const shutter=(l,r,y,h,c)=>mesh.quad([1023.51,y,l],[1023.51,y,r],[1023.51,y+h,r],[1023.51,y+h,l],c);
+      const shutter=(l,r,y,h,c)=>detail.quad([1023.51,y,l],[1023.51,y,r],[1023.51,y+h,r],[1023.51,y+h,l],c);
       for(let i=1;i<8;i++)shutter(b-4.14,b+4.14,3.5+i*.84,.09,0x737978);
       for(const s of [-1,1]){
         shutter(b+s*4.26-.14,b+s*4.26+.14,3.5,6.93,orange);
@@ -785,10 +826,12 @@ function harbor(ground,berth,port,lots){
       box(1041,16.03,b,26,.58,3.53,0x9c9c98);
       for(let i=-2;i<=2;i++)plate(1041+4.94*i,16.36,b,4.43,2.8,0x506472);
     }
+    shedEquipment(detail,1041,3.2,z,false);
     finish();
     for(let j=-1;j<=1;j++)for(const s of [-1,1])plate(1013.2,3.34,z+j*13+s*5.4,20,.31,cream);
   }
   for(const z of gantries){
+    gantryEquipment(detail,z);
     for(const s of [-1,1]){
       beam(V(991,3,z+8*s),V(1001,33,z+6*s),2,2,orange);
       beam(V(1011,3,z+8*s),V(1001,33,z+6*s),2,2,orange);
@@ -803,7 +846,7 @@ function harbor(ground,berth,port,lots){
       beam(V(994,12,z+7.4*s),V(1008,12,z+7.4*s),1.21,1.1,orange);
       for(let j=0;j<12;j++){
         const a=950+j*6.4,b=z+s*4.08,dy=j%2?1.36:-1.36;
-        beam(V(a,32+dy,b),V(a+6.4,32-dy,b),.28,.33,0x865024);
+        detail.beam(V(a,32+dy,b),V(a+6.4,32-dy,b),.28,.33,0x865024);
       }
       beam(V(958,30.51,z+2*s),V(958,16.1,z+.53*s),.13,.13,slate);
       beam(V(962,30.51,z+2*s),V(962,16.1,z+.53*s),.13,.13,slate);
@@ -828,7 +871,11 @@ function harbor(ground,berth,port,lots){
         mesh.box(1006+i*2.87,37.65,z+s*2.24,2.23,.36,3.65,0x343b40);
     }
   }
-  // A small service strip overlooking the harbour.
+  // Keep the service strip separate from the terminal. Their roofs
+  // are more than a kilometre apart, often on opposite sides of the jet.
+  const quay=indexed(mesh.geometry(detail));
+  mesh=parts();detail=parts();
+  const firstService=lots.length;
   const frontage=streetPlan();
   frontage.survey(roads[0],roadCurve(roads[0]));
   for(let i=0;i<9;i++){
@@ -838,6 +885,7 @@ function harbor(ground,berth,port,lots){
     box(x,y+9,z,44,1.2,76,i%2?0x767575:slate);
     for(let j=-1;j<=1;j++)box(x-21.2,y+4,z+j*21,1,7.6,14,0x494b4c);
     for(let j=0;j<4;j++)box(x,y+10,z+(j-1.5)*19,26,1.2,3.1,0x9fa7aa);
+    shedEquipment(detail,x,y,z,true);
     finish();
     // End the aprons on the east kerb, including the bend at the north
     // sheds. A rectangular slab would cover both traffic lanes here.
@@ -851,7 +899,12 @@ function harbor(ground,berth,port,lots){
       mesh.quad(verge(lo),verge(hi),[x-19,y+.15,hi],[x-19,y+.15,lo],0x686866);
     }
   }
-  return geometry();
+  const service=indexed(mesh.geometry(detail));
+  for(const [i,lot] of lots.entries()){
+    lot.geometry=i<firstService?quay:service;
+    lot.offset+=lot.geometry.userData.silhouette;
+  }
+  return {quay,service};
 }
 
 let detachWind;
@@ -909,10 +962,22 @@ export function windFarm(parent,mat){
   }
   function instances(parts,name){
     const mesh=new T.InstancedMesh(parts.geometry(),mat,windSites.length);
-    mesh.name=name;mesh.frustumCulled=false;parent.add(mesh);
+    mesh.name=name;parent.add(mesh);
     return mesh;
   }
   const towers=instances(mast,'Offshore towers'),blades=instances(rotor,'Wind turbines');
+  const balcony=parts(),bearing=parts();
+  turbineEquipment(balcony,bearing);
+  const galleries=instances(balcony,'Turbine galleries'),hubs=instances(bearing,'Pitch bearings');
+  function commit(mesh,count){
+    mesh.count=count;
+    mesh.visible=count>0;
+    if(!count)return;
+    // The contents change as each farm crosses the horizon. Refit the
+    // bounds so Three can skip the entire batch in each camera pass.
+    mesh.computeBoundingSphere();
+    mesh.instanceMatrix.needsUpdate=true;
+  }
   const fallen=new Map(),base=new T.Matrix4(),hub=new T.Matrix4();
   let clock=0;
   detachWind?.();
@@ -936,15 +1001,20 @@ export function windFarm(parent,mat){
       return count;
     }
   });
-  return (time,flightTime)=>{
+  return (time,flightTime,camera)=>{
     clock=time;
     for(const [i,at] of fallen)turbineDown(i,flightTime>=at);
     if(!parent.visible)return;
-    let n=0;
+    let n=0,near=0;
+    const tier=mat?.uniforms?.fidelityTier?.value??2;
+    const range=(13000+2250*tier)**2,close=(650+370*tier)**2;
     for(let i=0;i<windSites.length;i++){
       const age=Math.max(0,flightTime-(fallen.get(i)??Infinity));
       if(age>=8)continue;
       const [x,z]=windSites[i];
+      const p=camera?.position;
+      const d=p?(x-p.x)**2+(z-p.z)**2+(p.y-104)**2:0;
+      if(d>range)continue;
       // The pile folds at the waterline. The rotor freewheels to rest
       // before the entire assembly disappears beneath the surface.
       const tilt=Math.min(Math.PI/2,.063*age*age),coast=Math.min(3,age);
@@ -952,9 +1022,13 @@ export function windFarm(parent,mat){
       towers.setMatrixAt(n,base);
       hub.makeRotationZ(rotorAngle(time-age+coast-coast*coast/6,i)).setPosition(0,135,-14);
       blades.setMatrixAt(n++,hub.premultiply(base));
+      if(d<close){
+        galleries.setMatrixAt(near,base);
+        hubs.setMatrixAt(near++,hub);
+      }
     }
-    blades.count=towers.count=n;
-    towers.instanceMatrix.needsUpdate=blades.instanceMatrix.needsUpdate=true;
+    commit(towers,n);commit(blades,n);
+    commit(galleries,near);commit(hubs,near);
   };
 }
 
@@ -963,6 +1037,8 @@ export function coast(scene,ground,uniforms,common){
     uniforms,vertexColors:true,side:T.DoubleSide,
     vertexShader:common+`
       varying vec3 tint;
+      varying vec4 sheet;
+      varying float wash;
       void main(){
         mat4 transform=modelMatrix;
         #ifdef USE_INSTANCING
@@ -972,8 +1048,18 @@ export function coast(scene,ground,uniforms,common){
         vec3 n=normalize(mat3(transform)*normal);
         vec3 diffuse=ambient*(.7+.25*n.y)+sunlight*(.14+.77*max(0.,dot(n,sun)));
         vec3 lit=color*diffuse;
-        // Blue glazing picks up the sky and a narrow moving glint. Bake
-        // at the vertices so a close pass costs no extra texture samples.
+        // Dominant planes are local to each ship or rotating blade.
+        // Coating and wear therefore stay fixed to the part in motion.
+        vec3 axis=abs(normal);
+        vec2 uv=axis.y>max(axis.x,axis.z)?position.xz:
+          (axis.x>axis.z?position.zy:position.xy);
+        float range=distance(cameraPosition,p)/clamp(projectionMatrix[1][1]*.69,1.,4.);
+        float detail=1.-smoothstep(134.,430.+218.*fidelityTier,range);
+        float pane=1.-smoothstep(.009,.021,length(color-vec3(.0194,.0513,.0931)));
+        sheet=vec4(uv,detail,pane);
+        wash=(1.-smoothstep(.63,2.9,p.y))*(1.-axis.y);
+        // Glazing picks up the sky and a narrow moving glint. Warm
+        // interior light remains visible beyond the fine coating range.
         float glazing=smoothstep(.048,.073,color.b-color.r);
         if(glazing>0.){
           vec3 eye=normalize(cameraPosition-p);
@@ -981,14 +1067,36 @@ export function coast(scene,ground,uniforms,common){
           float rim=1.-abs(dot(eye,n));
           float flash=pow(max(0.,dot(sun,ray)),37.);
           lit+=glazing*(ambient*(.066+.27*rim*rim)+sunlight*.72*flash);
+          lit+=pane*night*vec3(.29,.157,.054)*(.72+.28*cos(uv.x*.71));
         }
         tint=atmosphere(lit,p);
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
       }`,
     fragmentShader:`
       varying vec3 tint;
+      varying vec4 sheet;
+      varying float wash;
+      uniform sampler2D earth;
+      uniform float storm,fidelityTier;
       void main(){
-        gl_FragColor=vec4(tint,1.);
+        // Reuse the terrain grain and its mip chain. Fine seams fade
+        // independently when a shallow sight angle foreshortens a plate.
+        vec2 uv=sheet.xy*vec2(.24,.43);
+        vec2 dx=dFdx(uv),dy=dFdy(uv),pixel=max(abs(dx)+abs(dy),vec2(.0001));
+        vec3 paint=tint;
+        if(sheet.z>.001&&fidelityTier>.5){
+          vec2 stretch=vec2(.51,.077);
+          vec3 grain=textureGrad(earth,uv*stretch,dx*stretch,dy*stretch).rgb-.5;
+          vec2 cell=fract(uv+vec2(.317,.134));
+          vec2 seam=(1.-smoothstep(vec2(.002),vec2(.014)+pixel,min(cell,1.-cell)))*
+            (1.-smoothstep(vec2(.004),vec2(.068),pixel));
+          float oxide=smoothstep(.14,.37,grain.x+grain.z*.16+wash*.12);
+          float wet=clamp(wash+.52*storm+grain.x*.28,0.,1.);
+          vec3 steel=vec3(1.+.23*grain.x+.077*grain.y-.22*max(seam.x,seam.y)-.19*wet);
+          steel-=vec3(.023,.153,.246)*oxide;
+          paint*=mix(vec3(1.),steel,sheet.z*(1.-sheet.w));
+        }
+        gl_FragColor=vec4(paint,1.);
         #include <colorspace_fragment>
       }`
   });
@@ -1002,34 +1110,36 @@ export function coast(scene,ground,uniforms,common){
     return obj;
   };
   const points=lighthouseSites;
-  const spans=[],towers=lighthouses(ground,points,spans);
-  towers.setIndex(Array.from({length:towers.attributes.position.count},(_,i)=>i));
-  // Collapse uses the district material with plain, untextured surfaces.
-  towers.setAttribute('surface',new T.Uint8BufferAttribute(new Uint8Array(towers.index.count*3),3));
-  add(shore,towers,'Lighthouses');
+  const spans=[];
+  const markers=lighthouses(ground,points,g=>{
+    spans.push({geometry:g,index:g.index,start:0,count:g.index.count});
+    rangeDetail(add(shore,g,'Lighthouses'),2000);
+  });
+  add(shore,markers,'Channel markers');
   const moored=[],port=[],lots=[];
   let clock=0;
-  const quay=harbor(ground,(geometry,x,z,length,width,height)=>{
+  const {quay,service}=harbor(ground,(geometry,x,z,length,width,height,fine)=>{
     const root=new T.Group();
     root.name=length>50?'Moored freighter':'Harbour tug';
     root.position.set(x,0,z);root.rotation.y=Math.PI/2;
     shore.add(root);
-    const sink=breakable(root,add(root,geometry,'Hull'),length,width,height);
+    const shell=add(root,geometry,'Hull'),sink=breakable(root,shell,length,width,height);
+    const near=add(shell,fine,'Deck tackle and cargo hardware');
     const id=routes.length+moored.length;
     shipSolid(id,root,root.children[0],id);
-    moored.push({root,sink,duration:length>50?13:7});
+    moored.push({root,sink,near,duration:length>50?13:7});
   },port,lots);
-  const vertices=quay.attributes.position.count;
-  quay.setIndex(Array.from({length:vertices},(_,i)=>i));
-  quay.setAttribute('surface',new T.Uint8BufferAttribute(new Uint8Array(vertices*3),3));
-  add(shore,quay,'Port and warehouses');
+  rangeDetail(add(shore,quay,'Port and warehouses'),1430);
+  rangeDetail(add(shore,service,'Service sheds'),1080);
   coastalSolids(ground,port,()=>clock);
   const updateSettlements=settlements(scene,ground,uniforms,common,roads,register=>{
-    for(const {x,z,w,d,bottom,eaves,tiers,boxes,start,count} of lots){
+    for(const {x,z,w,d,bottom,eaves,tiers,boxes,start,count,offset,extra,geometry} of lots){
       const lot=register(x,z,w,d,eaves);
       lot.kind=tiers?'cargo':'warehouse';
       lot.bottom=bottom;
-      lot.parts=[{index:quay.index,geometry:quay,start,count}];
+      const {index}=geometry;
+      lot.parts=[{index,geometry,start,count}];
+      if(extra)lot.parts.push({index,geometry,start:offset,count:extra});
       if(tiers){
         lot.tiers=tiers;
         lot.wreck=crushedStack;
@@ -1054,7 +1164,7 @@ export function coast(scene,ground,uniforms,common){
   const enabled=new T.Float32BufferAttribute(codes.map(()=>1),1);
   beacons.setAttribute('enabled',enabled);
   points.forEach(([x],i)=>{
-    lighthouseLots.get(x).parts.push({...spans[i],geometry:towers,index:towers.index},
+    lighthouseLots.get(x).parts.push(spans[i],
       {index:enabled,start:i,count:1});
   });
   const glows=new T.Points(beacons,new T.ShaderMaterial({
@@ -1094,6 +1204,7 @@ export function coast(scene,ground,uniforms,common){
     const sink=breakable(mesh,add(mesh,ferry(i),'Hull'),132,23.4,8,i%2?1:-1);
     shipSolid(i,mesh,mesh.children[0],i);
     const near=add(mesh,fittings,'Ferry deck equipment');
+    rangeDetail(near,820,true);
     return {mesh,near,sink,route,pose:{}};
   });
   return (camera,time,weather)=>{
@@ -1102,13 +1213,15 @@ export function coast(scene,ground,uniforms,common){
     updateSettlements(camera,time,weather.startTime||0);
     shore.visible=Math.hypot(pos.x,pos.z+4200)<17500;
     turbines.visible=Math.min(Math.hypot(pos.x+20200,pos.z+12800),Math.hypot(pos.x+3400,pos.z-10500))<23000;
-    updateWind(time,time-(weather.startTime||0));
+    updateWind(time,time-(weather.startTime||0),camera);
     const hits=scene.userData.wrecks,flightTime=time-(weather.startTime||0);
+    const scale=detailScale(camera,uniforms.fidelityTier.value);
     for(let i=0;i<moored.length;i++){
-      const {root,sink,duration}=moored[i];
+      const {root,sink,duration,near}=moored[i];
       const age=flightTime-(hits?.[i+boats.length]??Infinity);
       uniforms.mooredShadow.value.setComponent(i,25*Math.min(1,Math.max(0,age/duration-.24)*1.7));
       root.visible=age<duration;
+      near.visible=age<0&&root.position.distanceToSquared(pos)<(1270*scale)**2;
       if(root.visible)sink(age,duration);
     }
     for(let i=0;i<boats.length;i++){
@@ -1123,7 +1236,7 @@ export function coast(scene,ground,uniforms,common){
       mesh.rotation.set(.009*Math.cos(time+.4*i),Math.atan2(-dx,-dz),.016*Math.sin(time*.86+i)*(1+(weather.storm||0)),'YXZ');
       const distance=mesh.position.distanceToSquared(pos);
       mesh.visible=age<15&&distance<14000**2;
-      near.visible=age<0&&distance<1650**2;
+      near.visible=age<0&&distance<(1650*scale)**2;
       if(mesh.visible)sink(age,15);
       if(age>=0)uniforms.ferries.value[i].set(1e6,1e6,0,-1);
       else uniforms.ferries.value[i].set(x,z,dx,dz);

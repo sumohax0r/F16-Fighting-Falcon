@@ -1,4 +1,5 @@
 import {ignitionSeconds,seatSeconds} from './rescue-limits.js';
+import {NOVA_SOUND} from './nova.js';
 
 // The seat events follow the pilot's clock, including slow playback and
 // pauses. The canopy itself is cued by actual inflation, not elapsed time.
@@ -27,6 +28,12 @@ export function createImpactAudio(watch,play){
     // Manual stores and guided bombs already have physical fronts. Online
     // kills enter m.impacts one tick before pressure() consumes them.
     const same=(pos,t)=>Math.abs(t-time)<.4&&pos.distanceToSquared(p)<1;
+    // NOVA has its own travelling front, even on a guided hit without
+    // an ordinary impact record. Only pressure() cues it at the aircraft.
+    if(watch.nova??m.novaBlasts?.some(w=>same(w.pos,w.time))){
+      if(!earlyCue)play('cameraImpact',NOVA_SOUND);
+      return;
+    }
     const front=m.fronts?.findLast(w=>same(w.p,w.time));
     const hit=m.impacts?.findLast(h=>same(h.pos,h.time));
     const scale=front?.scale??hit?.scale??watch.impactScale??1;
@@ -42,7 +49,9 @@ export function createImpactAudio(watch,play){
     const watching=watch.phase==='impact';
     if(watching&&!heard)impact(f,m);
     heard=watching;
-    if(watch.phase!=='arming')earlyCue=false;
+    // While the new round is still flying, any burst we heard belongs
+    // to an earlier launch. Keep only a cue from a real early contact.
+    if(watch.phase!=='arming'||!watch.impactPoint)earlyCue=false;
     for(let i=airbursts.length-1;i>=0;i--){
       const wave=airbursts[i],age=f.time-wave.time;
       const meters=f.pos.distanceTo(wave.pos);

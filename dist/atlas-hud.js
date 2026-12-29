@@ -1,114 +1,186 @@
-import {clamp,position,headingText,FT,NM,RAD} from './flight.js';
+import {clamp,position,FT,NM,RAD} from './flight.js';
 import {waypoint,waypointCue} from './navigation.js';
 
-const {min,max,round,abs}=Math;
+const {min,max,round,abs,sin,cos,atan2,PI}=Math;
 const ray=position(),threat=position();
-const cyan='#86eeff',green='#aaffbf';
+const cyan='#81edff',green='#90ffc0',amber='#ffb967',white='#f3fbff';
+const wrap=a=>atan2(sin(a),cos(a));
 
-// The map owns the pilot's mark. A new destination must immediately
-// remove tanker cues, even before the next fuel-system update.
 export function activeTanker(f,m){
   const r=m.refueling;
   return r?.target&&r.mark&&r.mark===waypoint(f)?r:null;
 }
 
-// A cyan pair of arcs is the predicted join point, not a weapon lock.
-// The open centre leaves the real tanker and its lights visible.
-function flyTo(c,W,H,f,r,camera,scale,contact,top){
-  const dx=r.mark.x-f.pos.x,dz=r.mark.z-f.pos.z;
-  const relative=Math.atan2(dx,-dz)-f.heading;
-  const turn=Math.atan2(Math.sin(relative),Math.cos(relative));
+// A fly-to command, in aircraft axes. Reduce the closure target as the
+// receiver approaches the capture box. The match test is in true airspeed,
+// while the numeric readout is the tanker’s indicated speed in knots.
+export function tankerDirector(f,r,input={},touch=false){
+  const t=r.target,range=r.distance??f.pos.distanceTo(t.pos);
+  const dx=r.dx||0,dy=r.dy||0,dz=r.dz??range;
+  const angle=wrap(t.heading-f.heading);
+  const behind=dz>=-4&&abs(angle)<.37;
+  const near=range<450&&behind;
+  const docked=r.phase==='connected'||r.phase==='complete';
+  const automatic=docked||r.assist||r.phase==='joining'||r.phase==='deploying';
+  const relX=r.mark.x-f.pos.x,relZ=r.mark.z-f.pos.z;
+  const turn=wrap(atan2(relX,-relZ)-f.heading);
+  const elevation=atan2(r.mark.y-f.pos.y,max(1,Math.hypot(relX,relZ)));
+  const approach=clamp((range-185)/265);
+  // Do not ask the pilot to chase a bearing that flips when passing the
+  // boom. In formation the target becomes the receptacle in tanker space.
+  let x=clamp(turn/.38,-1,1),y=clamp((elevation-f.elevation)/.19,-1,1);
+  if(near||automatic){
+    const lateral=dx/47+angle*1.9,vertical=dy/39-f.elevation*2;
+    x=near&&!automatic?x*approach+lateral*(1-approach):dx/7;
+    y=near&&!automatic?y*approach+vertical*(1-approach):dy/5;
+  }
+  const needTurn=!behind&&range<1500;
+  if(needTurn&&!automatic){
+    // A rear join cannot be flown straight at a crossing tanker.
+    x=Math.sign(abs(angle)>.37?angle:turn)||1;
+  }
+  const match=clamp((dz-205)*.043,0,65);
+  const closure=needTurn?0:range>1600?clamp((range-300)*.032,20,75):match;
+  const diff=r.delta??(f.speed-(t.speed??f.speed));
+  const error=diff-closure;
+  const tolerance=clamp(8.5+max(0,dz-235)*.007,8.5,22);
+  const aligned=abs(dx)<=42&&abs(dy)<=36&&dz>=-4&&dz<=235&&
+    abs(angle)<.28&&abs(f.elevation)<.16&&abs(wrap(f.bank-(t.bank||0)))<.62;
+  const pad=input.gamepad;
+  const key=(k,p,touchKey)=>pad?p:touch?touchKey:k;
+  let action='',cap='',direction=0;
+  if(docked)action=r.phase==='complete'?'FULL':'FUEL';
+  else if(automatic)action=r.phase==='deploying'?'BOOM':'JOIN';
+  else if(f.gear>.1||f.gearTarget){action='GEAR UP';cap=key(input.gearKey||'G','B','Gear')}
+  else if(r.wait>0)action='RESET';
+  else if(needTurn)action='REJOIN';
+  else if(input.burner||f.burner>.1){action='A/B OFF';cap=key('Shift','RT','A/B')}
+  else if(error>tolerance){action='BRAKE';cap=key('B','LT','Brake');direction=-1}
+  else if(error< -tolerance){action='POWER';cap=key('W','D-pad ↑','+');direction=1}
+  else if(near&&abs(wrap(f.bank-(t.bank||0)))>.61)action='LEVEL';
+  else if(input.throttle||input.brake||input.level||abs(input.pitch)>.28||abs(input.roll)>.28||abs(input.yaw)>.28)
+    action='RELEASE';
+  else action=aligned?'HOLD':'STEADY';
+  return {range,turn,near,x:clamp(x,-1,1),y:clamp(y,-1,1),automatic,docked,aligned,action,cap,
+    direction,offset:clamp(error/(5*tolerance),-1,1),bank:wrap(f.bank-(t.bank||0))};
+}
+
+function stroke(c,col,width=1.75){
+  c.strokeStyle='#001017c9';c.lineWidth=width+2;c.stroke();
+  c.strokeStyle=col;c.lineWidth=width;c.stroke();
+}
+function chevrons(c,x,y,angle,a,color){
+  c.save();c.translate(x,y);c.rotate(angle);c.beginPath();
+  for(const k of [0,-.83*a]){
+    c.moveTo(k-.63*a,-.78*a);c.lineTo(k+.13*a,0);c.lineTo(k-.63*a,.78*a);
+  }
+  stroke(c,color,2);c.restore();
+}
+
+// Project the predicted join point with the real camera, including freelook.
+// The open gate is separate from the small, body-relative steering display.
+function flyTo(c,W,H,r,camera,d,scale,contact,top){
   ray.copy(r.mark).applyMatrix4(camera.matrixWorldInverse);
   const focal=H/(2*Math.tan(camera.fov*RAD/2));
-  const cue=waypointCue(ray,turn,focal,W*.235,min(.175*H,max(10,H/2-top-18)));
+  const cue=waypointCue(ray,d.turn,focal,W*.26,min(.19*H,max(10,H/2-top-20)));
   const x=W/2+cue.x,y=H/2+cue.y;
   if(contact){
     threat.copy(contact).project(camera);
     if(abs(threat.z)<1&&abs(threat.x*W/2-cue.x)<44*scale&&abs(threat.y*H/2+cue.y)<60*scale)return;
   }
-  c.save();c.translate(x,y);
-  const a=max(10,scale*14);
+  const a=max(11,scale*17);
+  if(cue.angle!==null){chevrons(c,x,y,cue.angle,a*.77,cyan);return}
   c.beginPath();
-  if(cue.angle!==null){
-    c.rotate(cue.angle);
-    for(const d of [0,-.65*a]){
-      c.moveTo(d-.57*a,-.65*a);c.lineTo(d+.13*a,0);c.lineTo(d-.57*a,.65*a);
-    }
-  }else{
-    for(const side of [0,Math.PI]){
-      const start=side-.92;
-      c.moveTo(a*Math.cos(start),a*Math.sin(start));c.arc(0,0,a,start,side+.92);
-      const sign=side?-1:1;
-      c.moveTo(a*sign,0);c.lineTo(a*sign*1.53,0);
-    }
+  for(const i of [-1,1]){
+    c.moveTo(x+i*1.5*a,y);c.lineTo(x+i*a,y);
+    c.moveTo(x+i*a*.75,y-a*.62);c.lineTo(x+i*a,y-a*.62);c.lineTo(x+i*a,y+a*.62);c.lineTo(x+i*a*.75,y+a*.62);
   }
-  c.strokeStyle='#031619ce';c.lineWidth=3.4;c.stroke();
-  c.strokeStyle=cyan;c.lineWidth=1.75;c.stroke();
-  c.restore();
+  stroke(c,cyan);
 }
 
-// In the last few metres the bearing to a point directly beneath the
-// receiver can swing through 180 degrees. Replace it with a fly-to dot.
-// The dot moves toward the correction the pilot needs to make.
-function director(c,x,y,a,r){
-  const dx=clamp(r.dx/15,-1,1),dy=clamp(r.dy/10,-1,1);
-  c.strokeStyle='#b6dce980';c.lineWidth=1;
-  c.beginPath();c.moveTo(x-a,y);c.lineTo(x+a,y);c.moveTo(x,y-a);c.lineTo(x,y+a);
-  c.stroke();c.strokeRect(x-a*.26,y-a*.26,a*.52,a*.52);
-  c.fillStyle=abs(dx)<.26&&abs(dy)<.26?green:cyan;
-  c.beginPath();c.arc(x+dx*a,y-dy*a,max(2.2,a*.2),0,Math.PI*2);c.fill();
+function director(c,x,y,a,d){
+  // Move the small aircraft toward the diamond. When both are aligned the
+  // wing line and diamond turn green. Pointers show the required correction.
+  const u=d.x*a,v=-d.y*a;
+  const steady=d.aligned||d.automatic,color=steady?green:cyan;
+  c.save();c.translate(x,y);
+  c.strokeStyle='#b0d8e34f';c.lineWidth=1;c.beginPath();
+  c.moveTo(-a,0);c.lineTo(a,0);c.moveTo(0,-a);c.lineTo(0,a);c.stroke();
+  if(!d.docked){
+    const b=a*.24;
+    c.beginPath();c.moveTo(u-b,v);c.lineTo(u,v-b);c.lineTo(u+b,v);c.lineTo(u,v+b);c.closePath();
+    c.fillStyle=color;c.fill();
+    if(abs(d.x)>.44)chevrons(c,Math.sign(u)*(a+4),0,u<0?PI:0,a*.26,cyan);
+    if(abs(d.y)>.44)chevrons(c,0,Math.sign(v)*(a+4),v<0?-PI/2:PI/2,a*.26,cyan);
+  }
+  c.rotate(clamp(d.bank,-1.35,1.35));c.beginPath();
+  c.moveTo(-a*.62,0);c.lineTo(-a*.23,0);c.lineTo(0,a*.18);c.lineTo(a*.23,0);c.lineTo(a*.62,0);
+  c.moveTo(0,-a*.36);c.lineTo(0,-a*.13);
+  stroke(c,steady?green:white,1.6);c.restore();
 }
 
-export function drawTankerGuide(c,W,H,f,r,camera,{cockpit,bounds,scale,readability,contact,headingY,headingTape}){
-  const t=r.target,phase=r.phase,compact=H<530||W<730;
-  const connected=phase==='connected'||phase==='complete',color=connected?green:cyan;
-  const range=r.distance??f.pos.distanceTo(t.pos);
-  const close=range<150||phase==='joining'||phase==='deploying'||connected;
-  const align=close&&!connected&&Number.isFinite(r.dx)&&Number.isFinite(r.dy);
-  const portrait=bounds&&W<=H;
+export function drawTankerGuide(c,W,H,f,r,camera,{cockpit,bounds,scale,readability,contact,headingY,headingTape,input={},touch=!!bounds}){
+  const t=r.target,d=tankerDirector(f,r,input,touch);
+  const color=d.docked||d.automatic||d.action==='HOLD'?green:d.action==='BRAKE'||d.action==='RESET'?amber:cyan;
+  const compact=H<550||W<730,portrait=bounds&&W<=H;
   const gutter=bounds&&!portrait?max(bounds.left+min(.27*W,320),bounds.right+bounds.nav)+7:12;
-  const mid=W/2,span=W-2*gutter;
-  // At narrow landscape sizes, the radio and fuel widget occupy opposite
-  // sides of the screen. Drop below them if there is no centre channel.
-  const stacked=span<186;
-  const size=round((compact?12:max(13,16*scale))*(readability===2?1.1:1));
-  const width=round(min(stacked?W*.55:span,26*size));
-  const height=size*2+10;
-  const x=round(mid-width/2),right=x+width;
+  const span=W-2*gutter,stacked=span<185;
+  const size=round((compact?12:max(13,15*scale))*(readability===2?1.12:1));
+  const width=round(min(stacked?W*.59:span,size*22));
+  const height=round(size*(compact?3.35:3.8));
   const top=round(cockpit?(portrait?bounds.top+bounds.bar+72:bounds?.top??max(10,H*.021)):
-    headingY+(headingTape?27:17));
-  const y=stacked?max(top,(bounds?.top??0)+(bounds?.bar??0)*2+12):top;
-  c.save();
-  if(!close)flyTo(c,W,H,f,r,camera,scale,contact,y+height);
-  const inset=align?height:0,left=x+8+inset,room=width-16-inset;
-  c.fillStyle=readability?'#020a10':'#061721cc';
-  c.beginPath();c.moveTo(x,y);c.lineTo(right,y);c.lineTo(right,y+height-7);
-  c.lineTo(right-7,y+height);c.lineTo(x,y+height);c.closePath();c.fill();
+    headingY+(headingTape?29:18));
+  const y=stacked?max(top,(bounds?.top??0)+(bounds?.bar??0)+10):top;
+  const x=round((W-width)/2),left=x+height+6,right=x+width-9;
+  const room=right-left,narrow=room<162;
+  c.save();c.lineJoin='round';c.lineCap='round';
+  if(!d.near&&!d.automatic)flyTo(c,W,H,r,camera,d,scale,contact,y+height);
+  c.fillStyle=readability?'#020a10':'#061721df';
+  c.beginPath();c.moveTo(x,y);c.lineTo(x+width,y);c.lineTo(x+width,y+height-7);
+  c.lineTo(x+width-7,y+height);c.lineTo(x,y+height);c.closePath();c.fill();
   c.fillStyle=color;c.fillRect(x,y,2,height);
-  if(align)director(c,x+height*.55,y+height/2,height*.32,r);
-  const bearing=close?t.heading:Math.atan2(r.mark.x-f.pos.x,f.pos.z-r.mark.z);
-  const distance=range<1000?round(range)+' M':(range/NM).toFixed(1)+' NM';
-  const altitude=round(t.pos.y*FT)+' FT',speed=round(t.ias)+' KT';
-  const course=headingText(bearing)+'°';
-  const label=room<221?t.name.toUpperCase().replace('ATLAS ','A'):t.name.toUpperCase();
-  const heading=close?'HDG '+course:course+'  '+distance;
-  c.textAlign='left';c.textBaseline='middle';c.font='600 '+size+'px Cond,sans-serif';
-  c.fillStyle=color;
-  c.fillText(label+'   '+altitude+'   '+speed,left,y+size*.5+3,room*.63);
-  c.textAlign='right';
-  c.fillText(heading,right-8,y+size*.5+3,room*.35);
-  const fuel=phase==='complete'?1:clamp(f.fuel/max(1,f.fuelCapacity||1));
-  const command=r.command||'Join from behind';
-  const commandY=y+size*1.5+5;
-  c.textAlign='left';c.fillStyle='#f4fbff';
-  c.fillText(command,left,commandY,room*(connected?.63:1));
-  if(connected){
-    c.fillStyle=green;c.textAlign='right';
-    c.fillText('+'+round(r.delivered||0)+' KG   '+Math.floor(100*fuel)+'%',right-8,commandY,room*.35);
+  c.fillStyle='#b1d5e42e';c.fillRect(left-5,y+4,1,height-8);
+  director(c,x+height/2+2,y+height/2,height*.32,d);
+  function label(value,px,py,col,maxWidth,align='left',factor=1){
+    c.font='600 '+round(size*factor)+'px Cond,sans-serif';c.textAlign=align;
+    c.textBaseline='middle';c.fillStyle=col;c.fillText(value,px,py,maxWidth);
   }
-  if(connected||phase==='deploying'){
-    c.fillStyle='#c1dced45';c.fillRect(x+2,y+height-2,width-10,2);
-    c.fillStyle=color;c.fillRect(x+2,y+height-2,(width-10)*(connected?fuel:clamp(t.boom)),2);
+  const distance=d.range<1000?round(d.range)+' M':(d.range/NM).toFixed(1)+' NM';
+  const upper=y+height*.24,lower=y+height*.73;
+  label(t.name.toUpperCase()+'   '+distance,left+2,upper,cyan,room*.54);
+  const fuel=r.phase==='complete'?1:clamp(f.fuel/max(1,f.fuelCapacity||1));
+  const altitude=round(t.pos.y*FT)+' FT',speed=round(t.ias)+' KT';
+  label(d.docked?'+'+round(r.delivered||0)+' KG':narrow?speed:altitude+'   '+speed,right,upper,white,room*.44,'right',.93);
+  const split=left+room*.47;
+  // Touch buttons often share their name with the action. Show it once.
+  const cap=touch&&!input.gamepad&&d.action.startsWith(d.cap.toUpperCase())?'':d.cap;
+  const keyWidth=cap?min(room*.21,max(size*1.4,size*(cap.length*.51+.47))):0;
+  if(cap){
+    c.fillStyle='#e6f6fb26';c.fillRect(left+2,lower-size*.63,keyWidth,size*1.22);
+    c.strokeStyle=color;c.lineWidth=1;c.strokeRect(left+2,lower-size*.63,keyWidth,size*1.22);
+    label(cap,left+5,lower,white,keyWidth-5,'left',.87);
+  }
+  label(d.action,left+keyWidth+(cap?8:2),lower,color,split-left-keyWidth-10);
+  if(d.docked||d.automatic){
+    const value=d.docked?fuel:r.phase==='deploying'?clamp(t.boom):clamp(1-abs(r.dz??d.range)/235);
+    const w=room*.48-(d.docked?size*2.5:0);
+    c.fillStyle='#beeeee4d';c.fillRect(split,lower-2,w,4);
+    c.fillStyle=green;c.fillRect(split,lower-2,w*value,4);
+    if(d.docked)label(Math.floor(100*fuel)+'%',right,lower,green,size*2.65,'right');
+  }else{
+    // Throttle moves the white index towards the green window. The
+    // chevrons always point back towards it, independent of bank angle.
+    const axis=split+(right-split)*.5,span=(right-split)*.37;
+    c.fillStyle='#abcadf65';c.fillRect(axis-span,lower-1,2*span,2);
+    c.fillStyle='#84ffb77d';c.fillRect(axis-span*.2,lower-size*.38,span*.4,size*.76);
+    c.fillStyle=white;c.fillRect(round(axis+span*d.offset)-1,lower-size*.51,2,size);
+    if(d.direction){
+      // Place the arrows behind the moving index. The green zone remains
+      // visible even when only a very small correction is needed.
+      const index=axis+span*d.offset;
+      chevrons(c,index-4*d.direction,lower,d.direction>0?0:PI,min(size*.44,room*.03),color);
+    }
+    else if(d.action==='LEVEL')chevrons(c,axis,lower,d.bank>0?PI:0,size*.45,white);
   }
   c.restore();
 }

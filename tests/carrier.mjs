@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../dist/three.module.js';
 import {makeCarrier} from '../dist/carrier.js';
-import {carrier} from '../dist/airfields.js';
+import {carrier,catapults,onDeck} from '../dist/airfields.js';
+import {solidHit} from '../dist/solids.js';
+import {tractorPositions} from '../dist/carrier-tractors.js';
 
 const ship=makeCarrier();
 ship.updateMatrixWorld();
@@ -75,24 +77,65 @@ test('paint and non-skid share one procedural grain texture without DOM or exter
   }
 });
 
-test('unobstructed 320 × 50 m landing strip is flat at deck level',()=>{
+test('unobstructed 480 × 75 m landing strip is flat at deck level',()=>{
+  assert.equal(carrier.halfLength,240);
+  assert.equal(carrier.halfWidth,37.5);
   for(const child of ship.children) {
     const a=child.geometry.attributes.position;
     for(let i=0;i<a.count;i++) if(a.getY(i)>0)
       assert.ok(Math.abs(a.getX(i))>carrier.halfWidth,'raised vertex in the landing strip');
   }
-  for(const z of [-160,-159.9,-150,-145,-90,-52,-20,0,24,53,...carrier.wires,117,145,159.9,160])
-    for(const x of [-25,-24.99,-12.5,-3,0,8,16,24.99,25])
+  for(const z of [-240,-239.9,-205,-160,-90,-52,-20,0,24,53,...carrier.wires,174,205,239.9,240])
+    for(const x of [-37.5,-37.49,-25,-12.5,-3,0,8,16,25,37.49,37.5])
       assert.ok(Math.abs(below(x,z))<1e-5,'deck at '+[x,z]);
-  assert.ok(below(35,-12)>40);
-  assert.ok(below(-28.8,120)>3);
+  assert.ok(below(52.5,-18)>40);
+  assert.ok(below(-43.2,180)>3);
+  for(const [x,z,d] of tractorPositions){
+    const height=below(x-.48*d,z-.85*d);
+    assert.ok(height>1.6&&height<2.2,'tractor kept vehicle size at '+[x,z]);
+  }
 });
 
 test('arresting stripes cover the simulated wires and deck follows the service rim',()=>{
   const paint=ship.getObjectByName('Flight deck markings');
-  for(const z of carrier.wires) for(const x of [-16,0,16])
+  for(const z of carrier.wires) for(const x of [-24.7,0,24.7])
     assert.ok(Math.abs(below(x,z,paint))<1e-5);
+  for(const {x,z} of catapults)for(const station of [z,-180,-220])
+    assert.ok(Math.abs(below(x,station,paint))<1e-5);
   const hull=ship.getObjectByName('Hull and island');
   for(const [z,left,right] of carrier.rim) for(const x of [-left+.05,right-.05])
     assert.ok(below(x,z,hull)>=-1e-5,'deck reaches edge at '+[x,z]);
+});
+
+test('extended bow, stern and tapered deck match camera collision and wheel contact',()=>{
+  const sweep=(x,z)=>solidHit(
+    new T.Vector3(carrier.x+x,carrier.y+1,carrier.z+z),
+    new T.Vector3(carrier.x+x,carrier.y-1,carrier.z+z));
+  for(const [x,z] of [[0,239.99],[37.49,-239.99],[-46.2,-160],[56,115],[-47,191]]){
+    assert.ok(onDeck(carrier.x+x,carrier.z+z));
+    assert.equal(sweep(x,z),.5);
+  }
+  for(const [x,z] of [[0,240.01],[37.51,-239.99],[-48,-160],[59,115],[-50,191]]){
+    assert.ok(!onDeck(carrier.x+x,carrier.z+z));
+    assert.equal(sweep(x,z),Infinity);
+  }
+});
+
+test('the active wire yields to the moving hook and restores at release or rewind',()=>{
+  const paint=ship.getObjectByName('Flight deck markings');
+  const position=paint.geometry.attributes.position,initial=position.array.slice();
+  const update=ship.userData.updateSurface;
+  for(const caughtWire of carrier.wires){
+    const version=position.version;
+    const f={arrest:30,caughtWire};
+    update(4,{},2,f);
+    update(5,{},2,f);
+    assert.equal(position.version,version+1);
+    for(const z of carrier.wires){
+      const visible=below(10,z,paint)!==undefined;
+      assert.equal(visible,z!==caughtWire);
+    }
+    update(1,{},2);
+    assert.deepEqual(position.array,initial);
+  }
 });

@@ -15,7 +15,10 @@ export function packFrame({match,time,scores,actors,shots,events,won,battle,cont
         ...(a.rescue.time==null?[]:[a.rescue.time,a.rescue.openAt,a.rescue.freefall,a.rescue.dive])]]:[]),
       // NPCs have no player inventory fields or rescue. Extend only
       // servicing aircraft, leaving existing field positions intact.
-      ...(a.servicePhase?[null,null,null,null,a.servicePhase]:[])]),
+      ...(a.servicePhase?[null,null,null,null,a.servicePhase]:[]),
+      // Air tracks only exist for living players. Reuse the frame-local
+      // aircraft index and leave single-target snapshots byte-identical.
+      ...(a.tracks?[null,null,a.tracks.map(([id,lock,wait])=>[ref(id),lock,...(wait?[wait]:[])])]:[])]),
     shots.map(s=>[s.id,ref(s.from),ref(s.to),s.pos,s.rot]),
     events.map(e=>[e.id,e.time,e.type,ref(e.from),ref(e.to),e.pos,...(e.roundId?[e.kind,e.roundId]:[]),...(e.properties?[e.properties]:[])])];
   if(contest)frame.push(!!won,null,contest);

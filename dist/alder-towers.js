@@ -1,6 +1,6 @@
 // Port Alder's old exchange faces all four approaches. The dial inlays
 // share the clock chamber's collision volume and the tower's draw range.
-function clocks(layer,P,y,r){
+function clocks(layer,P,y,r,detail){
   for(const s of [-1,1])for(const alongX of [true,false]){
     const point=(u,v,offset)=>alongX?P(s*u,y+v,s*(r+offset)):P(s*(r+offset),y+v,-s*u);
     const polar=(a,len,offset)=>point(Math.sin(a)*len,Math.cos(a)*len,offset);
@@ -22,17 +22,63 @@ function clocks(layer,P,y,r){
     for(const [angle,len] of [[-1,4.4],[1.05,6]])
       layer.face(ink,[polar(angle-1.57,.5,.22),polar(angle,len,.22),
         polar(angle+1.57,.5,.22),polar(angle,-1,.22)]);
+    for(let i=0;i<60;i++)if(i%5){
+      const a=i*Math.PI/30;
+      detail.face(0x77553b,[polar(a-.009,6.56,.12),polar(a+.009,6.56,.12),
+        polar(a+.009,6.12,.12),polar(a-.009,6.12,.12)]);
+    }
     layer.face(brass,[polar(0,.57,.29),polar(Math.PI/2,.57,.29),
       polar(Math.PI,.57,.29),polar(-Math.PI/2,.57,.29)]);
     for(const sign of [-1,1]){
       const u=sign*9.25;
       layer.face(0x58988a,[point(u-.54,-9,.06),point(u+.54,-9,.06),
         point(u+.54,9,.06),point(u-.54,9,.06)],-1);
+      // Faceted corner bosses are cast into the four dial surrounds.
+      for(const t of [-1,1]){
+        const rim=[point(5.4*sign,7*t,.04),point(7*sign,5.4*t,.04),
+          point(8.6*sign,7*t,.04),point(7*sign,8.6*t,.04)];
+        for(let i=0;i<4;i++)detail.face(i%2?brass:0xb67848,
+          [rim[i],rim[(i+1)%4],point(7*sign,7*t,.45)]);
+      }
     }
   }
 }
 
-export function alderTower(layer,b,city,design){
+// The mill windows have segmental brick heads. The narrow inner ring
+// turns back into the glazing, making the masonry read in profile too.
+function arches(detail,point,span,bays,top,variant,brick,stone,metal){
+  const width=span*2/bays,n=7+variant*2;
+  const spring=top-2.24-.56*variant;
+  for(let i=0;i<bays;i++){
+    const left=width*i-span+(i?1.14:2.49);
+    const right=width*(i+1)-span-(i===bays-1?2.49:1.14);
+    const mid=(left+right)/2,r=(right-left)/2;
+    const hub=point(mid,spring,.11);
+    function section(j){
+      const a=(j/n-.5)*Math.PI,dx=Math.sin(a),dy=Math.cos(a);
+      const y=spring+dy*(top-spring-.24);
+      return [point(mid+r*dx,top,.48),point(mid+r*dx,y,.48),
+        point(mid+(r-.45)*dx,y-.48*dy,.53),point(mid+(r-.45)*dx,y-.48*dy,.04)];
+    }
+    let a=section(0);
+    for(let j=1;j<=n;j++){
+      const b=section(j);
+      detail.face(brick,[a[0],b[0],b[1],a[1]]);
+      detail.face(j*2===n+1?stone:j%2?0xb88d6e:0xc69f79,[a[1],b[1],b[2],a[2]]);
+      detail.face(0x673b30,[a[2],b[2],b[3],a[3]]);
+      if(j%2===0){
+        const tip=t=>point(mid+(r-.45)*Math.sin(t),spring+(top-spring-.72)*Math.cos(t),.12);
+        const angle=(j/n-.5)*Math.PI;
+        detail.face(metal,[hub,tip(angle-.03),tip(angle+.03)]);
+      }
+      a=b;
+    }
+    detail.face(metal,[point(left,spring-.19,.14),point(right,spring-.19,.14),
+      point(right,spring,.14),point(left,spring,.14)]);
+  }
+}
+
+export function alderTower(layer,b,city,design,detail=layer){
   const {x,z,w,d,bottom,eaves,glassId}=b,h=eaves-bottom;
   const P=(u,y,v)=>[x+u,bottom+y,z+v];
   const block=(u,y,v,width,height,depth,color,top=color,wall=0)=>{
@@ -49,6 +95,7 @@ export function alderTower(layer,b,city,design){
   const trim=exchange?stone:[steel,stone,bronze,copper][design];
   const glass=[0x497a91,0x769498,0x3c5f68,0x4e847e][design];
   const podium=11.4+3.8*variant;
+  const interval=[38,91.2,60.8,76][design];
   band(-.2,h-1.38,0,glass,slate,glassId*4+design+1);
 
   // Brick piers frame the original warehouse windows. Continue selected
@@ -66,10 +113,11 @@ export function alderTower(layer,b,city,design){
     const bays=Math.round(span/6);
     // Bond the copper canopy to the projecting pier line. A central
     // pier splits even bay counts into a pair of glazed vestibules.
-    const panel=(a,b,y,top,out,col)=>{
-      const point=(u,t)=>front?P(u,t,side*(d+out)):P(side*(w+out),t,u);
-      layer.face(col,[point(a,y),point(b,y),point(b,top),point(a,top)]);
+    const point=(u,t,out)=>front?P(u,t,side*(d+out)):P(side*(w+out),t,u);
+    const panel=(a,b,y,top,out,col,target=layer,code=0)=>{
+      target.face(col,[point(a,y,out),point(b,y,out),point(b,top,out),point(a,top,out)],code);
     };
+    arches(detail,point,span,bays,podium-1.6,variant,brick,stone,slate);
     for(let i=1;i<bays;i++){
       const u=span*(2*i/bays-1);
       pier(u,1,2.28,podium-2.6,.54,brick);
@@ -79,31 +127,56 @@ export function alderTower(layer,b,city,design){
         capital(1.94,podium-1.6,.74),capital(-1.94,podium-1.6,.74)]);
       layer.face(0x643833,[capital(-.52,6.04,.59),capital(.52,6.04,.59),
         capital(.52,podium-2.8,.59),capital(-.52,podium-2.8,.59)],-1);
-      if(exchange||design===1||design===2&&front||design===3&&!front)
+      if(exchange||design===1||design===2&&front||design===3&&!front){
         pier(u,podium+.52,exchange?2.1:1.24,h-podium-2.12,.48,trim);
+        // Fold the narrow arrises to catch a moving highlight. Keep them
+        // behind the mechanical belts and stepped crown ornament.
+        const y=podium+.52,top=h-1.6;
+        for(const s of [-1,1]){
+          const v=u+s*(exchange?.86:.45);
+          detail.face(s===1?bronze:steel,[point(v,y,.48),point(u,y,.61),
+            point(u,top,.61),point(v,top,.48)]);
+        }
+      }
     }
     pier(0,4.58,11.5,.52,.86,copper);
     panel(-5.75,5.75,4.58,4.77,.89,bronze);
     for(const sign of [-1,1]){
       const u=sign*(bays%2?2.15:3.23);
       panel(u-1.95,u+1.95,1,4.58,.14,bronze);
-      panel(u-1.75,u+1.75,3.8,4.43,.19,glass);
+      panel(u-1.75,u+1.75,3.8,4.43,.19,glass,layer,-4);
       for(const j of [-1,1]){
         const centre=u+j*.91;
-        panel(centre-.82,centre+.82,1.22,3.61,.19,slate);
+        panel(centre-.82,centre+.82,1.22,3.61,.19,slate,layer,-4);
         panel(u+j*.2-.07,u+j*.2+.07,1.85,2.7,.25,stone);
+        panel(centre-.8,centre+.8,1.26,1.62,.22,steel,detail);
       }
     }
     if(exchange||design===1){
       for(let i=-2;i<=2;i++){
         const rise=19-6*Math.abs(i);
-        pier(i*2.6,h-rise-1.6,2.38,rise,.68,i%2?bronze:stone);
+        // Recess the backing by the thickness of the enamel. A wing
+        // clipped by the ornament must still meet the surveyed pier line.
+        pier(i*2.6,h-rise-1.6,2.38,rise,i?.62:.68,i%2?bronze:stone);
+        if(!i)continue;
+        const u=i*2.6,t=h-rise-1.6;
+        for(const s of [-1,1])detail.face(s===1?copper:slate,[
+          point(u,t+.6,.68),point(u+s*.79,t+2.12,.68),
+          point(u+s*.79,h-1.6,.68),point(u,h-1.6,.68)]);
+      }
+    }
+    for(let y=interval;y<h-15;y+=interval){
+      // A row of copper brackets supports each projecting service floor.
+      for(let j=0;j<bays;j++){
+        const u=span*((2*j+1)/bays-1);
+        panel(u-.42,u+.42,y,y+2.3,.76,exchange?bronze:trim,detail);
+        detail.face(steel,[point(u-.42,y,.76),point(u+.42,y,.76),
+          point(u+.26,y-1.32,.07),point(u-.26,y-1.32,.07)]);
       }
     }
   }
   for(const s of [-1,1])for(const t of [-1,1])
     block(s*(w-.93),1,t*(d-.93),3.12,h-2.58,3.12,trim);
-  const interval=[38,91.2,60.8,76][design];
   for(let y=interval;y<h-15;y+=interval){
     band(y,2.3,.72,slate,steel,-1);
     band(y+2.3,.52,.9,exchange?copper:trim);
@@ -111,13 +184,66 @@ export function alderTower(layer,b,city,design){
   band(h-1.6,1.12,.77,trim);
   band(h-.48,.48,.9,exchange?bronze:steel,0x484d4c);
 
+  // Folded flashing and a dark perimeter gutter leave the roof deck
+  // exposed. A mitre at each corner avoids overlapping coplanar quads.
+  for(const side of [-1,1])for(const front of [true,false]){
+    const edge=(s,lift,out)=>front?P(s*(w+out),h+lift,side*(d+out)):
+      P(side*(w+out),h+lift,s*(d+out));
+    detail.face(0x272f32,[edge(-1,.045,-.49),edge(1,.045,-.49),edge(1,.045,.39),edge(-1,.045,.39)]);
+    detail.face(exchange?bronze:steel,[edge(-1,.22,.39),edge(1,.22,.39),edge(1,.22,.9),edge(-1,.22,.9)]);
+    for(const out of [.39,.9])
+      detail.face(trim,[edge(-1,0,out),edge(1,0,out),edge(1,.22,out),edge(-1,.22,out)]);
+  }
+  // Banks of roof lights survive on the older conversions. Others carry
+  // low solar racks along one edge. Keep a maintenance aisle at each end.
+  for(const s of [-1,1]){
+    const solar=!exchange&&variant!==0&&s===1;
+    if(s===-1&&variant===2&&!exchange)continue;
+    const a=.755*w+.68,b=w-1.53,n=Math.floor(.26*d);
+    const step=d*1.45/n;
+    for(let i=0;i<n;i++){
+      const v=(i-n*.5)*step;
+      const corner=(u,t,y)=>P(s*u,h+y,v+t);
+      const A=corner(a,.18,.12),B=corner(b,.18,.12);
+      const C=corner(b,step-.18,.51),D=corner(a,step-.18,.51);
+      detail.face(solar?0x243d53:0x60818b,[A,B,C,D],solar?-5:-4);
+      const lowA=corner(a,.18,0),lowB=corner(b,.18,0);
+      const lowC=corner(b,step-.18,0),lowD=corner(a,step-.18,0);
+      detail.face(steel,[lowD,lowC,C,D]);
+      detail.face(slate,[lowA,lowB,B,A]);
+      detail.face(trim,[lowA,lowD,D,A]);
+      detail.face(trim,[lowB,lowC,C,B]);
+    }
+  }
+
+  // Recessed transoms divide the stepped copper lanterns. Only place
+  // them on the exposed elevations of adjacent stairheads.
+  function lantern(u,y,width,height,depth,ends=true){
+    for(const side of [-1,1])for(const front of [true,false]){
+      if(!front&&!ends)continue;
+      const window=(a,t,out)=>front?P(u+a,y+t,side*(depth/2+out)):
+        P(u+side*(width/2+out),y+t,a);
+      const span=(front?width:depth)-1.4;
+      const n=Math.max(1,Math.round(span/4.4)),step=span/n;
+      const sill=height-Math.min(3.7,.84*height),head=height-.5;
+      for(let i=0;i<n;i++){
+        const a=-span*.5+step*i+.17,b=a+step-.34;
+        detail.face(glass,[window(a,sill,.08),window(b,sill,.08),
+          window(b,head,.08),window(a,head,.08)],-4);
+      }
+      detail.face(bronze,[window(-span*.5,sill-.21,.18),window(span*.5,sill-.21,.18),
+        window(span*.5,sill,.18),window(-span*.5,sill,.18)]);
+    }
+  }
+
   // Setbacks, plant and signal lights are separate projectile targets
   // above the rectangular eaves, all destroyed with the same building.
   if(exchange){
     block(0,h,0,36,8,44,slate,copper,-1);
     block(0,h+8,0,29,7,32,stone,bronze,-2);
+    lantern(0,h+8,29,7,32);
     block(0,h+15,0,22,18,22,slate);
-    clocks(layer,P,h+24,11);
+    clocks(layer,P,h+24,11,detail);
     block(0,h+33,0,24,2,24,bronze,copper);
     for(let i=0;i<4;i++)block(0,h+35+i*3,0,20-4*i,3,20-4*i,copper,0x76afa0,-2);
     block(0,h+47,0,6,6,6,0xf3c474,bronze);
@@ -133,6 +259,22 @@ export function alderTower(layer,b,city,design){
       // The coping surrounds a real open throat. A shot down the
       // centre strikes the dark flue floor below the four cap stones.
       const u=s*w*.37,y=h+7+height;
+      // Steel ties wrap the old brick shaft, with an inspection ladder
+      // on the sheltered face. Neither crosses the throat of the flue.
+      const ring=[[-1.86,-2.36],[1.86,-2.36],[1.86,2.36],[-1.86,2.36]];
+      for(let t=h+8;t<y-.5;t+=3.2){
+        const corner=(i,r)=>P(u+ring[i%4][0],t+r,ring[i%4][1]);
+        for(let i=0;i<4;i++)detail.face(slate,[corner(i,0),corner(i+1,0),
+          corner(i+1,.25),corner(i,.25)]);
+        for(const a of [-.52,.52])detail.face(steel,[P(u+a,t,2.36),P(u+a,t,2.51),
+          P(u+a,t+.25,2.51),P(u+a,t+.25,2.36)]);
+      }
+      for(const i of [-1,1]){
+        const x=u+i*.52;
+        detail.face(steel,[P(x-.07,h+7,2.51),P(x+.07,h+7,2.51),P(x+.07,y,2.51),P(x-.07,y,2.51)]);
+      }
+      for(let t=h+7.45;t<y-.1;t+=.43)detail.face(steel,[P(u-.52,t,2.54),P(u+.52,t,2.54),
+        P(u+.52,t+.09,2.54),P(u-.52,t+.09,2.54)]);
       for(const t of [-1,1]){
         block(u,y,t*2.15,4.2,1.2,.9,stone);
         block(u+t*1.65,y,0,.9,1.2,3.4,stone);
@@ -146,6 +288,7 @@ export function alderTower(layer,b,city,design){
       const width=w*(1.45-.26*i),depth=d*(1.38-.23*i);
       block(0,h+i*rise,0,width,rise-.7,depth,design===1?stone:slate,steel,-2);
       block(0,h+(i+1)*rise-.7,0,width+.8,.7,depth+.8,bronze,copper);
+      lantern(0,h+i*rise,width,rise-.7,depth);
     }
     if(design===1)block(0,h+tiers*rise,0,2,17,2,copper);
   }else{
@@ -154,6 +297,7 @@ export function alderTower(layer,b,city,design){
       const height=8+(i+1)*(4+variant*2);
       block(i*w*.46,h,0,w*.46,height,d*1.24,slate,steel,-2);
       block(i*w*.46,h+height,0,w*.46,1.45,d*1.24,copper);
+      lantern(i*w*.46,h,w*.46,height,d*1.24,false);
     }
   }
   // North-light monitor opposite the ventilator bank. The raised

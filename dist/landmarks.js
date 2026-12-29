@@ -5,6 +5,7 @@ import {onStrike} from './worldDamage.js';
 import {registerSolids,boxHit} from './solids.js';
 import {breakableSpan} from './span-damage.js';
 import {track} from './ruins.js';
+import {vehicleView} from './vehicle-damage.js';
 const {hypot,cos,sin,min,max,abs,floor,PI}=Math;
 const stone=0x999891,iron=0x434e56,cream=0xe0dccb,glass=0x254156;
 const brick=0x9f533c,copper=0x487b71,snow=0xdbdedc,slate=0x3e4a53;
@@ -58,13 +59,14 @@ export const farms=[
 const croftName=(x,z)=>x>3000?'East foothills':z>6800?'South headland':z>5000?'South crofts':
   z>0?'Vesterport heights':z< -6000?'North channel':'Alder Valley';
 const frame=(x,y,z,c=1,s=0)=>(a,b,d)=>[x+a*c-d*s,y+b,z+a*s+d*c];
-function drum(g,P,x,y,z,r,h,tint,top=r,n=10){
+function drum(g,P,x,y,z,r,h,tint,top=r,n=10,lid=true){
   const pt=(i,v,radius)=>P(x+radius*cos(i*2*PI/n),v,z+radius*sin(i*2*PI/n));
   for(let i=0;i<n;i++){
     const a=pt(i,y,r),b=pt(i+1,y,r);
     if(top>0){
       const u=pt(i,y+h,top),v=pt(i+1,y+h,top);
-      g.face(tint,[a,b,v,u]);g.face(tint,[u,v,P(x,y+h,z)]);
+      g.face(tint,[a,b,v,u]);
+      if(lid)g.face(tint,[u,v,P(x,y+h,z)]);
     }else g.face(tint,[a,b,P(x,y+h,z)]);
   }
 }
@@ -80,7 +82,7 @@ function gable(g,P,x,y,z,w,h,d,r,paint,roof,wall=1,base=0){
 }
 // Fixed gable profiles keep the visible ridge and damage envelope together.
 const barns=[[34,15,7,4.7],[28,16,5.9,4.1],[37,14,6.3,3.5],[24,13,5.4,3.1],[31,17,7.6,5.2]];
-function barnFront(yard,P,w,d,h,r,i){
+function barnFront(yard,near,P,w,d,h,r,i){
   const z=-d/2-.14,doors=w<30?2:3,step=w/doors;
   const workshop=i%3===2||i===4;
   const strip=(x,y,v,width,height,color,type=0)=>{
@@ -126,6 +128,24 @@ function barnFront(yard,P,w,d,h,r,i){
   }
   for(let j=0;j<doors;j++){
     const u=(j+.5)*step-w/2,top=min(h-.64,4.65),v=z-.08;
+    const rail=(a,b,lo,hi,tint,depth=z+.08)=>near.face(tint,[P(u+a,lo,depth),
+      P(u+b,lo,depth),P(u+b,hi,depth),P(u+a,hi,depth)],tint===glass?8:0);
+    // The cladding changes at the kick wall. Keep the centre of each
+    // bay clear for the full travel of the door, its track and handles.
+    const edge=step/2-.14;
+    rail(-edge,edge,-1.9,.53,stone,-z-.08);
+    for(const k of sides){
+      rail(k*3.3,k*edge,-1.9,.53,stone);
+      for(let a=3.62;a<edge-.09;a+=.56)rail(k*a,k*(a+.068),.53,h-.41,workshop?stone:0x61382a);
+      rail(k*3.32,k*3.53,.53,h-.36,workshop?iron:cream,z+.055);
+      const x=u+k*3.32;
+      near.face(iron,[P(x,.52,z+.06),P(x,.52,v),P(x,top,v),P(x,top,z+.06)]);
+    }
+    if(h-top>1.48){
+      rail(-2.76,2.76,h-1.13,h-.42,cream);
+      rail(-2.65,2.65,h-1.05,h-.5,glass,z+.045);
+      for(let a=-2;a<=2;a++)rail(a-.041,a+.041,h-1.05,h-.5,iron,z+.02);
+    }
     // North-light windows in the rear bays, with deep sills and steel mullions.
     const span=step*.62;
     strip(u,h-2.24,-z,span+.32,1.56,cream);
@@ -134,6 +154,10 @@ function barnFront(yard,P,w,d,h,r,i){
     yard.face(stone,[P(u-span/2-.2,h-2.12,-v),P(u+span/2+.2,h-2.12,-v),
       P(u+span/2+.2,h-2.22,-v+.27),P(u-span/2-.2,h-2.22,-v+.27)]);
     const light=top+.27,lens=z-(workshop?.22:.13);
+    near.face(iron,[P(u-.45,light-.065,lens+.04),P(u+.45,light-.065,lens+.04),
+      P(u+.45,light+.21,lens+.04),P(u-.45,light+.21,lens+.04)]);
+    near.face(stone,[P(u-.46,light+.21,z),P(u+.46,light+.21,z),
+      P(u+.46,light+.19,lens-.11),P(u-.46,light+.19,lens-.11)]);
     yard.face(0xf7ce93,[P(u-.32,light,lens),P(u+.32,light,lens),
       P(u+.32,light+.14,lens),P(u-.32,light+.14,lens)],9);
     if(workshop){
@@ -177,15 +201,87 @@ function barnFront(yard,P,w,d,h,r,i){
     yard.solid(P,u,ridge-.51,0,1.89,1.59,1.64,cream);
     yard.solid(P,u,ridge+.45,0,1.94,.55,1.7,iron,0,slate);
     yard.solid(P,u,ridge+1.04,0,2.34,.21,2,slate);
+    for(const k of sides)for(const t of [.62,.81,1]){
+      const louvre=(x,z,v)=>P(u+x,ridge+t-v*.072,z);
+      near.face(stone,[louvre(-.98,k*.85,0),louvre(.98,k*.85,0),
+        louvre(1.08,k*.95,1),louvre(-1.08,k*.95,1)]);
+      near.face(stone,[louvre(k*.97,-.85,0),louvre(k*.97,.85,0),
+        louvre(k*1.07,.95,1),louvre(k*1.07,-.95,1)]);
+    }
+  }
+}
+// Shared end bays for the freestanding workshops and the larger barns.
+// Doors, windows and braces are laid out from the actual gable width.
+function barnEnds(near,P,w,d,h,r,i){
+  const workshop=i%3===2||i===4||w<20,trim=workshop?stone:cream;
+  for(const k of sides){
+    const end=(v,y,offset=.075)=>P(k*(w/2+offset),y,v);
+    const plate=(a,b,lo,hi,col,offset,type)=>near.face(col,
+      [end(a,lo,offset),end(b,lo,offset),end(b,hi,offset),end(a,hi,offset)],type);
+    plate(-d/2,d/2,-1.4,.53,stone);
+    plate(-d/2,d/2,h-.18,h-.015,trim);
+    for(const s of sides){
+      const v=s*d/2;
+      plate(v,v-s*.19,.5,h-.18,trim);
+      const joint=(a,y)=>end(v*a,h+y*r,.105);
+      near.face(trim,[joint(.69,0),joint(.77,0),joint(.35,.56),joint(.27,.56)]);
+      // The soffit closes the gap from the rake board to the wall.
+      near.face(workshop?iron:0x73503d,[end(0,h+r-.27,.55),end(s*(d/2+.6),h-.44,.55),
+        end(s*(d/2+.6),h-.44,0),end(0,h+r-.27,0)]);
+      if(w<20){
+        near.face(trim,[end(0,h+r,.55),end(s*(d/2+.6),h-.17,.55),
+          end(s*(d/2+.6),h-.45,.55),end(0,h+r-.28,.55)]);
+      }
+    }
+    if(w<20){
+      plate(-1.12,1.12,h+.23,h+1.08,iron);
+      for(let j=0;j<4;j++)plate(-1.14,1.14,h+.31+j*.2,h+.4+j*.2,stone,.115);
+    }else if(!workshop){
+      // Hinged hayloft shutters with a lighter perimeter and a hoist rail.
+      plate(-1.25,1.25,h+.13,h+1.98,trim);
+      plate(-1.13,1.13,h+.25,h+1.87,0x784030,.11);
+      plate(-.048,.048,h+.25,h+1.87,trim,.14);
+      for(const s of sides){
+        near.face(0xcbba9e,[end(.06*s,h+.25,.14),end(.19*s,h+.25,.14),
+          end(1.1*s,h+1.87,.14),end(.97*s,h+1.87,.14)]);
+        for(const y of [.5,1.52])plate(s*1.17,s*.71,h+y,h+y+.1,iron,.17);
+      }
+      plate(-1.66,1.66,h+2.02,h+2.17,iron,.13);
+    }
+    const door=(i%2?k:-k)*d*.285;
+    plate(door-.79,door+.79,-1.23,2.53,trim,.1);
+    plate(door-.67,door+.67,-1.23,2.39,workshop?0x53615e:0x5d3825,.14);
+    plate(door-.54,door+.54,1.13,2.24,glass,.18,8);
+    plate(door-.04,door+.04,1.13,2.24,trim,.21);
+    plate(door-.54,door+.54,1.63,1.71,trim,.21);
+    plate(door+.24,door+.56,.9,.99,cream,.19);
+    plate(door-.63,door+.63,.02,.27,iron,.18);
+    const span=d*.13;
+    plate(-door-span,-door+span,1.19,2.97,trim);
+    plate(-door-span+.1,-door+span-.1,1.29,2.86,glass,.11,8);
+    for(const t of [-.5,0,.5])plate(-door+span*t-.04,-door+span*t+.04,1.29,2.86,trim,.14);
+    plate(-door-span,-door+span,2.28,2.36,trim,.14);
+    near.face(stone,[end(-door-span,1.24),end(-door+span,1.24),
+      end(-door+span,1.16,.28),end(-door-span,1.16,.28)]);
   }
 }
 // Follow the gable's actual overhang. The dark panel blocks and glazed
 // rooflights stay legible from the air after the yard details drop away.
-function barnRoof(g,P,w,d,h,r,i){
-  const roof=(a,b,side,t0,t1,col,kind,lift=.094)=>{
+function barnRoof(g,near,P,w,d,h,r,i){
+  const roof=(a,b,side,t0,t1,col,kind,lift=.094,layer=g)=>{
     const point=(x,t)=>P(x,h+r+lift-t*(r+.17),side*t*(d/2+.6));
-    g.face(col,[point(a,t0),point(b,t0),point(b,t1),point(a,t1)],kind);
+    layer.face(col,[point(a,t0),point(b,t0),point(b,t1),point(a,t1)],kind);
   };
+  for(const k of sides){
+    // Standing caps, apron flashing and a dark joint where two rows of
+    // sheets overlap. Follow the overhang as well as the pitch.
+    roof(-w/2-.55,w/2+.55,k,.946,1,iron,0,.024,near);
+    roof(-w/2-.55,w/2+.55,k,.85,.866,stone,0,.024,near);
+    for(const side of sides){
+      const u=side*(w/2+.55);
+      roof(u,u-side*.21,k,0,1,stone,0,.04,near);
+    }
+  }
   // One flashing sheet per opening keeps the border continuous on both slopes.
   const framed=(a,b,side,t0,t1,col,kind)=>{
     roof(a-.14,b+.14,side,t0-.019,t1+.019,stone,0,.045);
@@ -193,8 +289,10 @@ function barnRoof(g,P,w,d,h,r,i){
     const panes=Math.round((b-a)/1.9);
     for(let n=1;n<panes;n++){
       const x=a+(b-a)*n/panes;
-      roof(x-.055,x+.055,side,t0,t1,iron,0,.13);
+      roof(x-.055,x+.055,side,t0,t1,iron,0,.13,near);
     }
+    const middle=(t0+t1)*.5;
+    roof(a,b,side,middle-.007,middle+.007,iron,0,.153,near);
   };
   if(i%3===2||i===4){
     const n=floor(w/6);
@@ -205,6 +303,12 @@ function barnRoof(g,P,w,d,h,r,i){
     }
   }else if(i%3===1){
     for(const k of sides)framed(-w*.41,w*.41,k,.33,.52,0x698489,8);
+  }else{
+    const n=floor(w/7);
+    for(const k of sides)for(let j=0;j<n;j++){
+      const u=((j+.5)/n-.5)*w*.9;
+      framed(u-1.65,u+1.65,k,.37,.68,0x789293,8);
+    }
   }
 }
 // A louvred ridge monitor projects above the pitched collision planes.
@@ -220,13 +324,13 @@ function farmMonitor(yard,P,owner,u,ridge,length,trim){
     yard.face(trim,[blade(-1,0),blade(1,0),blade(1,1),blade(-1,1)]);
   }
 }
-function glasshouse(g,yard,P,x,y,z){
+function glasshouse(g,yard,near,P,x,y,z){
   // Low stone base, the glazed roof in two slopes and narrow aluminium ribs.
-  g.solid(P,x,y-3,z,18,3.56,7,stone);
+  g.solid(P,x,y-3,z,18,3.56,7,stone,0,stone,0,0,16);
   g.solid(P,x,y+.56,z,18,2.14,7,0x648081,8,glass);
   for(const k of sides){
     const a=x+k*9;
-    g.face(0x7e9797,[P(a,y+2.7,z-3.5),P(a,y+2.7,z+3.5),P(a,y+4,z)]);
+    g.face(0x7e9797,[P(a,y+2.7,z-3.5),P(a,y+2.7,z+3.5),P(a,y+4,z)],8);
     const pane=(u,w,h)=>[P(u,y+2.7+h,z+k*3.55),P(u+w,y+2.7+h,z+k*3.55),
       P(u+w,y+4+h,z),P(u,y+4+h,z)];
     g.face(0x799395,pane(x-9,18,0),8);
@@ -238,6 +342,26 @@ function glasshouse(g,yard,P,x,y,z){
       const top=4-abs(v)*1.3/3.5;
       yard.face(cream,[end(v-.05,.54),end(v+.05,.54),end(v+.05,top),end(v-.05,top)]);
     }
+    // Circulation fans sit in the rear end wall. At the sliding entrance
+    // the hangers and the sloping rain hood meet the existing track.
+    for(const s of sides){
+      const strip=(lo,hi,t,b,col,offset,type=0)=>{
+        const point=(v,h)=>P(a+k*offset,y+h,z+s*v);
+        near.face(col,[point(lo,t),point(hi,t),point(hi,b),point(lo,b)],type);
+      };
+      if(k>0){
+        strip(1.18,2.32,1.02,2.2,cream,.076);
+        strip(1.23,2.27,1.08,2.14,0x626b64,.111,-3);
+      }else{
+        strip(.57,.71,2.35,2.66,iron,.24);
+        strip(.11,.79,1.54,1.61,cream,.16);
+        strip(.11,.79,.23,.68,0x8c9e8e,.13);
+      }
+      near.face(stone,[P(a,y+4,z),P(a,y+2.7,z+s*3.55),
+        P(a+k*.12,y+2.61,z+s*3.55),P(a+k*.12,y+3.91,z)]);
+    }
+    if(k<0)near.face(iron,[P(a,y+2.76,z-2),P(a,y+2.76,z+2),
+      P(a-.32,y+2.64,z+2),P(a-.32,y+2.64,z-2)]);
     // Longitudinal glazing rails, a catch gutter and a downpipe.
     for(const h of [.56,1.62,2.65])yard.face(cream,[P(x-9,y+h-.05,z+k*3.56),
       P(x+9,y+h-.05,z+k*3.56),P(x+9,y+h+.05,z+k*3.56),P(x-9,y+h+.05,z+k*3.56)]);
@@ -252,6 +376,15 @@ function glasshouse(g,yard,P,x,y,z){
       yard.face(glass,[slope(l,1.19,.06),slope(r,1.19,.06),slope(r,2.37,.06),slope(l,2.37,.06)],8);
       yard.face(0xa4c1bd,[slope(l,1.19,.065),slope(r,1.19,.065),slope(r,2.37,.42),slope(l,2.37,.42)],8);
       yard.face(cream,[slope(l,2.37,.42),slope(r,2.37,.42),slope(r,2.37,.32),slope(l,2.37,.32)]);
+      // A hinge rail follows the top of each propped sash.
+      near.face(iron,[slope(l,1.12,.085),slope(r,1.12,.085),slope(r,1.24,.1),slope(l,1.24,.1)]);
+      const mid=(l+r)/2;
+      near.face(cream,[slope(mid-.035,1.19,.09),slope(mid+.035,1.19,.09),
+        slope(mid+.035,2.37,.45),slope(mid-.035,2.37,.45)]);
+      const lower=(u,h,v)=>P(x+u,y+h,z+k*v);
+      near.face(iron,[lower(l,.69,3.58),lower(r,.69,3.58),lower(r,1.12,3.58),lower(l,1.12,3.58)]);
+      for(const h of [.82,.97,1.12])near.face(stone,[lower(l,h,3.58),lower(r,h,3.58),
+        lower(r,h-.085,3.69),lower(l,h-.085,3.69)]);
       for(const edge of [l,r]){
         const bar=edge===l?.09:-.09;
         yard.face(cream,[slope(edge,1.19,.08),slope(edge+bar,1.19,.08),
@@ -387,6 +520,63 @@ function tractor(yard,ground,register,x,z,r,paint){
   }
   finish();
 }
+function cottageTrim(near,P,w,h,r,i){
+  const trim=[0x466859,cream,0x82372e,0x385362][i%4];
+  const half=w/2,ridge=h+r;
+  for(const k of sides){
+    const edge=k*(half+.55);
+    for(const s of sides){
+      // Verge, soffit and contrasting return just below the ridge.
+      const rake=(x,v)=>P(x,ridge-.18-v*(r+.17),s*6.1*v);
+      near.face(cream,[rake(edge,0),rake(edge,1),P(edge,h-.17,s*6.1),P(edge,ridge,0)]);
+      near.face(trim,[rake(edge,0),rake(edge,1),rake(k*half,1),rake(k*half,0)]);
+    }
+    const pitch=(u,v,lift)=>P(u,ridge+lift-v*(r+.17)/6.1,k*v);
+    const sheet=(u,a,b,lift,tint,type=0)=>near.face(tint,
+      [pitch(u,a,lift),pitch(u+1.46,a,lift),pitch(u+1.46,b,lift),pitch(u,b,lift)],type);
+    near.face(i%3?iron:brick,[pitch(-half-.55,0,.051),pitch(half+.55,0,.051),
+      pitch(half+.55,.18,.04),pitch(-half-.55,.18,.04)]);
+    if(k>0){
+      const stack=w*.29;
+      near.face(iron,[pitch(stack-.56,.09,.061),pitch(stack+.56,.09,.061),
+        pitch(stack+.56,1.36,.061),pitch(stack-.56,1.36,.061)]);
+    }
+    // Rooflights on the garden pitch. The chimney flashing ends uphill
+    // of the nearest frame even on the shortest roof.
+    if(k>0||i%3===1)for(const s of sides){
+      const u=s*w*.24;
+      sheet(u-.73,1.79,3.63,.035,stone);
+      near.face(0x425c66,[pitch(u-.63,1.89,.07),pitch(u+.63,1.89,.07),
+        pitch(u+.63,3.53,.07),pitch(u-.63,3.53,.07)],8);
+      sheet(u-.73,2.65,2.74,.093,iron);
+    }
+    // The wall shader places a centred entrance in the middle of an odd
+    // number of front bays. Match those centres when fitting the shutters.
+    const bays=Math.round(w/3.05)|Number(k<0),step=w/bays;
+    const wall=(u,y,v=.045)=>P(u,y,k*(5.5+v));
+    for(let j=0;j<bays;j++)for(let t=0;t<h-2;t+=3){
+      if(k<0&&!t&&j===(bays-1)/2)continue;
+      const u=(j+.5)*step-half,a=step*.255;
+      near.face(cream,[wall(u-a-.1,t+.71),wall(u+a+.1,t+.71),
+        wall(u+a+.1,t+.64,.23),wall(u-a-.1,t+.64,.23)]);
+      near.face(trim,[wall(u-a,t+2.24),wall(u+a,t+2.24),wall(u+a,t+2.36),wall(u-a,t+2.36)]);
+      if(i%3!==2)for(const s of sides){
+        const l=u+s*(a+.03),b=u+s*(a+.38);
+        near.face(trim,[wall(l,t+.74),wall(b,t+.74),wall(b,t+2.22),wall(l,t+2.22)]);
+        for(const y of [t+.91,t+1.96])
+          near.face(iron,[wall(l,y,.081),wall(b,y,.081),wall(b,y+.08,.081),wall(l,y+.08,.081)]);
+      }
+    }
+    // Knee braces, fascia and a shaded porch light on the existing deck.
+    near.face(trim,[P(1.13*k,1.83,-6.72),P(1.13*k,2.04,-6.72),
+      P(.65*k,2.43,-6.72),P(.44*k,2.43,-6.72)]);
+    near.face(cream,[P(1.22*k,1.83,-6.65),P(1.22*k,2.04,-6.65),
+      P(1.22*k,2.43,-6.19),P(1.22*k,2.43,-5.98)]);
+  }
+  near.face(trim,[P(-1.51,2.38,-7.08),P(1.51,2.38,-7.08),P(1.51,2.59,-7.08),P(-1.51,2.59,-7.08)]);
+  near.face(iron,[P(.79,1.65,-5.58),P(1.03,1.65,-5.58),P(1.03,2.04,-5.58),P(.79,2.04,-5.58)]);
+  near.face(0xffd39a,[P(.82,1.72,-5.62),P(1,1.72,-5.62),P(1,1.96,-5.62),P(.82,1.96,-5.62)],9);
+}
 function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
   for(const [i,[x,z,r]] of farms.entries()){
     const c=cos(r),s=sin(r),y=ground(x,z)+.7,P=frame(x,y,z,c,s);
@@ -399,11 +589,12 @@ function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
     const lane=farmBoundary(P,ground,yard,gardenTrees,roadCurve(tracks[i]),i,w,d,gate);
     lane(1.41,[-w*.5,-12],[west,-10],[west,-5],[west,8],[west+3,12],
       [-6,12],[gate,16],[gate,36]);
-    const barn=track(register(x,z,w,d,y+h,rise,c,s),y-5,'barn',[g,yard]);
+    const barn=track(register(x,z,w,d,y+h,rise,c,s),y-5,'barn',[g,yard,near]);
     gable(g,P,0,-5,0,w,h+5,d,rise,[brick,0x934031,0xc8c3ac,0x916537,0x78342c][i%5],
       [0x434845,0x586363,0x7a3932,0x57534c][i%4],0);
-    barnRoof(g,P,w,d,h,rise,i);
-    barnFront(yard,P,w,d,h,rise,i);
+    barnRoof(g,near,P,w,d,h,rise,i);
+    barnFront(yard,near,P,w,d,h,rise,i);
+    barnEnds(near,P,w,d,h,rise,i);
     barn();
     for(const row of i%3===2?[]:i%3===1?[0]:[-1,1]){
       const u=i===0?24:w/2+8+i%4,v=row*4.3+3.72*sin(i*2.4);
@@ -411,10 +602,28 @@ function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
       const height=[16,11,14,12.6][i%4]+(row>0&&i!==0?2.1:0);
       const binLot=register(a,b,7.6,7.6,base+height+2.4,0,c,s);
       const silo=track(binLot,base-5,'silo',[g,yard,near]);
-      drum(g,bin,0,-5,0,3.72,height+5,i%2?0x9b9d95:0xb9b7b0);
+      drum(g,bin,0,-5,0,3.72,height+5,i%2?0x9b9d95:0xb9b7b0,3.72,10,false);
       drum(g,bin,0,height,0,3.85,2.4,slate,0);
       // Open hoops avoid rendering hidden discs through the grain bin.
-      const band=(n,t)=>bin(3.81*cos(n*PI/5),t,3.81*sin(n*PI/5));
+      const band=(n,t,r=3.81)=>bin(r*cos(n*PI/5),t,r*sin(n*PI/5));
+      // Identify paired bins by the painted collar behind their hoops.
+      const accent=[0x647475,0x924838,0x537769,0xb89051][(i+row+1)%4];
+      for(let n=0;n<10;n++){
+        const stripe=(a,b,col)=>yard.face(col,[band(n,a,3.76),band(n+1,a,3.76),
+          band(n+1,b,3.76),band(n,b,3.76)]);
+        stripe(height-1.47,height-.65,accent);
+        stripe(height-1.74,height-1.58,cream);
+      }
+      // The indicator rides on the flat between two standing seams.
+      const gauge=(a,b,lo,hi,col,offset)=>{
+        const p=(u,t)=>bin(u,t,-3.72*sin(PI*.4)-offset);
+        near.face(col,[p(a,lo),p(b,lo),p(b,hi),p(a,hi)]);
+      };
+      const start=2.1,step=(height-4.28)/12,reading=3+(i+row+1)%8;
+      gauge(-.3,.3,start-.14,start+12*step+.16,slate,.13);
+      gauge(-.25,-.09,start,start+12*step,stone,.16);
+      gauge(-.27,-.07,start,start+reading*step,0xe4a752,.19);
+      for(let j=0;j<=12;j++)gauge(.005,j%3?.15:.25,start+j*step,start+j*step+.07,cream,.16);
       for(let k=1;k<height-.2;k+=3.47)for(let n=0;n<10;n++)
         yard.face(iron,[band(n,k),band(n+1,k),band(n+1,k+.18),band(n,k+.18)]);
       const ladder=(du,t)=>bin(-3.95,t,du);
@@ -440,7 +649,7 @@ function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
           near.face(k<0?0x707974:0xc4c8c4,[q(-.3,3.68),band(n,-.3),band(n,height),q(height,3.68)]);
         }
       }
-      drum(yard,bin,0,height+1.95,0,.59,.78,iron,.59,8);
+      drum(yard,bin,0,height+1.95,0,.59,.78,iron,.59,8,false);
       drum(yard,bin,0,height+2.73,0,.85,.42,0xb4b9b5,0,8);
       // Arc straps and three back rails enclose the upper ladder.
       const cage=(n,t)=>bin(-3.95-.73*sin(n*PI/6),t,.44*cos(n*PI/6));
@@ -478,6 +687,7 @@ function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
     const cottage=track(home,j-4,'house',[g,yard,near]);
     gable(g,H,0,-4,0,width,eaves+4,11,peak,[cream,0x984b41,0xb19972,0xd1ccb8][i%4],
       i%3===0?brick:slate,1);
+    cottageTrim(near,H,width,eaves,peak,i);
     yard.solid(H,width*.29,eaves+peak-1,.65,.78,2.14,.89,0x725444,0,slate);
     yard.solid(H,0,-1.4,-6.15,2.63,1.44,1.38,stone);
     yard.solid(H,0,2.43,-6.23,3.02,.19,1.64,slate);
@@ -510,8 +720,9 @@ function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
       const [a,,b]=P(u,0,v),level=ground(a,b)+.2,dx=turn?-s:c,dz=turn?c:s;
       const Q=frame(a,level,b,dx,dz),bays=turn?2:3,length=bays*6+1;
       const shell=register(a,b,length,10,level+4.1,2.2,dx,dz);
-      const shed=track(shell,level-4,'barn',[g,yard]);
+      const shed=track(shell,level-4,'barn',[g,yard,near]);
       gable(g,Q,0,-4,0,length,8.1,10,2.2,turn?0x807058:0x9c9787,turn?slate:0x704636,0);
+      barnEnds(near,Q,length,10,4.1,2.2,i);
       farmMonitor(yard,Q,shell,0,6.3,length*.46,stone);
       for(const side of sides){
         yard.solid(Q,0,3.75,side*5.5,length+1,.19,.24,iron);
@@ -519,6 +730,19 @@ function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
       }
       for(let k=0;k<bays;k++){
         const axis=(k-(bays-1)*.5)*6;
+        const strip=(a,b,y,top,v,tint,type=0)=>near.face(tint,[Q(axis+a,y,v),Q(axis+b,y,v),
+          Q(axis+b,top,v),Q(axis+a,top,v)],type);
+        // High rear windows light the benches. Foam weather seals and
+        // yellow guide marks run down either side of the loading door.
+        strip(-2.43,2.43,2.02,3.49,5.063,cream);
+        strip(-2.31,2.31,2.14,3.37,5.093,glass,8);
+        for(const u of [-1.17,0,1.17])strip(u-.05,u+.05,2.14,3.37,5.13,iron);
+        strip(-2.31,2.31,2.93,3.03,5.15,iron);
+        strip(-2.28,2.28,.04,.19,-5.14,iron);
+        for(const side of sides){
+          strip(side*2.32,side*2.45,.15,1.31,-5.24,0xd4a044);
+          for(const t of [.38,.81])strip(side*2.32,side*2.45,t,t+.19,-5.26,iron);
+        }
         // Roller shutter with guide channels, hood and divided vision strip.
         for(const side of sides)yard.solid(Q,axis+side*2.36,-1.1,-5.09,.16,4.52,.22,iron);
         yard.solid(Q,axis,3.32,-5.18,4.98,.37,.47,stone,0,slate);
@@ -535,8 +759,8 @@ function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
       const u=17+i%2*4,v=23+1.75*sin((i-2)*1.8);
       const [a,,b]=P(u,0,v),level=ground(a,b)-y+.34;
       const shell=register(a,b,18,7,y+level+2.7,1.3,c,s);
-      const nursery=track(shell,y+level-3,'barn',[g,yard]);
-      glasshouse(g,yard,P,u,level,v);
+      const nursery=track(shell,y+level-3,'barn',[g,yard,near]);
+      glasshouse(g,yard,near,P,u,level,v);
       const local=frame(a,y+level,b,c,s);
       for(const side of sides)farmMonitor(yard,local,shell,side*4.5,4,3.8,cream);
       const entrance=(v0,k)=>P(u-9.08,level+k,v+v0);
@@ -656,6 +880,13 @@ export function plantCrops(data,width,ground,trees,zone){
 const length=hypot(1500,1100),c=1500/length,s=1100/length,gate=length*.225;
 const bridge=frame(1100,0,-7550,c,s);
 const deck=u=>119.22+5*u/length+68*u*(length-u)/(length*length);
+// Projecting the oblique seat back from world space can put one lane a
+// fraction of a millimetre outside the first bay. Share its station across
+// the projectile, aircraft and swept collision tests.
+function bridgeStation(x,z){
+  const u=c*x+s*z;
+  return abs(u)<.0005?0:abs(length-u)<.0005?length:u;
+}
 let skala,detachBridge,detachSpan;
 export function openBridge(u,time){
   const part=skala?.at(u);
@@ -667,12 +898,13 @@ function cable(u){
 }
 function strikes(x,y,z,r){
   const a=x-1100,b=z+7550;
-  const u=c*a+s*b,v=abs(c*b-s*a);
+  const u=bridgeStation(a,b),v=abs(c*b-s*a);
   if(u<-r||u>length+r||v>20+r||!openBridge(u))return false;
   const h=y-deck(u),q=min(u,length-u);
   if(v<12.6+r&&h>=-5.3-r&&h<=1.26+r)return true;
+  if(q<=4.9+r&&abs(v-14.03)<1.47+r&&h>=-10-r&&h<=5.24+r)return true;
   if(abs(q-gate)<5.4+r&&h<190+r){
-    if(h<4+r||abs(h-67)<3.2+r||abs(h-174)<4+r||abs(v-14.5)<3.66+r)return true;
+    if(h< -5.3+r||abs(h-67)<3.2+r||abs(h-174)<4+r||abs(v-14.5)<3.66+r)return true;
   }
   if(h<0&&v<12+r&&(q<14||abs(q-151)<4.5+r||abs(q-286)<4.5+r))return true;
   if(abs(v-13.62)<1.51+r&&h>0&&y<cable(u)+r+1.5){
@@ -724,7 +956,7 @@ function sweepSpan(span){
   const start=new T.Vector3(),end=new T.Vector3();
   function local(out,p){
     const x=p.x-1100,z=p.z+7550;
-    out.set(c*x+s*z,p.y,c*z-s*x);
+    out.set(bridgeStation(x,z),p.y,c*z-s*x);
   }
   return (a,b,r)=>{
     local(start,a);local(end,b);
@@ -753,6 +985,13 @@ function crossing({zone,poles}){
   function beam(layer,x,z,w,y,d,h,tint){
     layer.solid(P,x,y,z,w,h,d,tint);
     volume(x-w/2,x+w/2,y,y+h,z-d/2,z+d/2);
+  }
+  // Use faces for the small steelwork so the sweep still visits only
+  // the load-bearing members underneath.
+  const oxide=0x7b3224,primer=0xcc6545,alloy=0xafb3ae;
+  function rib(layer,F,x,y,u,v,w,color){
+    const scale=.5*w/hypot(v-y,u-x),dx=(v-y)*scale,dy=(x-u)*scale;
+    layer.face(color,[F(x+dx,y+dy),F(u+dx,v+dy),F(u-dx,v-dy),F(x-dx,y-dy)],7);
   }
   detachBridge?.();
   skala?.reset();
@@ -783,6 +1022,32 @@ function crossing({zone,poles}){
         beam(g,x,k*7,4,a-6.55,3,1.25,iron);
         local.solid(P,x,a-6.55,k*7,5,.56,4,0xaaa89d);
         local.solid(P,x,a-5.58,k*7,4.5,.28,3.5,steel);
+        if(n){
+          // Concrete haunches spread the deck load into each column.
+          // A darker plinth at the tide line carries a reflective fender.
+          for(const dir of sides){
+            const foot=(w,y)=>P(x+dir*4.55,y,k*(7+w));
+            rail.face(0x858681,[foot(-2.9,a-19),foot(2.9,a-19),
+              foot(5.25,a-11.8),foot(-5.25,a-11.8)],13,2);
+            const edge=(w,y)=>P(x+dir*5.53,y,k*(7+w));
+            rail.face(iron,[edge(-3.55,1.1),edge(3.55,1.1),edge(3.55,5),edge(-3.55,5)]);
+            for(const d of [-2,0,2]){
+              const chevron=(w,y)=>P(x+dir*5.58,y,k*(7+w));
+              rib(local,chevron,d-.84,1.37,d+.84,4.73,.63,0xe7ac40);
+            }
+          }
+        }else{
+          // Both main cables disappear into bolted saddles. Keep the
+          // anchor cheeks and retaining walls entirely outside the road.
+          const wall=(q,h,w)=>P(point(q),a+h,k*w);
+          beam(g,point(1.7),k*14.03,6.4,a-10,2.94,14.36,stone);
+          rail.solid(wall,1.7,4.36,14.03,6.55,.29,3.08,alloy);
+          rail.solid(wall,3.6,3.07,13.62,1.81,2.07,2.1,oxide);
+          for(const d of [-.64,0,.64])
+            local.solid(wall,3.6+d,3.22,13.62,.17,2.02,2.24,alloy);
+          const cheek=(q,y)=>wall(q,y,15.54);
+          for(const d of [-.95,1.7,4.35])rib(local,cheek,d,-9,d,4.36,.16,steel);
+        }
       }
       if(n)beam(g,x,0,9,a*.47,15,3.58,stone);
       beam(g,x,0,13,a-11.8,25,5.25,stone);
@@ -798,18 +1063,35 @@ function crossing({zone,poles}){
       beam(g,u,z,12,b+186,8,4,cream);
       for(const i of sides){
         beam(rail,u+i*5.6,z,1.33,b,5,185,0x973824);
-        for(const j of sides)beam(g,u+i*5.45,z+j*3.62,1.14,b,1.23,186,0x9d3d25);
+        for(const j of sides)beam(g,u+i*5.45,z+j*3.42,1.14,b,1.23,186,0x9d3d25);
         beam(g,u+i*6.6,z, .86,13,5.07,b-14,0x737671);
       }
-      for(let j=0;j<7;j++)beam(rail,u,z,13.31,b+j*26,8.61,1.16,0x8a3423);
+      for(let j=0;j<7;j++)beam(rail,u,z,13.31,b+j*26,8.14,1.16,0x8a3423);
       // Riveted shear panels between horizontal bands and inspection
       // galleries on the outward face of each tower.
       for(let j=0;j<7;j++){
-        const y=b+j*26+1.16,face=(x,h)=>P(u+x,y+h,z+k*3.69);
+        const y=b+j*26+1.16;
         for(const sign of sides){
-          local.face(0x7e3127,[face(sign*5,0),face(sign*4,0),face(-sign*5,24.84),face(-sign*6,24.84)]);
-          local.face(0xcd6845,[face(sign*5,0),face(sign*2,0),face(sign*5,6)]);
+          const side=(x,h)=>P(u+x,y+h,z+k*(3.73+sign*.03));
+          rib(rail,side,sign*4.6,0,-sign*4.6,24.84,1.14,oxide);
+          const seam=(x,h)=>P(u+x,y+h,z+k*(3.83+sign*.03));
+          rib(local,seam,sign*4.6,0,-sign*4.6,24.84,.28,primer);
+          for(const top of [0,24.84]){
+            const corner=(x,h)=>P(u+x*sign,y+top+(top?-h:h),z+k*3.92);
+            local.face(primer,[corner(4.9,0),corner(2,0),corner(4.9,6)]);
+            for(const d of [1,2.3,3.6]){
+              const stud=(x,h)=>P(u+x*sign,y+top+(top?-h:h),z+k*3.96);
+              rib(local,stud,4.14,d,4.5,d,.32,steel);
+            }
+          }
         }
+        // Ladder brackets wrap back into the horizontal tower bands.
+        const ladder=(x,h)=>P(u+x,y+h,z+k*4.46);
+        for(const sign of sides){
+          rib(local,ladder,sign*.57,-1.16,sign*.57,24.84,.14,iron);
+          local.solid(P,u+sign*.57,y-.64,z+k*4.26,.19,.18,.58,steel);
+        }
+        for(let r=0;r<35;r++)rib(local,ladder,-.56,r*.74-.72,.56,r*.74-.72,.09,alloy);
       }
       for(const y of [b+70,b+178]){
         local.solid(P,u,y,z+k*4.5,12,.32,2,steel);
@@ -819,28 +1101,59 @@ function crossing({zone,poles}){
       beam(rail,u,z,1.3,b+190,1.3,2,0xff3212);
       poles.push(P(u,b+192,z));
     }
-    for(const [offset,h,tint] of [[-6,9,steel],[64,6,rust],[170,8,rust]]){
+    // Keep the transfer beam below the box girder even at its downhill
+    // edge. No pier cap or decorative flashing may cut through a lane.
+    for(const k of sides){
+      beam(g,u,k*7,4.2,b-5.96,4.1,.74,iron);
+      rail.solid(P,u,b-5.63,k*7,4.5,.17,4.34,alloy);
+    }
+    for(const [offset,h,tint] of [[-14.96,9,steel],[64,6,rust],[170,8,rust]]){
       beam(g,u,0,10,b+offset,29,h,tint);
       beam(rail,u,0,11,b+h+offset-.22,31,.54,cream);
-      for(const k of sides)for(const j of sides){
-        g.face(tint,[P(u+j*4.65,b+offset,k*11.5),P(u+j*4.65,b+offset,k*4.3),P(u+j*4.65,b+offset-8.67,k*11.5)]);
+      for(const j of sides){
+        const web=(w,y)=>P(u+j*5.06,b+offset+y,w);
+        for(const k of sides){
+          g.face(tint,[web(k*11.5,0),web(k*4.3,0),web(k*11.5,-8.67)]);
+          rib(rail,web,k*4.3,.16,k*11.5,-8.51,.54,offset<0?iron:primer);
+        }
+        for(let i=0;i<4;i++){
+          const z=-10.8+5.4*i;
+          rib(rail,web,z,.25,z+5.4,h-.25,.54,offset<0?iron:oxide);
+          rib(rail,web,z,h-.25,z+5.4,.25,.54,offset<0?iron:oxide);
+          rib(local,web,z,0,z,h,.26,alloy);
+        }
       }
     }
     finish();
   }
-  // Vertical suspenders are narrow crossed ribbons. Main cables have a
-  // full cross-section, keeping their darker undersides in the silhouette.
+  // Follow the exact saddle at both towers, even though the tower station
+  // falls between the evenly spaced suspenders. Both pieces stay with the
+  // same breakable bay. The collision slope follows each segment.
+  const cableRing=[[.85,0],[.59,.63],[0,.89],[-.58,.63],[-.82,0],[-.58,-.63],[0,-.89],[.59,-.63]];
+  function suspension(u,v,z){
+    const a=cable(u),b=cable(v);
+    volume(u,v,a-.82,a+.85,z-.89,z+.89,(b-a)/(v-u));
+    for(let i=0;i<cableRing.length;i++){
+      const [h,r]=cableRing[i],[j,t]=cableRing[(i+1)%8];
+      const tint=i===0||i===7?primer:i===3||i===4?oxide:rust;
+      g.face(tint,[P(u,a+h,z+r),P(v,b+h,z+r),P(v,b+j,z+t),P(u,a+j,z+t)]);
+    }
+  }
   for(let i=0;i<96;i++){
-    const u=i*length/96,v=(i+1)*length/96,h=deck(u),j=deck(v);
+    const u=i/96*length,v=(i+1)/96*length,h=deck(u),j=deck(v);
     const finish=begin((u+v)/2);
-    const band=(layer,y,z,w,l,tint)=>{
-      volume(u,v,h+y-l,h+y,z-w,z+w,(j-h)/(v-u));
-      const a=P(u,h+y,z-w),b=P(v,j+y,z-w),d=P(v,j+y,z+w),e=P(u,h+y,z+w);
+    const band=(layer,y,z,w,l,tint,entry=y,exit=y)=>{
+      volume(u,v,h+entry-l,h+entry,z-w,z+w,(j-h+exit-entry)/(v-u));
+      const a=P(u,h+entry,z-w),b=P(v,j+exit,z-w),d=P(v,j+exit,z+w),e=P(u,h+entry,z+w);
       const A=P(u,h+y-l,z-w),B=P(v,j+y-l,z-w),D=P(v,j+y-l,z+w),E=P(u,h+y-l,z+w);
-      layer.face(tint,[a,b,d,e]);layer.face(tint,[a,b,B,A]);layer.face(tint,[e,d,D,E]);
+      // Use the same physical UVs and weathered road material as the
+      // approaches. The shoulder line stays at 10.35 m across each joint.
+      if(y===0)layer.face(tint,[a,e,d,b],6.38,2*w,u,v);
+      else layer.face(tint,[a,b,d,e]);
+      layer.face(tint,[a,b,B,A]);layer.face(tint,[e,d,D,E]);
       if(l>1)layer.face(iron,[A,B,D,E]);
     };
-    band(g,0,0,12.45,5.3,0x474a4d);
+    band(g,0,0,12.45,5.3,0x535351);
     // Close both fracture faces just inside the bay. The box girder's
     // diaphragms become visible when adjacent sections twist apart.
     for(const side of sides){
@@ -853,48 +1166,85 @@ function crossing({zone,poles}){
         local.face(iron,[cell(-2.65,.55),cell(2.65,.55),cell(2.65,4.86),cell(-2.65,4.86)]);
       }
     }
-    band(g,.78,0,.46,1,0xb4aea3);
+    // Run the median down to a flush nose at each abutment. No exposed
+    // box ends or floating stripes where the approach splits in two.
+    band(g,.78,0,.46,1,0xb4aea3,i===0?0:.78,i===95?0:.78);
     for(const k of sides){
       band(g,1.05,k*12.15,.45,1.42,cream);
       band(rail,-4.62,k*12.65,.36,.59,steel);
-      band(rail,.09,k*10.35,.14,.05,cream);
-      const z=k*13.62,a=cable(u),b=cable(v);
-      volume(u,v,a-.82,a+.85,z-.89,z+.89,(b-a)/(v-u));
-      volume(u-.29,u+.29,h-2,a,z-.29,z+.29);
+      const z=k*13.62,a=cable(u);
+      const saddle=u<gate?gate:length-gate;
+      if(u<saddle&&saddle<v){
+        suspension(u,saddle,z);suspension(saddle,v,z);
+      }else suspension(u,v,z);
       const p=(q,y,s)=>P(q,y,z+s);
-      const ribbon=(y0,r0,y1,r1,col)=>g.face(col,[p(u,a+y0,r0),p(v,b+y0,r0),p(v,b+y1,r1),p(u,a+y1,r1)]);
-      ribbon(.85,0,0,.89,rust);ribbon(.85,0,0,-.89,rust);
-      ribbon(-.82,0,0,.89,0x903721);ribbon(-.82,0,0,-.89,0x903721);
-      g.face(iron,[p(u-.29,h-2,0),p(u+.29,h-2,0),p(u+.29,a,0),p(u-.29,a,0)]);
-      g.face(steel,[p(u,h-2,-.29),p(u,h-2,.29),p(u,a,.29),p(u,a,-.29)]);
       // Cable clamps and socket fairings share the suspender's damage
       // record. Decorative steelwork adds no extra sweep volumes.
-      local.solid(P,u,a-1.04,z,1.2,2.08,1.96,0x863825);
-      local.solid(P,u,a-1.87,z,.78,.9,.78,steel);
-      local.solid(P,u,h-1.75,z,.76,1.6,.76,0x994730);
+      if(i){
+        volume(u-.29,u+.29,h-2,a,z-.29,z+.29);
+        g.face(iron,[p(u-.29,h-2,0),p(u+.29,h-2,0),p(u+.29,a,0),p(u-.29,a,0)]);
+        g.face(steel,[p(u,h-2,-.29),p(u,h-2,.29),p(u,a,.29),p(u,a,-.29)]);
+        rail.solid(P,u,a-1.04,z,1.2,2.08,1.96,0x863825);
+        local.solid(P,u,a-1.87,z,.78,.9,.78,steel);
+        local.solid(P,u,h-1.75,z,.76,1.6,.76,0x994730);
+        const clamp=(x,y)=>p(u+x,a+y,k*.99);
+        for(const dir of sides)rib(local,clamp,dir*.41,-1,dir*.41,1,.17,alloy);
+        const sleeve=(x,y)=>p(u+x,h+y,k*.4);
+        for(const d of [-1.47,-.46])rib(local,sleeve,-.45,d,.45,d,.21,alloy);
+      }
       const deckPoint=(t,d,w)=>P(u+(v-u)*t,h+(j-h)*t+d,k*w);
       // Sway bracing under the slab, fascia stiffeners and a handrail
       // carried by the existing parapet posts.
       local.face(steel,[deckPoint(0,-5.36,12),deckPoint(0,-5.36,11.22),
         deckPoint(1,-5.36,-12),deckPoint(1,-5.36,-11.22)]);
-      local.face(0x889196,[deckPoint(0,-4.62,12.72),deckPoint(.032,-4.62,12.72),
-        deckPoint(.032,-.37,12.72),deckPoint(0,-.37,12.72)]);
-      local.face(steel,[deckPoint(0,1.72,12.42),deckPoint(1,1.72,12.42),
-        deckPoint(1,1.87,12.42),deckPoint(0,1.87,12.42)]);
+      const span=v-u;
+      const fascia=(d,y)=>deckPoint(d/span,y,12.78);
+      rib(rail,fascia,0,-.45,span,-.45,.26,alloy);
+      rib(rail,fascia,0,-.81,span,-4.21,.43,0x69767d);
+      for(const t of [0,.5]){
+        const post=(x,y)=>deckPoint(t+x/span,y,12.8);
+        rib(local,post,0,-4.62,0,-.37,.43,0x889196);
+        const gusset=(x,y)=>deckPoint(t+x/span,y,12.82);
+        for(const d of [-4.32,-.68]){
+          rib(local,gusset,-.52,d,.52,d,.64,steel);
+          const bolt=(x,y)=>deckPoint(t+x/span,y,12.86);
+          rib(local,bolt,-.08,d,.08,d,.16,alloy);
+        }
+      }
+      const balustrade=(x,y)=>deckPoint(x/span,y,12.42);
+      for(const y of [1.38,1.81])rib(local,balustrade,0,y,span,y,.14,steel);
+      for(let r=1;r<5;r++)rib(local,balustrade,r*span/5,1.05,r*span/5,1.83,.12,alloy);
       beam(rail,u,12.94*k,.64,h-3.2,2.36,1.5,steel);
       volume(u,v,h-4.5,h-3.69,k*12.72-.02,k*12.72+.02,(j-h+3.54)/(v-u));
       rail.face(0x788287,[P(u,h-4.5,k*12.72),P(u,h-3.69,k*12.72),P(v,j-.26,k*12.72),P(v,j-.96,k*12.72)]);
-      local.face(cream,[deckPoint(.34,.04,5.22),deckPoint(.66,.04,5.22),
-        deckPoint(.66,.04,5.42),deckPoint(.34,.04,5.42)]);
+      // At the larger bearing joints fit steel lips around the expansion
+      // teeth in the road material. Each lip stays on its own slab.
+      const paving=(x,w)=>deckPoint(x/span,.027,w);
+      if(i%4===0)rib(local,paving,.19,.46,.19,11.7,.075,alloy);
+      if(i%4===3)rib(local,paving,span-.19,.46,span-.19,11.7,.075,alloy);
       beam(rail,u,k*12.42,.35,h+.76,.35,1.08,steel);
       beam(rail,u,k*12.42,.42,h+1.78,.36,.14,cream);
+      if(i===0||i===95){
+        const t=i===0?0:1;
+        const lip=(w,y)=>deckPoint(t,y,w);
+        g.face(cream,[lip(11.7,0),lip(12.6,0),lip(12.6,1.05),lip(11.7,1.05)]);
+        if(t){
+          beam(rail,v,k*12.42,.35,j+.76,.35,1.08,steel);
+          beam(rail,v,k*12.42,.42,j+1.78,.36,.14,cream);
+        }
+      }
       if(i%2===0){
         beam(local,u,k*11.09,.52,h,1.4,.18,0x676961);
+        const drain=(x,w)=>deckPoint(x/span,.19,w);
+        for(const w of [10.62,10.86,11.1,11.34,11.58])rib(local,drain,-.19,w,.19,w,.1,iron);
         beam(rail,u,k*9.3,1.36,h-5.81,5.5,.78,steel);
       }
       if(i%3===1){
         beam(rail,u,k*11.84,.28,h, .28,9.5,steel);
         beam(rail,u,k*10.8,.4,h+9.35,2.56,.26,stone);
+        const arm=(w,y)=>deckPoint(0,y,w);
+        rib(local,arm,11.84,8.33,10.28,9.35,.145,steel);
+        local.solid(P,u,h+9.22,k*9.91,.54,.15,.97,0xffda89,10);
         poles.push(P(u,h+9.32,9.7*k));
       }
     }
@@ -903,8 +1253,9 @@ function crossing({zone,poles}){
   detachBridge=onStrike({
     trace:traceSkala,reset:skala.reset,
     strike(p,radius,time,store,report){
-      if(!strikes(p.x,p.y,p.z,radius))return 0;
       const u=(p.x-1100)*c+(p.z+7550)*s;
+      if(store==='bombNova')return skala.wave(u,p.y,(p.z+7550)*c-(p.x-1100)*s,radius,time,report,'bridge');
+      if(!strikes(p.x,p.y,p.z,radius))return 0;
       const tower=abs(min(u,length-u)-gate)<radius+6;
       return skala.strike(u,radius*(tower?2.9:1.57),time,report,'bridge');
     }
@@ -913,6 +1264,7 @@ function crossing({zone,poles}){
 export function bridgeTraffic(scene,batch,mat,chassis,damage){
   const mesh=new T.InstancedMesh(chassis(batch),mat,36);
   mesh.name='Skala traffic';mesh.frustumCulled=false;
+  const prepare=vehicleView(mesh,4.3,210);
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   const surface=(p,time)=>openBridge((p.x-1100)*c+(p.z+7550)*s,time)?p.y:null;
   const cars=Array.from({length:36},(_,i)=>({
@@ -956,8 +1308,35 @@ export function bridgeTraffic(scene,batch,mat,chassis,damage){
         mesh.setColorAt(mesh.count++,color);
       }
     }
-    if(mesh.visible&&mesh.count)mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
+    if(mesh.visible&&mesh.count){
+      prepare(camera);
+      mesh.instanceMatrix.needsUpdate=mesh.instanceColor.needsUpdate=true;
+    }
   };
+}
+// Work in each wall's own plane. Sheet metal and glazing need one face,
+// and a sill only needs its projecting surfaces, never a buried back.
+function wallTrim(layer,F){
+  function panel(x,y,w,h,color,d=.05,kind=0){
+    const a=x-w/2,b=x+w/2;
+    layer.face(color,[F(a,y,d),F(b,y,d),F(b,y+h,d),F(a,y+h,d)],kind);
+  }
+  function sill(x,y,w,h,color,d=.25){
+    const a=x-w/2,b=x+w/2,top=y+h;
+    panel(x,y,w,h,color,d);
+    layer.face(color,[F(a,top,0),F(b,top,0),F(b,top,d),F(a,top,d)]);
+    for(const u of [a,b])
+      layer.face(color,[F(u,y,0),F(u,y,d),F(u,top,d),F(u,top,0)]);
+  }
+  function grille(x,y,w,h,n,color){
+    panel(x,y,w,h,0x242d31);
+    const a=x-w*.47,b=x+w*.47,pitch=h/n;
+    for(let j=0;j<n;j++){
+      const t=y+j*pitch;
+      layer.face(color,[F(a,t,.18),F(b,t,.18),F(b,t+pitch*.76,.06),F(a,t+pitch*.76,.06)]);
+    }
+  }
+  return {panel,sill,grille};
 }
 function oldQuay({zone,register,ground,stamp,gardenTrees}){
   const layers=zone('West ridge'),[g,detail,near]=layers;
@@ -1051,7 +1430,7 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
   fitting(goods,-6,25.38,0,25,2.1,3.6);
   fitting(goods,-6,27.42,0,26,.42,4.3);
   gable(g,P,-6,0,0,36,18,19,8.7,brick,copper,0);
-  g.solid(P,-6,25.38,0,25,2.1,3.6,glass,11,slate,25.38);
+  g.solid(P,-6,25.38,0,25,2.1,3.6,glass,11,slate,25.38,0,16);
   g.solid(P,-6,27.42,0,26,.42,4.3,0x396f65);
   for(const i of sides){
     for(let a=-21;a<12;a+=6){
@@ -1132,6 +1511,22 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
     }
     band(near,rose,0,.46,.27,brass,12);
   }
+  // Brass double doors on the free end of the hall. The opposite gable
+  // abuts the clock stage. Tie the iron window grid into the stone piers.
+  const west=(u,h,d)=>P(-24-d,h,u);
+  const end=wallTrim(near,west);
+  end.panel(0,0,2.74,4.67,bronze);
+  end.sill(0,4.65,3.22,.36,limestone,.46);
+  for(const k of sides){
+    end.panel(k*.63,1.18,1.06,3.21,glass,.11,8);
+    end.panel(k*.63,.23,1.04,.76,rust,.11);
+    end.panel(k*.19,1.26,.09,.71,brass,.16);
+    const u=k*4.33;
+    for(const y of [2.72,13.37])end.sill(u,y,6.34,.34,ashlar,.49);
+    for(const t of [-1,0,1])end.panel(u+t*1.48,3.06,.13,10.32,bronze,.32);
+    for(const y of [6,9,12])end.panel(u,y,5.94,.17,bronze,.34);
+    for(const t of sides)end.panel(u+t*3.02,3,.24,10.48,ashlar,.31);
+  }
   hall();
   for(const i of sides){
     const range=register(852,-1845+14.25*i,9.5,15,y+12,5.6,0,1);
@@ -1192,6 +1587,19 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
       const roof=(u,h,d)=>front(u*k,17.6-u*5.77/8.1+h,d);
       for(const [h,t,d,col] of [[0,.21,.61,verdigris],[-.21,.38,.58,limestone],[-.59,.17,.49,rust]])
         detail.face(col,[roof(0,h,d),roof(8.1,h,d),roof(8.1,h-t,d),roof(0,h-t,d)]);
+      // Folded copper seams terminate just beneath the hall eave. Short
+      // parallel sheets flash the two sides of each glazed rooflight.
+      const sheet=(u,v,a,b,y,col,kind=0)=>near.face(col,[
+        roof(u,y,a),roof(v,y,a),roof(v,y,b),roof(u,y,b)],kind);
+      for(let n=0;n<=5;n++){
+        const t=n*1.32;
+        if(n===3)continue;
+        sheet(t,t+.11,-8.94,.55,.074,n?0x6f9586:verdigris);
+      }
+      sheet(2.73,5.23,-7.66,-1.28,.08,bronze);
+      sheet(2.89,5.07,-7.47,-1.47,.13,0x466370,8);
+      sheet(3.91,4.04,-7.47,-1.47,.17,verdigris);
+      for(const v of [-6.04,-4.53,-3.02])sheet(2.89,5.07,v,v+.13,.19,verdigris);
       for(let j=1;j<5;j++){
         const u=j*1.14;
         near.solid(front,k*u,12.14,.06,.26,4.21-u*.71,.21,rust);
@@ -1205,6 +1613,17 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
       for(let j=0;j<4;j++){
         const z=i*(9.58+j*3.08);
         near.solid(P,2+k*7.56,.65,z,.31,10.84,.43,rust);
+      }
+      // The side entrance bays sit between the existing pilasters.
+      const side=wallTrim(near,(u,h,d)=>P(2+k*(7.5+d),h,i*(9.58+u)));
+      for(let j=0;j<3;j++){
+        const u=(j+.5)*3.08;
+        side.sill(u,5.21,2.58,.19,limestone);
+        side.panel(u,6.14,2.34,4.61,bronze);
+        side.panel(u,6.34,2.04,4.22,glass,.09,8);
+        side.panel(u,6.31,.11,4.29,verdigris,.13);
+        for(const h of [7.71,9.23])side.panel(u,h,2.11,.12,verdigris,.14);
+        side.sill(u,10.74,2.61,.26,ashlar);
       }
     }
     const rose=(u,v,d)=>front(u,14.03+v,d);
@@ -1272,7 +1691,7 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
   }
   boiler();
   const stack=track(register(837,-1833.55,3.1,3.1,y+33.9),y,'commercial',layers);
-  drum(g,P,-13,0,11.45,1.55,33,0x8b4c39,1.04,8);
+  drum(g,P,-13,0,11.45,1.55,33,0x8b4c39,1.04,8,false);
   drum(g,P,-13,33,11.45,1.23,.84,0x60413a,1.23,8);
   drum(detail,P,-13,33.84,11.45,.87,.05,0x282723,.87,8);
   for(let h=9;h<33;h+=6)drum(near,P,-13,h,11.45,1.62-.015*h,.17,iron,1.62-.015*h,8);
@@ -1285,9 +1704,10 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
   const x=19;
   const clock=track(register(869,-1845,13,13,y+40,25.68),y,'commercial',layers);
   // The clock stage sits on a separate blind storey, above the offices.
-  g.solid(P,x,0,0,13,24.25,13,0x8c4938,12);
-  g.solid(P,x,24.25,0,13,6.88,13,0x75392f);
-  g.solid(P,x,31.8,0,10,4.92,10,0x263437);
+  // Each of these caps is wholly enclosed by the next stage of the tower.
+  g.solid(P,x,0,0,13,24.25,13,0x8c4938,12,slate,0,0,16);
+  g.solid(P,x,24.25,0,13,6.88,13,0x75392f,0,slate,0,0,16);
+  g.solid(P,x,31.8,0,10,4.92,10,0x263437,0,slate,0,0,16);
   for(const [h,w,t,col] of [[0,13.45,.67,stone],[5.77,13.43,.36,ashlar],[11.78,13.48,.41,ashlar],
     [17.78,13.49,.44,ashlar],[23.68,13.63,.48,rust],[24.16,14.2,.46,limestone],[24.62,13.84,.27,bronze],
     [30.68,13.83,.4,ashlar],[31.08,14.4,.52,limestone],[31.6,14.24,.22,verdigris],
@@ -1352,6 +1772,19 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
       near.solid(F,l,31.79,6.57,.083,1.07,.092,iron);
     }
     for(const h of [32.17,32.81])near.solid(F,0,h,6.57,13.21,.098,.14,bronze);
+    // The office ashlar follows the existing four window bays. Leave the
+    // return facing the goods hall free of concealed dressing.
+    if(i===1||j>0){
+      const {sill,panel}=wallTrim(near,(u,h,d)=>F(u,h,6.5+d));
+      for(const u of [-4.875,-1.625,1.625,4.875]){
+        for(let level=0;level<8;level++){
+          const h=level*3;
+          if(level)sill(u,h+.39,2.37,.19,level%2?ashlar:limestone);
+          panel(u,h+2.39,2.32,.21,0xbb7854);
+          panel(u,h+2.39,.41,.31,limestone,.09);
+        }
+      }
+    }
   }
   // Folded copper sheets over an octagonal bell roof and the needle.
   // The standing ribs follow each slope change through the flared skirt.
@@ -1379,8 +1812,8 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
     g.face(bronze,[oct(n,62.84,.49),oct(n+1,62.84,.49),P(x,62.84,0)]);
     g.face(0x3d4a40,[oct(n,36.69,8.8),oct(n+1,36.69,8.8),P(x,36.69,0)]);
   }
-  drum(g,P,x,62.84,0,.35,.48,brass,.78,12);
-  drum(g,P,x,63.32,0,.78,.56,brass,.6,12);
+  drum(g,P,x,62.84,0,.35,.48,brass,.78,12,false);
+  drum(g,P,x,63.32,0,.78,.56,brass,.6,12,false);
   drum(g,P,x,63.88,0,.6,.37,brass,.16,12);
   drum(g,P,x,64.25,0,.16,1.43,bronze,0,8);
   clock();
@@ -1401,7 +1834,7 @@ function city({zone,ground,register,stamp,poles}){
     stamp(x,z,44,151);
     register(x,z,62,56,y+base,0,c,s);
     g.solid(P,0,-8,0,62,8,56,0x726e68,13,0xa59e90,0,13);
-    g.solid(P,0,0,0,56,base-.7,48,east?0x3d535c:0x955a45,east?11:12,0x666564);
+    g.solid(P,0,0,0,56,base-.7,48,east?0x3d535c:0x955a45,east?11:12,0x666564,0,0,16);
     g.solid(P,0,base-.71,0,57,.71,49,trim,0,0x81807a,0,-2);
     // Street-facing portico, glazed vestibule and weather cover, all
     // aligned with the approach instead of dropping cars at a blank wall.
@@ -1411,6 +1844,15 @@ function city({zone,ground,register,stamp,poles}){
       near.solid(P,sign*30.57,0,entry+k*5.81,.37,3.51,.37,iron);
       near.solid(P,sign*28.73,0,entry+k*.83,.2,2.69,1.55,0x30404b,8);
     }
+    const lobby=wallTrim(near,(u,h,d)=>P(sign*(28.835+d),h,entry+u));
+    for(const k of sides){
+      lobby.panel(k*.83,.19,1.29,2.31,glass,.04,8);
+      lobby.panel(k*.23,.79,.08,1.09,trim,.09);
+      lobby.panel(k*3.21,0,2.64,.34,trim,-.14);
+      lobby.panel(k*3.21,2.63,2.64,.19,trim,-.14);
+      lobby.panel(k*3.21,2.86,2.24,.37,0xffe2ac,-.14,9);
+    }
+    lobby.panel(0,3.44,13.58,.14,iron,2.9);
     // The ends stop at the shoulders of the road ribbons, at 75 and
     // 47.5 metres from the site centres. Fill below each ramp to grade.
     const curb=east?66:43.5,start=east?31:36.5;
@@ -1441,12 +1883,47 @@ function city({zone,ground,register,stamp,poles}){
       const tower=track(owner,y+base,'tower',layers);
       const step=height-(east?12:9),setback=east?4:6;
       const center=v-k*setback/2,span=depth-setback;
-      g.solid(P,u,base,v,w,step-base,depth,paint,east?11:12,slate,base);
+      g.solid(P,u,base,v,w,step-base,depth,paint,east?11:12,slate,base,0,16);
       g.solid(P,u,step-.27,v,w+.7,.46,depth+.8,trim,0,0x847f74,0,-2);
-      g.solid(P,u,step+.17,center,w-1.8,height-step-.17,span,east?0x52696d:paint,11,slate,step);
+      g.solid(P,u,step+.17,center,w-1.8,height-step-.17,span,east?0x52696d:paint,11,slate,step,0,16);
       g.solid(P,u,height-.41,center,w-.63,.66,span+.9,trim,0,0x686b6a,0,-2);
       const core=u+k*.17*w;
       g.solid(P,core,height+.22,center,w*.4,3.63,span*.47,east?iron:stone,13,trim,0,-2);
+      // Shade the office glazing with a folded metal lip at each storey.
+      // On the flats, paired floors share a terracotta or stone course.
+      // The 3 m datum is the same as the procedural windows on each tier.
+      for(const side of sides){
+        for(const upper of [false,true]){
+          const W=upper?w-1.8:w,L=upper?span:depth,V=upper?center:v;
+          const low=upper?step:base,high=upper?height:step;
+          const front=(x,h,t)=>P(u+x,h,V+side*(L*.5+t));
+          const flank=(x,h,t)=>P(u+side*(W*.5+t),h,V+x);
+          const faces=[[front,W]];
+          // The flats' outer return already carries a projecting staircase
+          // and two decks per floor. Avoid running ledges through either.
+          if(east||upper||side!==k)faces.push([flank,L]);
+          for(const [F,width] of faces){
+            const {panel}=wallTrim(near,F);
+            const cap=upper?trim:east?0x91a2a6:k>0?0xb28d69:0xc69272;
+            for(let h=low+(east?3:6);h<high-.5;h+=east?3:6){
+              const a=width*.5,depth=east?.34:.19;
+              panel(0,h-.18,width,.22,cap,depth);
+              near.face(cap,[F(-a,h+.04,0),F(a,h+.04,0),F(a,h+.04,depth),F(-a,h+.04,depth)]);
+              panel(0,h-.36,width,.18,east?0x354954:0x784b3d);
+            }
+            const bays=Math.round(width/3.05);
+            for(const t of sides){
+              const edge=t*(width/2-.14);
+              panel(edge,low+.22,.29,high-low-.58,cap,.12);
+              if(!upper&&east&&F===front)continue;
+              const a=t*(width/2-width/bays);
+              panel(a,low+.22,.23,high-low-.58,trim,.15);
+              near.face(iron,[F(a-.11,low+.22,0),F(a-.11,low+.22,.15),
+                F(a-.11,high-.36,.15),F(a-.11,high-.36,0)]);
+            }
+          }
+        }
+      }
       if(east){
         // Fins on the exposed ends and bronze spandrels across the lobby.
         for(const side of sides)for(let j=-2;j<=2;j++)
@@ -1484,6 +1961,22 @@ function city({zone,ground,register,stamp,poles}){
             panel(1.34/depth,.32,2.56,.069,glass);
             panel(.045/depth,.32,2.56,.09,trim);
             near.solid(P,a+k*.115,h+.24,z+mid*depth,.25,.09,2.95,stone);
+            // Planter boxes and striped canvas shades vary with the flat.
+            const unit=(h-base)/3+side*2+k;
+            if(unit%3===0){
+              const start=side*(.25-1.7/depth),end=side*(.25-.24/depth);
+              const box=(t,d,col)=>near.face(col,[rail(start,t,.43),rail(end,t,.43),
+                rail(end,t,d),rail(start,t,d)]);
+              box(.82,1.18,unit%2?0x4d6535:0x748149);
+              near.face(0xb77b54,[rail(start,.24,1.18),rail(end,.24,1.18),
+                rail(end,.82,1.18),rail(start,.82,1.18)]);
+              for(const pos of [start,end])near.face(0x8e5b41,[rail(pos,.24,.43),rail(pos,.24,1.18),
+                rail(pos,.82,1.18),rail(pos,.82,.43)]);
+            }else if(unit%3===1){
+              const shade=(x,y)=>rail(mid+x/depth,2.76-.43*y,1.26*y);
+              for(let i=-2;i<2;i++)near.face(i%2?cream:k>0?0x497271:0xb65337,
+                [shade(i*.84,0),shade((i+1)*.84,0),shade((i+1)*.84,1),shade(i*.84,1)]);
+            }
           }
         }
         const shaft=u+k*w*.48,outer=shaft+k*.755;
@@ -1506,6 +1999,37 @@ function city({zone,ground,register,stamp,poles}){
       for(let j=-1;j<=1;j++){
         d.solid(P,u-k*w*.24,height+.24,center+j*3.46,3.12,1.32,2.87,iron,0,0xb3b8b0,0,-3);
         d.solid(P,u+j*3.42,height+.25,center-k*span*.34,2.98,.38,3.53,iron,0,0x34546a,0,-1);
+        const z=center+j*3.46;
+        const plant=wallTrim(near,(a,h,d)=>P(u-k*(w*.24+1.56+d),height+h,z+a));
+        plant.grille(0,.39,2.51,.99,5,stone);
+        // Supply ducts bridge the gap between the plant and lift core.
+        const start=w*.03,end=w*.24-1.56;
+        const duct=(x,h,t)=>P(u-k*x,height+h,z+t);
+        near.face(trim,[duct(start,1.23,-.49),duct(end,1.23,-.49),duct(end,1.23,.49),duct(start,1.23,.49)]);
+        for(const side of sides)near.face(stone,[duct(start,.27,side*.49),duct(end,.27,side*.49),
+          duct(end,1.23,side*.49),duct(start,1.23,side*.49)]);
+      }
+      const machinery=wallTrim(near,(a,h,d)=>P(core+k*(w*.2+d),height+h,center+a));
+      machinery.panel(0,.25,1.77,2.75,slate);
+      machinery.panel(0,.32,1.54,2.55,trim,.08);
+      machinery.panel(.54,1.36,.26,.09,iron,.13);
+      for(const side of sides){
+        machinery.grille(side*span*.135,.88,span*.138,2.1,8,trim);
+        const end=wallTrim(near,(a,h,d)=>P(core+a,height+h,center+side*(span*.235+d)));
+        end.grille(0,.84,w*.31,2.29,8,trim);
+      }
+      // Roof access hatch and the perimeter channels on the lift house.
+      // The central mast on the taller tower remains clear of the hatch.
+      const cap=(a,b,W,L,t,col,kind=0)=>{
+        const pt=(i,j)=>P(core+a+i*W/2,height+3.85+t,center+b+j*L/2);
+        near.face(col,[pt(-1,-1),pt(1,-1),pt(1,1),pt(-1,1)],kind);
+      };
+      cap(0,2.37,2.53,2.79,.04,iron);
+      cap(0,2.37,2.26,2.51,.09,east?0x637f89:0x8c8173,8);
+      cap(0,2.37,.14,2.51,.12,trim);
+      for(const side of sides){
+        cap(side*(w*.2-.23),0,.21,span*.47-.27,.046,stone);
+        cap(0,side*(span*.235-.24),w*.4-.65,.21,.046,stone);
       }
       for(const side of sides){
         near.solid(P,u,height+.24,center+side*(span*.5+.33),w-.81,.65,.19,trim);
@@ -1537,18 +2061,136 @@ function city({zone,ground,register,stamp,poles}){
     }
   }
 }
-function marina({zone,ground,register,stamp}){
+// The boatyard road skirts the southern bluff before returning to the
+// quay. It stays clear of the berth fingers and the navigable channel.
+export const marinaRoad=[[-2081,7030],[-2067.8,7052],[-2046,7066],[-2014,7065],
+  [-1980,7045],[-1965,7020],[-1967,7004],[-1982,6990],[-2006,6984],[-2018,6974],[-2020,6958.5]];
+
+// The head of the marina sits almost fifteen metres below the access
+// road. Land the road on the upper terrace, then descend in five flights
+// to the open aisle between the boathouses.
+function marinaAccess(g,yard,near,ground){
+  const top=18.55,low=3.6,frame=(x,y,z)=>[x,y,6860+z];
+  const height=(x,z)=>max(ground(x,z),top-.15);
+  let last;
+  for(const [x,w] of [[-2104,4.63],[-2096,7],[-2077,7],[-2070,4.5],[-2067,4.5]]){
+    const pair=[-w,w].map(k=>[x,6860+k,k,x+2104]);
+    if(last){
+      yard.pavement(height,[last[0],last[1],pair[1],pair[0]],5.4);
+      for(const i of [0,1]){
+        const edge=([x,z],h)=>[x,h??height(x,z)+.15,z];
+        g.face(stone,[edge(last[i]),edge(pair[i]),edge(pair[i],low),edge(last[i],low)]);
+      }
+    }
+    last=pair;
+  }
+  // Close the cheeks where the stair is narrower than the landing.
+  for(const side of sides){
+    g.face(stone,[frame(-2067,top,side*4.5),frame(-2067,top,side*2.9),
+      frame(-2067,low,side*2.9),frame(-2067,low,side*4.5)]);
+    for(let i=0;i<=3;i++){
+      const u=-2096+i*5.8;
+      const line=(x,v)=>frame(x,height(x,6860+v)+.192,v);
+      near.face(cream,[line(u,side*4.23),line(u+.15,side*4.23),line(u+.15,side*6.81),line(u,side*6.81)]);
+    }
+    for(const x of [-2077,-2074,-2071,-2068]){
+      near.solid(frame,x,top-.1,side*4.05,.17,1.16,.17,iron);
+      near.solid(frame,x,top+.81,side*4.05,.18,.12,.18,cream);
+    }
+    yard.solid(frame,-2072.5,top+.99,side*4.05,9.2,.1,.14,iron);
+    yard.solid(frame,-2068.5,top-.05,side*3.1,.24,.92,.24,iron);
+  }
+  // Full-depth side cheeks close the steps into the bank. Adjacent
+  // flights share a level landing and the last tread meets the apron.
+  const count=17,rise=(top-low)/(count*5),run=.34,span=run*count;
+  for(let i=0;i<5;i++){
+    const x=-2067+i*(span+1.6),y=top-i*count*rise;
+    const step=(j,h,s)=>frame(x+j*run,y-j*rise+h,s*2.9);
+    for(let j=1;j<=count;j++){
+      const a=step(j-1,-rise,-1),b=step(j-1,-rise,1);
+      yard.face(0x666762,[step(j-1,0,-1),step(j-1,0,1),b,a]);
+      yard.face(0xaba99f,[a,b,step(j,0,1),step(j,0,-1)]);
+    }
+    const landing=1.6;
+    for(const s of sides){
+      const a=step(0,.15,s),b=step(count,.15,s);
+      g.face(stone,[a,b,[b[0],low-.24,b[2]],[a[0],low-.24,a[2]]]);
+      for(const j of [0,5,11,count])
+        near.solid(frame,x+j*run,y-j*rise,s*2.84,.09,1.04,.09,iron);
+      yard.face(iron,[step(0,.97,s),step(count,.97,s),step(count,1.08,s),step(0,1.08,s)]);
+      if(i<4)near.solid(frame,x+span+landing/2,y-count*rise+.99,s*2.84,landing,.09,.1,iron);
+    }
+    if(i<4)g.solid(frame,x+span+landing/2,low-.24,0,landing,y-count*rise-low+.24,5.8,stone);
+  }
+}
+function quayRoad(g,near,ground,roadCurve,stamp){
+  const line=roadCurve(marinaRoad),length=line.getLength(),n=Math.ceil(length/3.8);
+  const start=ground(-2081,7030)+.15;
+  let last;
+  for(let j=0;j<=n;j++){
+    const t=j/n,{x,z}=line.getPointAt(t),dir=line.getTangentAt(t);
+    if(!j)dir.set(54,0,90).normalize();
+    if(j===n)dir.set(0,0,-1);
+    const w=4.63-.13*t,y=start+(3.59-start)*t+1.25*sin(PI*t);
+    const point=(u,h=0)=>{
+      const a=x-dir.z*u,b=z+dir.x*u;
+      return [a,(j?y:ground(a,b)+.15)+h,b];
+    };
+    stamp(x,z,6.1,164);
+    if(last){
+      const {p,width}=last;
+      // Split the first panel on the same diagonal of the 25 m survey
+      // as the approaching lane. The curb has a slight crossfall here.
+      const edges=j===1?[-width,-hypot(54,90)/36,width]:[-width,width];
+      for(let i=1;i<edges.length;i++){
+        const a=edges[i-1],b=edges[i];
+        g.face(0x575658,[p(a),p(b),point(b*w/width),point(a*w/width)],5,b-a,
+          (j-1)*length/n,j*length/n,(a+b)*.5);
+      }
+      for(const k of sides){
+        const strip=(d,h,D,H,tint)=>g.face(tint,[p(k*(width+d),h),p(k*(width+D),H),
+          point(k*(w+D),H),point(k*(w+d),h)]);
+        strip(0,0,0,-15,0x756f61);
+        strip(-.44,0,-.44,.67,0x8e8b80);
+        strip(-.44,.67,0,.67,0xb1afa5);
+        strip(0,.67,0,0,0x706c60);
+        const P=(u,h,v)=>[x-dir.z*u+dir.x*v,y+h,z+dir.x*u+dir.z*v];
+        if(j%2===0){
+          near.solid(P,k*(w-.22),.65,0,.16,.44,.17,iron);
+          near.solid(P,k*(w-.22),1.05,0,.17,.13,.18,0xe7b74c);
+        }
+        if(j===1||j===n){
+          const at=j===1?p:point,u=k*(j===1?width:w),v=u-k*.44;
+          g.face(stone,[at(u),at(u,.67),at(v,.67),at(v)]);
+        }
+      }
+    }
+    last={p:point,width:w};
+  }
+}
+function marina({zone,ground,register,stamp,roadCurve}){
   const [g,yard,near]=zone('Lindvik');
   const P=frame(-2020,3.54,6860),timber=0x9b8063;
   const strip=(layer,x,y,z,w,d,c)=>layer.face(c,[P(x-w/2,y,z-d/2),P(x+w/2,y,z-d/2),
     P(x+w/2,y,z+d/2),P(x-w/2,y,z+d/2)]);
-  // Cut-stone apron and a short causeway have real depth below the waves.
+  // Cut-stone apron extends below the waves.
   g.solid(P,3,-12,0,86,12,197,0x706e65,13,0x969489,0,13);
-  g.solid(P,-64,-9,0,66,9.6,16,stone);
-  strip(yard,0,.05,0,9,173,0x64635f);
-  strip(yard,4,.06,0,86,10,0x64635f);
+  marinaAccess(g,yard,near,ground);
+  quayRoad(g,near,ground,roadCurve,stamp);
+  strip(yard,0,.05,-45.75,9,81.5,0x64635f);
+  strip(yard,0,.05,51.75,9,93.5,0x64635f);
+  strip(yard,15.85,.06,0,55.1,10,0x64635f);
   strip(yard,44,.07,0,1.22,196,cream);
-  for(let j=-7;j<=7;j++)if(j)strip(near,0,.11,j*11,.23,4.2,cream);
+  for(let j=-7;j<=8;j++)if(j)strip(near,0,.11,j*11,.23,4.2,cream);
+  // A crossing between the stair landing and the slipways. Keep the
+  // waiting line on the incoming half of the lower street.
+  for(let j=-3;j<=3;j++)strip(near,j*1.14,.09,0,.58,3.1,cream);
+  for(const k of sides){
+    strip(near,k*2.16,.09,k*3.05,3.92,.22,cream);
+    for(const u of [6.8,11.9,17,22.1,27.2,32.3,37.4]){
+      strip(near,u,.11,k*4.38,4.42,.17,cream);
+    }
+  }
   // A small boatyard by the slipways. Keep the warehouse doors clear.
   for(const z of [-76,-19,38]){
     strip(yard,22,.09,z,23,13,0x7d7a70);
@@ -1570,6 +2212,48 @@ function marina({zone,ground,register,stamp}){
       const color=[brick,0x873832,0xa66933,cream,0xa74435][(j+k+1)%5];
       const shed=track(register(-2020+x,6860+z,24,13,3.54+h,4.1),3.54,'boathouse',[g,yard,near]);
       gable(g,P,x,0,z,24,h,13,4.1,color,slate);
+      // The working end faces the central lane. Vary the repair bay,
+      // loft doors and glazing without advancing the berth sequence.
+      const pattern=(j+2+k)%3,paint=[0x406568,0x4c5d70,0x834539][pattern];
+      const trim=color===cream?0x626361:cream;
+      const lane=(u,y,d)=>P(x-k*(12+d),y,z+u);
+      const base=wallTrim(yard,lane),shop=wallTrim(near,lane);
+      const lintel=h*.71,width=pattern===0?5.2:4.3;
+      base.panel(0,0,2*width,lintel+.29,paint);
+      base.panel(0,lintel,2*width+.32,.29,trim,.15);
+      for(const t of sides){
+        const mid=t*width*.5;
+        shop.panel(t*(width-.09),0,.23,lintel,trim,.11);
+        shop.panel(t*.09,0,.16,lintel,iron,.12);
+        shop.panel(t*.41,1.04,.11,.71,stone,.15);
+        for(const m of [.16,.36,.56,.76]){
+          const u=t*width*m;
+          shop.panel(u,.09,.054,lintel*.51,0x29383a,.09);
+        }
+        for(const y of [.12,lintel*.51,lintel-.23])
+          shop.panel(mid,y,width-.27,.16,trim,.14);
+        if(pattern===2){
+          const brace=(u,y)=>lane(t*u,y,.11);
+          near.face(trim,[brace(.18,.28),brace(width-.23,lintel*.51-.19),
+            brace(width-.23,lintel*.51),brace(.18,.49)]);
+        }
+        const panes=pattern+2;
+        for(let m=0;m<panes;m++){
+          shop.panel(t*(.21+(width-.42)*(m+.5)/panes),lintel*.51+.26,
+            (width-.42)/panes-.11,lintel*.49-.56,glass,.11,8);
+        }
+        for(const end of [lane,(u,y,d)=>P(x+k*(12+d),y,z+u)]){
+          const roof=(u,y)=>end(t*u,h+4.1-u*4.27/7.1+y,.57);
+          near.face(trim,[roof(0,0),roof(7.1,0),roof(7.1,-.28),roof(0,-.28)]);
+          near.face(paint,[roof(0,-.28),roof(7.1,-.28),roof(7.1,-.41),roof(0,-.41)]);
+        }
+      }
+      shop.sill(0,h+.24,4.28,.21,trim,.29);
+      if(pattern===1)shop.grille(0,h+.49,3.58,1.84,6,paint);
+      else{
+        shop.panel(0,h+.44,3.87,1.98,trim);
+        for(let m=-1;m<=1;m++)shop.panel(1.2*m,h+.58,1.09,1.68,glass,.11,8);
+      }
       yard.solid(P,x+k*12,0,z,.29,h*.74,6.48,0x585652,-4);
       yard.solid(P,x+k*12,h*.74,z,.67,.52,7.35,cream);
       // Twin tracks run out from the shutter. Keep the jambs, inspection
@@ -1592,16 +2276,35 @@ function marina({zone,ground,register,stamp}){
         // Folded zinc gutter and downpipe below the low edge of each slope.
         near.solid(P,x,h-.38,z+s*7.02,24.99,.25,.28,stone,0,iron);
         near.solid(P,x-k*11.65,0,z+s*6.73,.23,h-.21,.51,stone);
+        const wall=wallTrim(near,(u,y,d)=>P(x+u,y,z+s*(6.5+d)));
+        // Stick to the 3 m window rhythm of the timber shed. Stop the
+        // plinth on both sides of the personnel door.
+        const bays=s<0?9:8;
+        for(let m=0;m<=bays;m++){
+          const u=(m/bays-.5)*23.66;
+          wall.panel(u,0,.19,h-.23,trim);
+          if(m===bays||s<0&&m===4)continue;
+          wall.panel(u+11.83/bays,.03,23.66/bays,.37,stone,.07);
+        }
+        wall.panel(0,h-.62,24,.31,trim,.11);
+        wall.panel(0,2.84,24,.19,paint,.12);
         // Rooflight flashing follows the exact pitched plane of gable().
         const roof=(u,t,lift)=>P(x+u,h+4.1-4.27*t+lift,z+s*7.1*t);
         const pane=(layer,a,b,l,r,lift,col,type=0)=>layer.face(col,[
           roof(a,l,lift),roof(b,l,lift),roof(b,r,lift),roof(a,r,lift)],type);
         pane(yard,-12.55,12.55,0,.055,.05,stone);
-        for(const u of [-6,5]){
-          pane(yard,u-3.1,u+3.1,.25,.61,.06,stone);
-          pane(yard,u-2.87,u+2.87,.28,.58,.1,0x537282,8);
-          for(const a of [-.96,.96])pane(near,u+a-.07,u+a+.07,.28,.58,.13,cream);
+        const count=pattern+1,radius=5.72/count;
+        for(let m=0;m<count;m++){
+          const u=23*(m+.5)/count-11.5,bars=count===1?6:3;
+          pane(yard,u-radius-.21,u+radius+.21,.25,.61,.06,stone);
+          pane(yard,u-radius,u+radius,.28,.58,.1,0x537282,8);
+          for(let a=1;a<bars;a++){
+            const v=u+radius*(2*a/bars-1);
+            pane(near,v-.07,v+.07,.28,.58,.13,cream);
+          }
+          pane(near,u-radius,u+radius,.422,.438,.14,trim);
         }
+        for(const u of [-11,-7,-3,1,5,9])pane(near,u-.07,u+.07,.63,.985,.04,0x65717b);
       }
       shed();
     }
@@ -1736,16 +2439,34 @@ function marina({zone,ground,register,stamp}){
   // Keep the navigation light and its gallery on the breakwater's damage
   // plane so debris lands on the stone cap above the water.
   const beacon=track(register(-1849,6757,5.3,5.3,3.54+11.9),3.54+2,'tower',[g,yard,near]);
-  drum(g,P,171,2,-103,2.83,7.3,snow,2);
+  drum(g,P,171,2,-103,2.83,7.3,snow,2,10,false);
   drum(g,P,171,9.3,-103,2.55,.54,0xdd4939);
-  drum(g,P,171,9.84,-103,1.55,1.41,glass);
+  drum(g,P,171,9.84,-103,1.55,1.41,glass,1.55,10,false);
   drum(g,P,171,11.25,-103,1.94,.65,0xdd4939,0);
   const radial=(i,r,y)=>P(171+r*cos(i*PI/5),y,-103+r*sin(i*PI/5));
   for(let i=0;i<10;i++){
     const band=(layer,r,y,t,col,type=0)=>layer.face(col,[radial(i,r,y),radial(i+1,r,y),
       radial(i+1,r,y+t),radial(i,r,y+t)],type);
     band(yard,1.57,10.23,.57,0xff6347,9);
+    band(near,2.44,10.19,.09,iron);
     band(near,2.44,10.65,.11,iron);
+    // Carry the gallery on triangular outriggers. The attachment radius
+    // follows the taper of the painted concrete shaft.
+    near.face(iron,[radial(i,2.11,8.47),radial(i,2.51,9.3),radial(i,2,9.3)]);
+    const tower=(j,h,d)=>radial(i+j,2.83-.83*(h-2)/7.3+d,h);
+    near.face(0xb94437,[tower(0,6.3,.04),tower(1,6.3,.04),tower(1,7.15,.04),tower(0,7.15,.04)]);
+    if(i===4){
+      // The shaft has a corner facing due west, so place the hatch on
+      // the adjoining flat, halfway between the two gallery brackets.
+      const A=4.5*PI/5;
+      const face=wallTrim(near,(u,h,d)=>{
+        const radius=(2.83-.83*(h-2)/7.3)*cos(PI/10)+d;
+        return P(171+radius*cos(A)-u*sin(A),h,-103+radius*sin(A)+u*cos(A));
+      });
+      face.panel(0,2,1.34,2.46,iron);
+      face.panel(0,2.08,1.14,2.24,0xa74136,.09);
+      face.panel(.34,3.13,.24,.09,cream,.13);
+    }
     for(const r of [1.58,2.44]){
       const top=r<2?11.25:10.76;
       near.face(iron,[radial(i-.05,r,9.84),radial(i+.05,r,9.84),
@@ -1755,7 +2476,7 @@ function marina({zone,ground,register,stamp}){
   beacon();
 }
 function observatory({zone,ground,register}){
-  const [g,d]=zone('Haldor Observatory');
+  const layers=zone('Haldor Observatory'),[g,d,near]=layers;
   const y=3100,P=frame(7100,y,850);
   // The retaining wall follows a cut summit. Rock and snow aprons bridge
   // from its base to the steep local elevation field along every edge.
@@ -1789,24 +2510,32 @@ function observatory({zone,ground,register}){
   const structure=(x,z,w,l,h,rise=0,crown)=>{
     const lot=register(7100+x,850+z,w,l,y+h,rise);
     if(crown)lot.crown=crown;
-    return track(lot,y,'tower',[g,d]);
+    return track(lot,y,'tower',layers);
   };
   const fitting=(x,z,w,l,base,h)=>({x:7100+x,z:850+z,w:w/2,d:l/2,
     dx:1,dz:0,bottom:y+base,eaves:y+base+h,rise:0});
   const link=structure(21,7,13,29,6);
   g.solid(P,21,0,7,13,6,29,cream,11,slate);
   for(const k of sides)d.solid(P,21+k*6.36,6,7,.28,.33,29,stone);
+  // The service passage links the lab to the south telescope. Keep
+  // the roof walk and its seams clear of the dome's rotation ring.
+  for(let j=0;j<4;j++){
+    const t=-3+j*2.08;
+    near.face(stone,[P(15,6.05,t),P(27,6.05,t),P(27,6.05,t+.1),P(15,6.05,t+.1)]);
+    for(const side of sides)near.face(0xb59762,[P(21+side*1.1,6.05,t),P(21+side*1.27,6.05,t),
+      P(21+side*1.27,6.05,t+1.91),P(21+side*1.1,6.05,t+1.91)]);
+  }
   link();
-  for(const [x,z,r] of [[-21,11,17.3],[25,16,10.1],[29,-19,8.7]]){
+  for(const [x,z,r,entrance] of [[-21,11,17.3,0],[25,16,10.1,5],[29,-19,8.7,4]]){
     const base=r*.97;
     const dome=structure(x,z,r*2,r*2,base+r*.67,r*.33+.91);
     drum(g,P,x,.04,z,r*1.12,.41,slate,r*1.12,20);
-    drum(g,P,x,.44,z,r*.94,base-.44,stone,r*.94,20);
+    drum(g,P,x,.44,z,r*.94,base-.44,stone,r*.94,20,false);
     for(let k=0;k<16;k++){
       const a=PI*k/8;
       d.solid(P,x+r*.93*cos(a),.24,z+r*.93*sin(a),.89,base-3,.89,0x73797b);
     }
-    drum(g,P,x,base-3.72,z,r*.98,3,glass,r*.98,20);
+    drum(g,P,x,base-3.72,z,r*.98,3,glass,r*.98,20,false);
     drum(g,P,x,base-.84,z,r+1.11,1.82,slate,r+1.11,20);
     const globe=(i,j,R=r)=>{
       const a=i*PI/12,b=j*PI/16;
@@ -1814,7 +2543,14 @@ function observatory({zone,ground,register}){
     };
     for(let i=0;i<24;i++)for(let j=0;j<8;j++){
       const aperture=(i===10||i===11)&&j>0;
-      g.face(aperture?0x26303c:i%3===0?0xc9d1d3:snow,[globe(i,j),globe(i+1,j),globe(i+1,j+1),globe(i,j+1)]);
+      // The final course closes on one vertex at the zenith.
+      const skin=[globe(i,j),globe(i+1,j),globe(i+1,j+1)];
+      if(j!==7)skin.push(globe(i,j+1));
+      g.face(aperture?0x26303c:i%3===0?0xc9d1d3:snow,skin);
+      if(!aperture&&j%2){
+        const seam=(a,b)=>globe(i+a,j+b,r+.053);
+        near.face(0x87939b,[seam(0,0),seam(1,0),seam(1,.044),seam(0,.044)]);
+      }
     }
     for(const k of sides)d.solid(P,x+k*.53*r,0,z-r*.9,1.2,base,1.35,cream);
     drum(d,P,x,base-4.2,z,r*1.031,.66,iron,r*1.031,24);
@@ -1832,14 +2568,45 @@ function observatory({zone,ground,register}){
     const a=11*PI/12,b=3*PI/16;
     const tube=(u,v,w)=>P(x+(v*cos(b)-w*sin(b))*cos(a)-u*sin(a),
       base+.91+v*sin(b)+w*cos(b),z+(v*cos(b)-w*sin(b))*sin(a)+u*cos(a));
-    drum(d,tube,0,r*.91,0,r*.133,r*.17,iron);
+    drum(d,tube,0,r*.91,0,r*.133,r*.17,iron,r*.133,10,false);
     drum(d,tube,0,r*1.075,0,r*.15,r*.045,cream);
     drum(d,tube,0,r*1.12,0,r*.123,.04,0x193443);
+    // Recessed lens, retaining ring and three spiders inside the hood.
+    const lens=(j,radius,t)=>tube(radius*r*cos(j*PI/8),r*1.12+.04+t,radius*r*sin(j*PI/8));
+    for(let j=0;j<16;j++){
+      near.face(0x485761,[lens(j,.121,.01),lens(j+1,.121,.01),lens(j+1,.113,.15),lens(j,.113,.15)]);
+      near.face(0x255774,[lens(j,.112,.024),lens(j+1,.112,.024),lens(0,0,.024)]);
+    }
+    for(const j of [0,16/3,32/3])
+      near.face(iron,[lens(j-.12,.112,.096),lens(j+.12,.112,.096),lens(0,0,.096)]);
     // Glazing bars sit at the joints of the gallery's twenty glass panes.
     for(let i=0;i<20;i++){
       const angle=i*PI/10,c=cos(angle),s=sin(angle);
       const F=frame(7100+x,y,850+z,c,s);
       d.solid(F,r*.98,base-3.6,0,.23,2.8,.19,cream);
+      // Work on the flat chord rather than an arc. All seals and
+      // inspection hatches then sit flush against their drum panels.
+      const mid=angle+PI/20,depth=cos(PI/20),width=r*2*sin(PI/20);
+      const chord=radius=>(u,h,d)=>{
+        const R=radius*depth+d;
+        return P(x+R*cos(mid)-u*sin(mid),h,z+R*sin(mid)+u*cos(mid));
+      };
+      const gallery=wallTrim(near,chord(r*.98));
+      if(i%5===3)gallery.grille(0,base-3.55,width*.84,2.51,7,stone);
+      else{
+        gallery.panel(0,base-3.52,width*.91,2.53,i%3?0x344e61:0x526674,.045,8);
+        gallery.panel(0,base-1.83,width*.97,.11,iron,.09);
+        gallery.panel(0,base-3.52,.12,2.51,stone,.09);
+      }
+      if(i===entrance){
+        const door=wallTrim(near,chord(r*.94));
+        const width=min(2.07,r*.172);
+        door.panel(0,.45,width,2.99,slate);
+        door.panel(0,.52,width-.2,2.79,0x954f38,.09);
+        door.panel(0,2.19,width*.61,.71,glass,.13,8);
+        door.panel(width*.26,1.58,.41,.11,cream,.16);
+        door.sill(0,3.46,width+.26,.19,iron,.43);
+      }
       if(i%5===0){
         d.solid(F,r+.58,base-1.57,0,.94,.84,1.52,iron);
         d.solid(F,r+1.03,base-1.45,0,.14,.57,1.13,0xc48839);
@@ -1858,13 +2625,41 @@ function observatory({zone,ground,register}){
       const x=-37+k*4,h=16+i*9;
       d.solid(P,x,h-1.35,-29,.31,2.99,.37,iron);
       for(const t of sides)d.solid(P,x,h-.64,-29+t*.29,.76,2.13,.28,cream);
+      const strut=(a,b)=>P(-37+k*a,h+b,-29);
+      near.face(iron,[strut(1.51,-2.61),strut(3.74,0),strut(3.44,0),strut(1.51,-2.24)]);
     }
+  }
+  // A single service ladder feeds all four aerial galleries.
+  const ladder=wallTrim(near,(u,h,d)=>P(-37+u,h,-30.61-d));
+  for(const k of sides)ladder.panel(k*.44,0,.11,43.64,iron,.21);
+  for(let i=0;i<83;i++)ladder.panel(0,.37+.52*i,.95,.085,iron,.23);
+  for(let i=0;i<12;i++)for(const k of sides){
+    const bracket=(d,h)=>P(-37+k*.44,i*3.88+h,-30.55-d);
+    near.face(iron,[bracket(0,0),bracket(.3,0),bracket(.3,.16),bracket(0,.16)]);
   }
   mast();
   const rooftop=[fitting(10,-14,19.2,19.2,8,.83)];
   const lab=structure(-9,-13,63,19,8,0,rooftop);
   g.solid(P,-9,0,-13,63,8,19,cream,12,iron);
   for(const k of sides)d.solid(P,-9,8,-13+k*9.36,63,.31,.28,stone);
+  const north=wallTrim(near,(u,h,d)=>P(u,h,-22.5-d));
+  for(let j=0;j<=21;j++)north.panel(-40.36+j*2.986,0,.16,7.84,stone);
+  for(const h of [.13,2.86]){
+    for(const [a,b] of [[-40.5,-26.85],[-21.15,.15],[5.85,22.5]])
+      north.sill((a+b)/2,h,b-a,.21,slate);
+  }
+  for(const h of [5.86,7.7])north.sill(-9,h,63,.21,h>7?stone:slate);
+  for(const x of [-24,3]){
+    north.panel(x,0,5.7,4.94,slate,.11);
+    north.panel(x,.1,5.31,4.52,stone,.15,-4);
+    north.sill(x,4.94,6.27,.26,0xbd643d,.63);
+    for(const k of sides)north.panel(x+k*2.37,.8,.19,1.29,0xeab150,.21);
+  }
+  const intake=wallTrim(near,(u,h,d)=>P(-40.5-d,h,-13+u));
+  for(let i=-1;i<=1;i++){
+    intake.grille(i*5.86,1.21,4.82,5.33,14,0x627079);
+    intake.sill(i*5.86,6.54,5.12,.23,snow,.48);
+  }
   for(let i=0;i<4;i++){
     const x=-31+i*8.5;
     rooftop.push(fitting(x,-12,6.14,7.2,8,1.98));
@@ -1874,9 +2669,18 @@ function observatory({zone,ground,register}){
       d.solid(P,x,9.8,-12+k*3.49,5.8,.18,.22,stone);
     }
     for(let j=-2;j<=2;j++)d.solid(P,x,9.8,-12+j*1.27,5.8,.12,.09,iron);
+    for(let j=-2;j<=2;j++){
+      const a=x+j*1.16;
+      near.face(0x93a7af,[P(a-.043,9.84,-15.5),P(a+.043,9.84,-15.5),
+        P(a+.043,9.84,-8.5),P(a-.043,9.84,-8.5)]);
+    }
+    for(const side of sides){
+      const bank=wallTrim(near,(u,h,d)=>P(x+u,h,-12+side*(3.6+d)));
+      bank.grille(0,8.19,5.72,1.38,5,stone);
+    }
   }
   const helipad=frame(7110,y+8.1,836);
-  drum(g,helipad,0,-.1,0,8.1,.1,iron,8.1,20);
+  drum(g,helipad,0,-.1,0,8.1,.1,iron,8.1,20,false);
   drum(g,helipad,0,0,0,9.6,.42,slate,9.6,20);
   drum(g,helipad,0,.42,0,8.16,.08,0xd5a346,8.16,20);
   drum(g,helipad,0,.51,0,7.64,.08,slate,7.64,20);
@@ -1886,6 +2690,11 @@ function observatory({zone,ground,register}){
     const x=9*cos(i*PI/5),z=9*sin(i*PI/5);
     d.solid(helipad,x,.42,z,.53,.14,.53,iron);
     d.solid(helipad,x,.56,z,.32,.17,.32,0x76d1a7);
+    for(const side of sides){
+      const pad=(u,r)=>helipad((r*x-u*z)/9,.47,(r*z+u*x)/9);
+      const a=side*.57,b=side*1.76;
+      near.face(0xc8b895,[pad(a,8.24),pad(b,8.24),pad(b,8.42),pad(a,8.42)]);
+    }
   }
   lab();
 }

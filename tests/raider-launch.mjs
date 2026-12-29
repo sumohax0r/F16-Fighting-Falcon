@@ -13,7 +13,7 @@ import {pursuit} from '../dist/pursuit.js';
 import {createSortieLayer} from '../dist/sortie-models.js';
 import {passPilot} from './pass-pilot.js';
 
-test('switching raiders resets progress, but a completed valid lock stays on the indicated jet',()=>{
+test('both raiders acquire independently and a launch hands off without retargeting the round',()=>{
   const ground=()=>0,quiet=()=>{},tones=[],hints=[];
   const f=new Flight({pos:[0,2000,0],speed:200,throttle:.6,hdg:0},ground,quiet);
   const s={actors:[]},m=prepareOperation({id:26,difficulty:1,storyFlight:s});
@@ -33,7 +33,9 @@ test('switching raiders resets progress, but a completed valid lock stays on the
   step(750,50,true);
   assert.equal(m.target,second.pos);
   assert.equal(m.sensor,m.target);
-  assert.ok(m.aim>0&&m.aim<.03);
+  assert.ok(m.aim>.64&&m.aim<.69);
+  assert.equal(m.airTracks.length,2);
+  assert.ok(m.airTracks.every(t=>t.lock===m.aim));
   assert.match(hints.at(-1),/Hold for lock/);
   assert.equal(m.shots,0);
   for(let i=0;i<42;i++)step(750,50);
@@ -41,7 +43,21 @@ test('switching raiders resets progress, but a completed valid lock stays on the
   assert.equal(tones.filter(t=>t==='locked').length,1);
   step(0,450,true);
   assert.equal(m.shots,1);
-  assert.equal(m.target,second.pos);
+  const launched=m.rockets[0];
+  assert.equal(launched.track,second);
+  assert.equal(m.target,first.pos);
+  assert.equal(missileCue(m),'HOLD');
+  step(0,450,true);
+  assert.equal(m.shots,1);
+  for(let i=0;i<41;i++)step(0,450);
+  assert.equal(missileCue(m),'LOCK');
+  assert.equal(tones.filter(t=>t==='locked').length,2);
+  assert.equal(m.shots,1);
+  step(0,450,true);
+  assert.equal(m.shots,2);
+  assert.equal(m.rockets[0],launched);
+  assert.equal(launched.track,second);
+  assert.equal(m.rockets[1].track,first);
   assert.equal(missileCue(m),'AWAY');
   assert.equal(m.sensor,m.target);
   startStorySight(m);

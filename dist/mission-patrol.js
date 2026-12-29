@@ -256,7 +256,164 @@ export function patrol(){
     [ink,.186,.12,.102],[pale,.158,.102,.087]])rod(c,r,[0,4.794,z],[0,4.794,u]);
   box(paint,0,5.001,.171,.374,.029,.309);
   outfit(cutter);
-  return finish();
+  const model=finish(),gear=yard('Cutter deck fittings');
+  hullFittings(gear);
+  bridgeFittings(gear);
+  const mesh=gear.finish().children[0];
+  mesh.userData.closeFittings=true;
+  model.add(mesh);
+  return model;
+
+  function hullFittings({box,line,rod,post,panel}){
+    // A matching deck code on the visor is visible from an overhead pass.
+    const code=[[[.14,.87,.49,.14],[.49,.14,.86,.87]],
+      [[.14,.85,.84,.85],[.84,.85,.38,.14],[.31,.54,.81,.54]]];
+    for(const [i,strokes] of code.entries()){
+      const point=(u,v)=>[.594*(u-1+i),3.621,-1.58-.486*v];
+      for(const [a,b,c,d] of strokes)line(pale,.057,point(a,b),point(c,d));
+    }
+    for(const s of sides){
+      // Repeat the V7 bridge stencil on the two forward plates. Each
+      // character follows its own facet as the bow flares out above the chine.
+      function stencil(i,strokes){
+        const [x,z]=stations[i],[u,v]=stations[i+1];
+        function point(t,h){
+          if(s>0)t=1-t;
+          return [s*((x+t*(u-x))*(.97+.03*h)+.01),.64+.5*h,(z+t*(v-z))*(.99+.01*h)+.044*(1-h)];
+        }
+        for(const [a,b,c,d] of strokes)line(pale,.052,point(a,b),point(c,d));
+      }
+      stencil(s>0?7:6,code[0]);
+      stencil(s>0?6:7,code[1]);
+      // Narrow welds and patches of faded primer where the belt meets
+      // the steel plating. The painted draft scale sits aft of the drains.
+      for(const z of [.996,2.302,3.32]){
+        line(keel,.017,[1.943*s,.644,z],[2.003*s,1.142,z]);
+        line(rail,.011,[1.944*s,.649,z+.014],[2.004*s,1.142,z+.014]);
+        for(let i=0;i<4;i++){
+          const u=z-.17+i*.123;
+          box(i%2?hull:rail,2.096*s,1.242,u,.011,.022,.058+.038*Math.cos(i+z));
+        }
+      }
+      for(let i=0;i<5;i++){
+        const y=.689+.097*i;
+        box(i%2?pale:edge,s*(1.938+.121*(y-.64)),y,3.814,.023,.023,i%2?.101:.195);
+      }
+
+      // A detachable gate spans the gap in the rigid rail. The two
+      // lifelines sag between the post eyes and terminate in turnbuckles.
+      for(const y of [1.827,2.146]){
+        const rope=t=>[s*(1.922-.018*t),y-.34*t*(1-t),3.329+.966*t];
+        for(let i=0;i<8;i++)line(steel,.019,rope(i/8),rope((i+1)/8));
+        rod(edge,.029,rope(.067),rope(.208));
+        for(const t of [0,1])box(keel,...rope(t),.083,.067,.089);
+      }
+      // Safety line outside the lifebuoy, led under the four white bands.
+      const cx=s*1.273;
+      for(let k=0;k<4;k++){
+        function lash(t){
+          const a=Math.PI*(k+t+.5)/2,r=.304+.207*t*(1-t);
+          return [cx+r*Math.sin(a),1.85+r*Math.cos(a),5.217];
+        }
+        for(let j=0;j<6;j++)line(0xe5cf9d,.016,lash(j/6),lash((j+1)/6));
+      }
+      // Removable bolted grilles over the stern washdown drains.
+      const x=.666*s;
+      box(ink,x,1.5,5.029,.69,.023,.321);
+      for(let j=0;j<12;j++)box(rail,x-.304+j*.055,1.516,5.029,.024,.019,.302);
+      for(const k of sides)box(edge,x,1.521,5.029+k*.156,.71,.026,.029);
+      for(const z of [2.8,4.746]){
+        const x=.891*s;
+        for(const k of sides)post(steel,x+k*.498,1.698,z,.026,.025);
+      }
+      // Worn leading edges and retaining strips break up the louvres
+      // even in direct overhead light.
+      for(let i=0;i<12;i++)
+        box(i%3?rail:edge,.891*s,1.805,3.307+i*.108,.825,.014,.018,.431);
+      for(const k of sides){
+        const x=.891*s+.32*k;
+        box(keel,x,1.822,3.92,.039,.026,1.386);
+        for(const z of [3.278,3.921,4.56])post(edge,x,1.838,z,.023,.019);
+      }
+
+      // Hinged plates, lift handles and anti-slip strips beside the gun.
+      box(keel,s*1.172,1.502,-2.529,.536,.022,.687);
+      box(paint,s*1.172,1.521,-2.529,.492,.018,.634);
+      for(let j=0;j<5;j++)box(tread,s*1.172,1.534,-2.745+j*.073,.414,.012,.033);
+      for(const k of sides){
+        box(rail,s*1.172+.127*k,1.541,-2.828,.093,.032,.091);
+        line(steel,.024,[s*1.172+.093*k,1.53,-2.312],[s*1.172+.093*k,1.583,-2.312]);
+      }
+      line(edge,.024,[s*1.172-.097,1.583,-2.312],[s*1.172+.097,1.583,-2.312]);
+    }
+    // Scuffed ochre arcs mark the mount's sweep. Leave gaps at the bow
+    // roller, the deck hatches and the passage to the bridge.
+    for(let i=0;i<40;i++){
+      const a=i*Math.PI/20;
+      if(Math.abs(Math.sin(a))<.36||Math.cos(a)>.54)continue;
+      const v=(r,t)=>[r*Math.sin(t),1.497,gun+r*Math.cos(t)];
+      panel(i%3?amber:0x927548,v(1.05,a),v(1.12,a),v(1.12,a+.106),v(1.05,a+.106));
+    }
+    // Service lid and recessed latch on the port side of the sight.
+    box(keel,-.242,2.668,gun,.348,.023,.641);
+    box(rail,-.242,2.687,gun,.311,.02,.597);
+    box(ink,-.242,2.705,gun+.149,.172,.02,.106);
+    box(edge,-.242,2.719,gun+.149,.188,.017,.023);
+    for(let j=0;j<5;j++)box(hull,-.242,2.702,gun-.21+j*.047,.236,.013,.021);
+    for(const s of sides){
+      box(steel,-.242+s*.088,2.706,gun-.294,.057,.046,.078);
+      line(keel,.029,[s*.241,2.61,-4.039],[s*.21,2.519,-4.356]);
+      line(steel,.026,[s*.21,2.519,-4.356],[s*.14,2.498,-4.715]);
+    }
+  }
+
+  function bridgeFittings({box,line,rod,post}){
+    // Dogged escape scuttle between the two life raft cradles. A raised
+    // wheel, spindle and locking rods sit clear of the gasket below.
+    box(keel,0,3.629,-.23,.888,.038,.851);
+    box(rail,0,3.663,-.23,.822,.043,.795);
+    box(hull,0,3.693,-.23,.732,.028,.716);
+    post(ink,0,3.732,-.23,.099,.064);
+    post(steel,0,3.779,-.23,.048,.051);
+    const spoke=(i,r)=>[Math.sin(i*Math.PI/8)*r,3.776,-.23+Math.cos(i*Math.PI/8)*r];
+    for(let i=0;i<16;i++){
+      line(amber,.029,spoke(i,.202),spoke(i+1,.202));
+      if(i%4===0){
+        line(edge,.024,spoke(i,0),spoke(i,.202));
+        const [x,,z]=spoke(i,.354);
+        line(steel,.026,[0,3.729,-.23],[x,3.729,z]);
+        box(rail,x,3.725,z,.07,.055,.073);
+      }
+    }
+    for(const s of sides){
+      box(steel,.417*s,3.69,-.044,.138,.066,.11);
+      // Exposed trunking leads from the mast to the aft work lights.
+      const path=[[0,3.64,1.056],[s*.27,3.64,1.29],[s*.538,3.64,1.392],[s*.538,3.64,1.759]];
+      for(let i=1;i<path.length;i++)line(rubber,.043,path[i-1],path[i]);
+      for(let i=0;i<3;i++)box(steel,s*.538,3.658,1.413+.108*i,.088,.027,.033);
+      for(let i=0;i<7;i++)box(keel,s*(.324+.098*i),5.617,.572,.019,.084,.016);
+      // Small red emergency bottles at the foot of the bridge ladder.
+      const x=.589*s,z=2.224;
+      box(ink,x,2.013,2.133,.219,.686,.058);
+      post(0x9b3925,x,2.004,z,.103,.491);
+      for(const y of [1.791,2.153,2.239])post(y===2.239?0xce5330:steel,x,y,z,.108,.037);
+      post(0xbe4829,x,2.273,z,.077,.052);
+      post(amber,x,2.319,z,.038,.067);
+      box(ink,x,2.364,z,.163,.033,.068);
+      box(pale,x,1.983,z+.098,.102,.137,.012);
+      for(let j=0;j<3;j++)box(rail,x,1.944+j*.031,z+.107,.071,.013,.009);
+      line(rubber,.024,[x,2.336,z],[x+s*.132,2.275,z]);
+      line(rubber,.024,[x+s*.132,2.275,z],[x+s*.132,1.931,z]);
+      // Vented forward access doors below the bridge glazing.
+      box(keel,s*.356,2.054,-2.026,.634,.692,.036);
+      box(rail,s*.356,2.054,-2.055,.586,.648,.035);
+      box(hull,s*.356,2.054,-2.078,.541,.593,.025);
+      for(let j=0;j<5;j++)box(ink,s*.356,1.841+j*.068,-2.102,.386,.03,.046,-.39);
+      for(const y of [1.822,2.286])box(edge,s*.628,y,-2.103,.094,.108,.052);
+      box(keel,s*.204,2.242,-2.104,.148,.078,.043);
+      box(edge,s*.204,2.243,-2.128,.123,.024,.021);
+    }
+  }
 
   function outfit({box,line,rod,post,panel}){
     // The windlass feeds a short chain through a roller at the stem.

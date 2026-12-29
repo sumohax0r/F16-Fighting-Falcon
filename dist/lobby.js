@@ -5,13 +5,10 @@ import {track} from './analytics.js';
 import {roomEvents} from './room-events.js';
 import {modes,limits} from './air-contest.js';
 import {contestBrief,battleBrief,battleResult} from './battle-hud.js';
+import {standardPad} from './pad-menu.js';
 
 const $=id=>document.getElementById(id);
 const escapeHtml=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-function rules(mode,all=false){
-  return (all||mode==='teams'?battleBrief(mode==='teams'):'')+
-    Object.keys(limits).filter(key=>all||key===mode).map(key=>contestBrief(key,key===mode)).join('');
-}
 const modeLabel=r=>r.mode==='coop'?modes.coop+' · '+difficultyNames[difficultyTier(r.difficulty)]:modes[r.mode];
 const vacant=r=>r.phase==='lobby'&&r.count===0;
 const button=(action,label,primary=false)=>'<button type="button" data-mp="'+action+'" class="'+(primary?'mpPrimary':'')+'">'+label+'</button>';
@@ -59,7 +56,14 @@ export function inviteUrl(url,code,pin){
   u.hash=new URLSearchParams(pin?{join:code,pin}:{join:code});
   return u.href;
 }
-export function createLobby({updates,modal,hide,launch,returnToMenu,matchState=()=>{},notify=()=>{},activity=()=>{}}){
+export function createLobby({settings:profile={},updates,modal,hide,launch,returnToMenu,matchState=()=>{},notify=()=>{},activity=()=>{}}){
+  function rules(mode,all=false){
+    const pad=standardPad(),touch=profile.touch&&!pad;
+    const weapon=pad?'D-pad ←':touch?'Weapon':escapeHtml(profile.bindings?.Q??'Q');
+    const fire=pad?'View':touch?'Fire':'Space';
+    return (all||mode==='teams'?battleBrief(mode==='teams',weapon):'')+
+      Object.keys(limits).filter(key=>all||key===mode).map(key=>contestBrief(key,key===mode,fire)).join('');
+  }
   let flying=null;
   function population(count){
     flying=count;

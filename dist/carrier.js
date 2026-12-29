@@ -1,10 +1,12 @@
 import * as T from './three.module.js';
-import {carrier,catapults} from './airfields.js';
+import {carrier,carrierPlan} from './airfields.js';
 import {addTractors,tractorPositions} from './carrier-tractors.js';
 import {carrierDamage} from './carrier-damage.js';
+import {deckPanels,panelUV,lift,service,coupling,catapult,shield} from './carrier-panels.js';
 import {surfaceClimate,surfaceContactGLSL} from './surface-climate.js';
 
-// Deck coordinates in metres. The bow points down -Z and the waterline is -20.
+// The deck is drawn in plan coordinates then baked into local metres.
+// The bow points down -Z and the waterline is -20.
 // All fittings are static. Batch by finish, including the lamps and deck paint.
 const port = -1, starboard = 1, sides = [port,starboard];
 const steel=0x758794, hull=0x596b79, dark=0x26333e, lip=0x99a8ae, soot=0x18232b,
@@ -13,8 +15,8 @@ const steel=0x758794, hull=0x596b79, dark=0x26333e, lip=0x99a8ae, soot=0x18232b,
 function batch(shared) {
   // Close fittings share the same vertex pool. Their indices go after
   // the permanent silhouette so changing LOD never uploads geometry.
-  const {positions=[],colors=[]}=shared||{};
-  const indices=[],tone=new T.Color(),highlight=new T.Color();
+  const {positions=[],colors=[],patches=[]}=shared||{};
+  const indices=[],outline=[],tone=new T.Color(),highlight=new T.Color();
   function face(a,b,c,d,color,topColor) {
     const n=positions.length/3;
     tone.setHex(color);
@@ -34,16 +36,20 @@ function batch(shared) {
     const l=x-w/2,r=x+w/2,a=z-d/2,b=z+d/2;
     face([l,y,a],[l,y,b],[r,y,b],[r,y,a],color);
   }
+  function patch(x,z,w,d,color,block) {
+    patches.push([positions.length/3,panelUV(block)]);
+    rect(x,z,w,d,color);
+  }
   function line(x,z,x1,z1,w,color) {
     const k=.5*w/Math.hypot(x1-x,z1-z),dx=(z1-z)*k,dz=(x-x1)*k;
     face([x-dx,0,z-dz],[x1-dx,0,z1-dz],[x1+dx,0,z1+dz],[x+dx,0,z+dz],color);
   }
   // Rings run clockwise as seen from below. Each panel has its own vertices
   // for a hard edge without needing a separate material per plate.
-  function skin(a,b,color) {
+  function skin(a,b,color,topColor) {
     for(let i=0;i<a.length;i++) {
       const j=(i+1)%a.length;
-      face(a[i],b[i],b[j],a[j],color);
+      face(a[i],b[i],b[j],a[j],color,topColor);
     }
   }
   function cap(ring,color) {
@@ -64,30 +70,55 @@ function batch(shared) {
     skin(a,b,color);
     cap(b,color);
   }
-  function mesh(name,material,near) {
+  // Keep complete surfaces in the distant silhouette. Moving only indices
+  // leaves the contiguous vertex ranges for damage and replay intact.
+  function retain(start=0){
+    outline.push(...indices.splice(start));
+  }
+  function mesh(name,material,near,fine,tier,paint=false) {
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(positions,3));
     g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-    g.setIndex(indices.concat(near.indices));
+    const distant=outline.length,standard=distant+indices.length,close=standard+near.indices.length;
+    g.setIndex(outline.concat(indices,near.indices,fine.indices));
+    if(paint){
+      const uv=new Uint16Array(positions.length/3*2);
+      for(const [start,coords] of patches){
+        for(let i=0;i<8;i++)uv[start*2+i]=Math.round(coords[i]*65535);
+      }
+      g.setAttribute('uv',new T.Uint16BufferAttribute(uv,2,true));
+      // The wire scuffs and some mirrored stencil wedges were wound
+      // backwards. All paint belongs to the upper face at deck level.
+      const order=g.index.array;
+      for(let i=0;i<order.length;i+=3){
+        const a=3*order[i],b=3*order[i+1],c=3*order[i+2];
+        if((positions[b]-positions[a])*(positions[c+2]-positions[a+2])>
+           (positions[c]-positions[a])*(positions[b+2]-positions[a+2]))
+          [order[i+1],order[i+2]]=[order[i+2],order[i+1]];
+      }
+      material.side=T.FrontSide;
+    }
     g.computeVertexNormals();
     g.computeBoundingSphere();
+    g.computeBoundingBox();
     const obj=new T.Mesh(g,material);
     obj.name=name;
-    if(near.indices.length){
-      const farCount=indices.length,fullCount=g.index.count;
-      const eye=new T.Vector3(),center=new T.Vector3();
-      obj.onBeforeRender=function(renderer,scene,camera){
-        eye.setFromMatrixPosition(camera.matrixWorld);
-        center.setFromMatrixPosition(this.matrixWorld);
-        // An optical sight can resolve the same details from farther away.
-        const zoom=Math.max(1,Math.min(4,camera.projectionMatrix.elements[5]*.68));
-        const near=eye.distanceToSquared(center)<(900*zoom)**2;
-        g.setDrawRange(0,near?fullCount:farCount);
-      };
-    }
+    const eye=new T.Vector3(),center=new T.Vector3(),viewport=new T.Vector4();
+    obj.onBeforeRender=function(renderer,scene,camera){
+      eye.setFromMatrixPosition(camera.matrixWorld);
+      center.setFromMatrixPosition(this.matrixWorld);
+      // A sight resolves another level before the naked eye. The deck
+      // never rolls, so no paint is visible from below its plane.
+      const zoom=Math.max(.65,Math.min(10,camera.projectionMatrix.elements[5]*.68));
+      const height=renderer?.getCurrentViewport?.(viewport)?.w??1080;
+      const scale=zoom*(tier.value<2?.65:1)*Math.max(.5,Math.min(2,height/1080));
+      const d2=eye.distanceToSquared(center)/(scale*scale);
+      g.setDrawRange(0,paint&&eye.y<center.y?0:d2>1500**2?distant:
+        d2>820**2?standard:d2>350**2?close:g.index.count);
+    };
     return obj;
   }
-  return {face,rect,line,skin,cap,box,post,mesh,positions,colors,indices};
+  return {face,rect,patch,line,skin,cap,box,post,mesh,positions,colors,indices,retain,patches};
 }
 
 function buildHull(b,lights,detail) {
@@ -103,9 +134,11 @@ function buildHull(b,lights,detail) {
   for(const [y,k,c] of bands) {
     const frame=(s,f)=>section(s,f,y,k);
     const ring=[...stations.map(f=>frame(starboard,f)),...stations.map(f=>frame(port,f)).reverse()];
-    if(prev) b.skin(prev,ring,c);
+    // Cool the upper shell in the shadow of the projecting galleries.
+    if(prev) b.skin(prev,ring,c,y===-9?0x394d5b:y===-4?0x293c48:undefined);
     prev=ring;
   }
+  b.retain();
   // A launch sits in cradles, with a raised stem, rubber gunwale, cabin
   // and outboard. The same local frame also fits the transom boat.
   function launch(P) {
@@ -173,6 +206,7 @@ function buildHull(b,lights,detail) {
     // Continuous stringers pass through the transverse knees. Only
     // the two ends need caps, and the inner edge is buried in the shell.
     function shelf(x,y,w,h,color) {
+      const start=b.indices.length;
       const a=s*(x-w),v=s*x;
       b.rect(s*(x-w/2),10,w,179,color,y+h);
       b.rect(s*(x-w/2),10,-w,179,dark,y);
@@ -181,6 +215,7 @@ function buildHull(b,lights,detail) {
         const q=10+t*89.5;
         b.face([a,y,q],[v,y,q],[v,y+h,q],[a,y+h,q],hull);
       }
+      b.retain(start);
     }
     shelf(24.6,-8.375,5.8,.55,steel);
     shelf(23.6,-4.25,4,.5,hull);
@@ -250,12 +285,14 @@ function buildHull(b,lights,detail) {
   // Stern service bay. The shell ends at z=152, leaving 7 m of actual
   // depth under the stern ramp for its launch, roller door and gantry.
   aft(0,-12.7,152.11,24,8,soot);
+  const stern=b.indices.length;
   b.box(0,-12.58,154.55,26,.7,6.7,steel);
   aft(0,-12.28,152.21,17,7.1,0x344451);
   for(let i=0;i<13;i++) aft(0,-11.93+i*.53,152.29,16,.11,hull);
   launch((x,y,u)=>[-u,-12.23+y,155+x]);
   b.box(0,-4.9,154.1,32,.6,6.6,hull);
   b.box(0,-3.1,154,30,3.2,2,steel);
+  b.retain(stern);
   for(let i=-8;i<=8;i++) {
     const x=i*1.7;
     b.face([x-.72,-3.62,155.09],[x-.72,-2.59,155.09],
@@ -293,9 +330,10 @@ function buildHull(b,lights,detail) {
   }
 }
 
-// Station widths of the flight deck. Even the ends carry a full 50 m lane.
-const {rim}=carrier;
-function buildDeck(b,p,l,close) {
+// Keep the landing lane clear all the way out to both ends.
+const {rim,catapults,wires,wireHalfWidth}=carrierPlan;
+function buildDeck(b,p,l,close,fine,cables) {
+  const start=b.indices.length;
   // Mirroring the points also reverses their winding. Keep the top
   // normals consistent on both sides of the ship.
   function top(mesh,side,a,b,c,d,color) {
@@ -356,7 +394,7 @@ function buildDeck(b,p,l,close) {
       a=z;
     }
   }
-  const [first]=carrier.wires,last=carrier.wires.at(-1);
+  const [first]=wires,last=wires.at(-1);
   const chalk=[white,0xd7d7c8,0xcdcfc4,0xc4c6b9];
   for(const s of sides) {
     // Outboard padeyes have a dark recess and a worn steel shoulder.
@@ -389,14 +427,14 @@ function buildDeck(b,p,l,close) {
     // Staggered bow catapults. Two flanking wear strips, a recessed
     // slot with a parked shuttle and expansion joints at cover plates.
     const {x:rail,z:start}=catapults[s<0?0:1],end=-148;
-    const span=(x,a,d,w,c)=>p.rect(rail+x,(a+d)/2,w,d-a,c);
+    const span=(x,a,d,w,c,block)=>block?p.patch(rail+x,(a+d)/2,w,d-a,c,block):p.rect(rail+x,(a+d)/2,w,d-a,c);
     span(0,end,start-.7,.26,soot);
     span(0,start-.7,start+.7,.26,light);
     span(0,start+.7,start+2,.26,soot);
     for(const edge of sides){
       span(.185*edge,end,start+2,.11,lip);
       for(let z=end;z<start+2;z+=10)
-        span(.395*edge,z,Math.min(z+9.85,start+2),.31,rand()<.6?0x676d70:0x596064);
+        span(.395*edge,z,Math.min(z+9.85,start+2),.31,rand()<.6?0x676d70:0x596064,catapult);
       span(.73*edge,start-2.2,start+1.85,.16,gold);
       p.line(rail+.7*edge,start-2.5,rail+2.5*edge,start-5.2,.22,white);
       // Index marks at the shuttle and the two aft holdbacks.
@@ -420,7 +458,7 @@ function buildDeck(b,p,l,close) {
     const blast=start+17;
     for(let j=0;j<6;j++) {
       const x=rail+(j-2.5)*1.84;
-      p.rect(x,blast-.23,1.79,3.94,j===2||j===3?0x30373b:0x555d60);
+      p.patch(x,blast-.23,1.79,3.94,j===2||j===3?0x30373b:0x555d60,shield);
       p.rect(x,blast-2.38,1.72,.23,steel);
       p.line(x-.55,blast+3.33,x+.55,blast+2.55,.34,gold);
       p.rect(x,blast+1.84,1.54,.13,dark);
@@ -430,7 +468,7 @@ function buildDeck(b,p,l,close) {
 
     // Slim wedges of rubber, strongest at wheel contact and tapering
     // towards the bow. Stop each streak short of its cable trough.
-    for(const wire of carrier.wires)for(let k=0;k<9;k++){
+    for(const wire of wires)for(let k=0;k<9;k++){
       const x=s*(1.24+k*.37+rand()*.1),w=.07+rand()*.19;
       const z=wire+10.9-rand()*3.2;
       p.face([x-w,0,z],[x+w*.24,0,z],[x-s*.12,0,wire+.95+rand()*3.8],null,
@@ -446,7 +484,7 @@ function buildDeck(b,p,l,close) {
       if(z<52||z>106) p.rect(s*.86,z,.22,4.5,white);
     }
     for(const z of [-108,126,first+14])p.line(s*1.55,z,s*6,z+5,.72,white);
-    // Bracket the actual 33 m hook envelope. Green threshold cues
+    // Bracket the actual hook envelope. Green threshold cues
     // give way to amber arrows once the last cable is behind the jet.
     p.rect(s*16.5,first+17,.39,28,white);
     top(p,s,[s*16.305,0,first+31],[s*18.205,0,first+37],
@@ -458,8 +496,9 @@ function buildDeck(b,p,l,close) {
   // Separate cover plates, wire and sheaves. Break the centreline
   // around the wires themselves to avoid coplanar overlapping decals.
   let aft=159;
-  for(const [i,z] of carrier.wires.entries()) {
-    p.rect(0,z,33,.16,0x999b92);
+  for(const [i,z] of wires.entries()) {
+    cables.push(p.positions.length/3);
+    p.rect(0,z,2*wireHalfWidth,.16,0x999b92);
     p.rect(0,z+.22,33,.28,soot);
     p.rect(0,z-.22,33,.28,soot);
     p.rect(0,z-.45,33,.16,steel);
@@ -486,7 +525,9 @@ function buildDeck(b,p,l,close) {
   for(const z of [-135.5,-127.6,-119.7])p.rect(4,z,6.2,2.3,white);
   p.rect(6.14,-131.55,1.92,5.08,white);
   p.rect(1.86,-123.65,1.92,5.08,white);
-  deckFittings(close.b,close.p,close.l);
+  b.retain(start);
+  p.retain();
+  deckFittings(close.b,fine.p,close.l);
 }
 
 // Small fittings live only in the close index tail. All cover faces and
@@ -528,7 +569,7 @@ function deckFittings(b,p,l) {
     // gasket, narrow steel hinge, contrasting pull latch and ID tab.
     for(let j=0;j<19;j++){
       const x=s*21.36,z=-144+j*16;
-      p.rect(x,z,1.01,1.41,j%2?0x576067:0x495056);
+      p.patch(x,z,1.01,1.41,j%2?0x576067:0x495056,service);
       for(const edge of sides) {
         p.rect(x+.54*edge,z,.07,1.41,soot);
         p.rect(x,z+.74*edge,1.15,.07,dark);
@@ -540,24 +581,14 @@ function deckFittings(b,p,l) {
       p.rect(x+.34,z+1.12,.45,.135,tag);
       for(let k=0;k<3;k++)p.rect(x+.34,z+1.29+k*.104,.43-.08*k,.046,light);
     }
-    // Recessed fuel and air couplings have a faceted steel rim and
-    // alternating light and shaded sections along the inner bevel.
+    // All sockets are flush. One painted patch replaces the 22 triangles
+    // of each octagonal well and holds the spring dogs and drive plug.
     for(let z=-136;z<=136;z+=8){
-      const ring=(k,r)=>[s*23.31+r*Math.cos(k*Math.PI/4),0,z+r*Math.sin(k*Math.PI/4)];
-      const well=Array.from({length:8},(_,k)=>ring(k,.139));
-      for(let k=0;k<8;k++){
-        const next=(k+1)%8;
-        p.face(ring(k,.19),well[k],well[next],ring(next,.19),k<4?steel:dark);
-      }
-      // Tile the socket around a square drive plug. The four corner
-      // pockets and plug reuse the six triangles of the flat cover.
-      for(let k=0;k<8;k+=2)
-        p.face(well[k],well[(k+7)%8],well[k+1],null,soot);
-      p.face(well[1],well[7],well[5],well[3],dark,steel);
+      p.patch(s*23.31,z,.4,.4,steel,coupling);
       for(const edge of sides)p.rect(s*23.31+.18*edge,z+.28,.135,.066,lip);
     }
 
-    const rail=8.22*s,start=s<0?2:-16,blast=start+17;
+    const {x:rail,z:start}=catapults[s<0?0:1],blast=start+17;
     for(const edge of sides){
       // Paired fasteners on the catapult plate flanges. The bolt row
       // ends just ahead of the shuttle, clear of its white alignment V.
@@ -566,7 +597,7 @@ function deckFittings(b,p,l) {
         p.rect(x,z,.087,.08,soot);
         p.rect(x,z+.065,.078,.05,lip);
       }
-      for(const wire of carrier.wires){
+      for(const wire of wires){
         p.rect(17.08*s,wire+edge*1.68,1.1,.12,steel);
         for(const dx of [-.39,.39])p.rect(17.08*s+dx,wire+edge*1.85,.13,.17,soot);
       }
@@ -647,6 +678,7 @@ function buildIsland(b,p,l,detail) {
     }
   }
   function house(x,z,levels,overhang=false) {
+    const start=b.indices.length;
     let prev;
     for(const [y,w,d,c] of levels) {
       const r=ring(x,y,z,w,d);
@@ -656,6 +688,7 @@ function buildIsland(b,p,l,detail) {
       prev=r;
     }
     b.cap(prev,steel);
+    b.retain(start);
   }
   // A single pair of triangles can form a vent slat, a hatch, or paint
   // following the slope of a steel plate. The two 72s face outwards.
@@ -774,6 +807,27 @@ function buildIsland(b,p,l,detail) {
       }
       panel(hatch,0,1.64,.52,.1,white,detail);
       panel(hatch,0,1.5,.38,.07,lip,detail);
+      // Reinforced dog wheel below the latch, paired sill bolts and
+      // the contrasting yellow strip over the door's drip rail.
+      const y=.99,lock=(j,r)=>[34.6+s*6.21,y+r*Math.cos(j*Math.PI/4),u+r*Math.sin(j*Math.PI/4)];
+      for(let j=0;j<8;j++)detail.face(lock(j,.21),lock(j+1,.21),lock(j+1,.16),lock(j,.16),lip);
+      const hardware=(u1,v)=>[34.6+s*6.23,v,u+u1];
+      panel(hardware,0,y,.37,.047,steel,detail);
+      panel(hardware,0,y,.047,.32,steel,detail);
+      panel(hardware,0,2.48,.86,.052,gold,detail);
+      for(const t of sides)panel(hardware,t*.51,.41,.061,.063,soot,detail);
+    }
+    // An inclined access ladder from the bridge foot to the signal walk.
+    // The first three treads carry bright edges for a dark deck.
+    const ladder=(u,y)=>[34.6+s*(6.34-.025*y),y,9.48+u];
+    for(const t of sides)panel(ladder,t*.44,4,.079,8,steel,detail);
+    for(let j=1;j<24;j++){
+      const y=j/3;
+      panel(ladder,0,y,.82,.069,j<4?gold:lip,detail);
+      if(j%6===1)for(const t of sides){
+        const a=ladder(t*.44,y),x=34.6+s*(5.8-Math.max(0,y-2.5)/26);
+        detail.face(a,[x,y,a[2]],[x,y+.28,a[2]],[a[0],y+.08,a[2]],hull);
+      }
     }
     // Fire-main reels are recessed in painted cases at deck level.
     for(const u of [-12.16,4.18,13.78]){
@@ -904,6 +958,7 @@ function buildIsland(b,p,l,detail) {
     for(let i=-6;i<=6;i++)
       panel((u,v)=>[34.7+u,v,-17.58+s*.34],i*.39,22.37,.34,.24,steel,detail);
   }
+  const mastStart=b.indices.length;
   // Open truss. Each leg folds over the corner between two faces.
   // Cross braces support the radar antenna on the aft face.
   for(let i=0;i<4;i++){
@@ -962,6 +1017,7 @@ function buildIsland(b,p,l,detail) {
   }
   b.post(35,39.86,-12,.66,.36,dark,.54);
   b.post(35,40,-12,.21,5.6,steel,.1);
+  b.retain(mastStart);
   l.post(35,45.6,-12,.25,.4,0xff3928);
   // The outer side has only 40 cm to the edge and its existing rim
   // stripe. Place the hazard hatching only along the inboard access.
@@ -975,7 +1031,7 @@ function outfitting(b,p,l,extra,begin) {
   // Edge lifts, striped safety boxes and deck tugs.
   for(const [x,z] of [[-30,-29],[-29,68],[32.4,-59],[32.2,54]]) {
     const w=x>0?11:6;
-    p.rect(x+.51,z,w-1.02,23,0x394449);
+    p.patch(x+.51,z,w-1.02,23,0x394449,lift);
     for(const s of sides) {
       p.rect(x+s*(w/2+.25),z,.28,23.6,white);
       p.rect(x,z+s*11.7,w,.28,white);
@@ -983,7 +1039,7 @@ function outfitting(b,p,l,extra,begin) {
     for(let j=0;j<11;j++) p.line(x-w/2+.12,z-10+j*2,x-w/2+.84,z-11+j*2,.4,gold);
   }
   addTractors(b,l,extra,begin);
-  const lightsDone=begin('lights');
+  const lightsDone=begin('lights'),start=b.indices.length;
   // Optical landing lights in a port-side recess. The amber lens and
   // green datum lights are fixed references, not a live glide-slope signal.
   b.box(-28.8,.18,120,2.2,.36,1.22,hull);
@@ -1017,6 +1073,7 @@ function outfitting(b,p,l,extra,begin) {
     lens(-28.8,y+.12,.27,.12,120.395,120.715,.36,y+.29,0xffb526);
     b.rect(-28.8,120.54,.72,.35,hull,y+.29);
   }
+  b.retain(start);
   lightsDone();
   // Rows of raft lockers hang in steel saddles below the flight deck.
   for(const s of sides) for(let j=0;j<5;j++){
@@ -1031,6 +1088,16 @@ function outfitting(b,p,l,extra,begin) {
       b.rect((back+front)/2,q,.79,2.14,lip,top);
       b.face([front,base,q-1.07],[front,top,q-1.07],
         [front,top,q+1.07],[front,base,q+1.07],steel,lip);
+      // Emergency identification placard and release handle on each pack.
+      const plate=(offset,y,z,w,h,color)=>{
+        const v=front+s*offset;
+        extra.b.face([v,y,z-w/2],[v,y+h,z-w/2],[v,y+h,z+w/2],[v,y,z+w/2],color);
+      };
+      plate(.012,-2.2,q-.19,.64,.42,white);
+      plate(.023,-1.9,q-.19,.62,.1,red);
+      plate(.023,-2.11,q-.19,.43,.063,dark);
+      plate(.012,-2.13,q+.41,.31,.27,soot);
+      plate(.03,-2.02,q+.41,.24,.079,gold);
       for(const t of sides) {
         const end=q+t*1.07,a=q+t*.74-.065;
         b.face([front,base,end],[front,top,end],[back,top,end],[back,base,end],steel);
@@ -1066,7 +1133,7 @@ function deckGrain(){
 }
 
 function deckFinish(material,grain,paint,uniforms){
-  material.customProgramCacheKey=()=>'carrier surface 4';
+  material.customProgramCacheKey=()=>'carrier surface 6';
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
     shader.uniforms.deckGrain={value:grain};
@@ -1077,17 +1144,21 @@ function deckFinish(material,grain,paint,uniforms){
       varying vec3 vDeck;
       varying vec3 vDeckRight;
       varying vec3 vPlate;
+      varying vec2 vDeckPanel;
     `).replace('#include <begin_vertex>',`
       #include <begin_vertex>
       vDeck=vec3(position.xz,step(abs(position.y),.0001)*step(.999,normal.y));
       vDeckRight=normalize(modelViewMatrix[0].xyz);
+      vDeckPanel=uv;
       vec2 wallUV=vec2(abs(normal.x)>abs(normal.z)?position.z:position.x,position.y);
       vPlate=vec3(abs(normal.y)<.72?wallUV:position.xz,position.y);
     `);
     shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`
       #include <common>
       uniform sampler2D deckGrain;
+      uniform sampler2D deckPanels;
       uniform bool deckPaint;
+      const vec2 bridgeShift=vec2(${carrier.islandShift.x.toFixed(3)},${carrier.islandShift.z.toFixed(3)});
       uniform float surfaceTier,surfaceWet,surfaceRain,surfaceClock,islandHeight;
       uniform vec3 surfaceHaze,surfaceZenith;
       ${surfaceContactGLSL}
@@ -1095,6 +1166,7 @@ function deckFinish(material,grain,paint,uniforms){
       varying vec3 vDeck;
       varying vec3 vDeckRight;
       varying vec3 vPlate;
+      varying vec2 vDeckPanel;
       vec4 aggregate(vec2 p,vec2 dx,vec2 dy,vec2 scale){
         return textureGrad(deckGrain,p*scale,dx*scale,dy*scale)-.5;
       }
@@ -1104,14 +1176,14 @@ function deckFinish(material,grain,paint,uniforms){
       vec3 deckMirror(vec2 p,vec3 ray,float rough){
         vec3 sky=mix(surfaceHaze,surfaceZenith,smoothstep(.02,.78,ray.y));
         vec2 travel=mix(vec2(-1.),vec2(1.),step(vec2(0.),ray.xz))/max(vec2(.0001),abs(ray.xz));
-        vec2 front=(vec2(28.8,-24.)-p)*travel;
-        vec2 back=(vec2(40.4,19.)-p)*travel;
+        vec2 front=(vec2(28.8,-24.)+bridgeShift-p)*travel;
+        vec2 back=(vec2(40.4,19.)+bridgeShift-p)*travel;
         vec2 nearWall=min(front,back),farWall=max(front,back);
         float enter=max(nearWall.x,nearWall.y),leave=min(farWall.x,farWall.y);
         if(enter>0. && leave>enter){
           float h=ray.y*enter;
           float blur=.17+rough*rough*enter*.47;
-          float limit=islandHeight*(1.-.56*smoothstep(8.,20.,abs(p.y+enter*ray.z+5.)));
+          float limit=islandHeight*(1.-.56*smoothstep(8.,20.,abs(p.y-bridgeShift.y+enter*ray.z+5.)));
           float hull=(1.-smoothstep(limit-blur,limit+blur,h))*smoothstep(0.,blur,leave-enter);
           float bridge=1.-smoothstep(.53,.95+blur,abs(h-14.15));
           sky*=mix(vec3(1.),vec3(.24,.28,.34)*(1.-.53*bridge),hull);
@@ -1133,12 +1205,16 @@ function deckFinish(material,grain,paint,uniforms){
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
       vec2 deckPos=vDeck.xy;
+      // Align hardware with the extended deck while keeping grain, panel
+      // pitch, puddles, tires and vehicle shadows in physical metres.
+      vec2 plan=deckPos/${carrier.scale.toFixed(3)};
       vec2 ddxDeck=dFdx(deckPos),ddyDeck=dFdy(deckPos);
       vec2 px=dFdx(vPlate.xy),py=dFdy(vPlate.xy);
+      vec2 panelDx=dFdx(vDeckPanel),panelDy=dFdy(vDeckPanel);
       vec2 plateWidth=abs(px)+abs(py);
       vec2 span=abs(ddxDeck)+abs(ddyDeck);
       float pixel=max(span.x,span.y);
-      float deckGloss=0.;
+      float deckGloss=0.,windowGloss=0.;
       if(vDeck.z>.999){
         // Preserve the broad rain value even across the close-detail
         // cutoff. Ultra Low does no per-pixel deck noise sampling.
@@ -1172,12 +1248,23 @@ function deckFinish(material,grain,paint,uniforms){
           float bright=smoothstep(.22,.61,tone.r);
           float chips=smoothstep(.23,.49,grain.a+brush.a*.6+scuff.r*.42);
           tone=mix(tone,vec3(.066,.074,.082),bright*chips*.81);
-          float track=abs(abs(deckPos.x)-8.22);
+          float track=abs(abs(plan.x)-8.22);
           float rail=1.-smoothstep(.10,.24,abs(track-.19)+.4*pixel);
-          float stationZ=deckPos.y-(deckPos.x<0.?2.:-16.);
-          if(deckPos.y> -148. && stationZ<2.){
+          float stationZ=plan.y-(plan.x<0.?2.:-16.);
+          if(plan.y> -148. && stationZ<2.){
             smoothness=rail*.88;
             tone+=vec3(.10,.11,.12)*rail;
+          }
+          // Sample only marked panels. Fade before the mip footprint
+          // reaches adjacent artwork or highlights become subpixel.
+          if(vDeckPanel.x>.001){
+            vec2 texels=(abs(panelDx)+abs(panelDy))*vec2(textureSize(deckPanels,0));
+            float weight=1.-smoothstep(2.,6.,max(texels.x,texels.y));
+            if(weight>.001){
+              vec4 hardware=textureGrad(deckPanels,vDeckPanel,panelDx,panelDy);
+              tone=mix(tone,hardware.rgb,.87*weight);
+              smoothness=mix(smoothness,hardware.a,weight);
+            }
           }
           // Flush fittings stay inside the existing paint footprints.
           // Fade sub-pixel metalwork before its highlights can shimmer.
@@ -1206,25 +1293,25 @@ function deckFinish(material,grain,paint,uniforms){
             tone*=1.-.88*bolt*detail;
             smoothness=max(smoothness,strip*detail);
           }
-          if(deckPos.y>63.4 && deckPos.y<100.4){
-            float cable=mod(deckPos.y-58.,12.)-6.;
-            if(abs(deckPos.x)<16.5){
+          if(plan.y>63.4 && plan.y<100.4){
+            float cable=mod(plan.y-58.,12.)-6.;
+            if(abs(plan.x)<16.5){
               smoothness=max(smoothness,1.-smoothstep(.04,.12,abs(cable)+pixel));
               if(detail>0. && abs(cable)<.08){
                 // Twisted wire rope with a rounded, burnished crown.
-                float twist=sin(39.*deckPos.x+26.*cable)*(1.-smoothstep(.02,.08,pixel));
+                float twist=sin(39.*plan.x+26.*cable)*(1.-smoothstep(.02,.08,pixel));
                 float crown=1.-smoothstep(.012,.08,abs(cable));
                 tone*=1.+detail*(.27*twist+.84*crown-.52);
                 bump.y+=detail*(cable*5.+.09*twist);
               }
-            }else if(detail>0. && abs(abs(deckPos.x)-17.1)<.265 && abs(cable)<.43){
+            }else if(detail>0. && abs(abs(plan.x)-17.1)<.265 && abs(cable)<.43){
               // Guide roller, grooved waist and dark bearing collars.
-              float across=(abs(deckPos.x)-17.1)/.265;
+              float across=(abs(plan.x)-17.1)/.265;
               float collar=smoothstep(.29,.34,abs(cable));
               float groove=1.-smoothstep(.047,.088,abs(cable));
               tone*=1.+detail*(.38-.72*across*across-.75*collar-.67*groove);
               smoothness=detail*(1.-collar);
-              bump.x+=.55*detail*across*sign(deckPos.x);
+              bump.x+=.55*detail*across*sign(plan.x);
             }
           }
           wear*=.52;
@@ -1245,14 +1332,14 @@ function deckFinish(material,grain,paint,uniforms){
           // The abrasive coating is burnished where the main wheels
           // run out. Keep a softer, dirtier scuff near the launch rails.
           float axle=abs(deckPos.x)-1.41;
-          float runout=smoothstep(-33.,50.,deckPos.y)*(1.-smoothstep(90.,131.,deckPos.y));
+          float runout=smoothstep(-33.,50.,plan.y)*(1.-smoothstep(90.,131.,plan.y));
           float track=1.-smoothstep(.055,.63,abs(axle+.06*stain.b)+.4*pixel);
           float wearPath=runout*track*(.8+.4*brush.g);
           tone*=1.-.39*wearPath;
           smoothness+=.26*wearPath;
           // A staggered array of recessed tie-down cups. Simulate the
           // steel rim, crossed bars and well with a single filtered SDF.
-          if(pixel<.21 && abs(deckPos.x)<24.){
+          if(pixel<.21 && abs(plan.x)<24.){
             vec2 pitch=vec2(3.18,3.1);
             vec2 d=deckPos/pitch;
             d.y+=.5*mod(floor(d.x),2.);
@@ -1271,8 +1358,8 @@ function deckFinish(material,grain,paint,uniforms){
         }
         // Contact darkening at the bevelled foot of the island, plus
         // ambient occlusion under each tractor and its wheel arches.
-        if(abs(deckPos.x)>23.){
-          vec2 q=abs(deckPos-vec2(34.6,-2.))-vec2(6.,23.);
+        if(abs(plan.x)>23.){
+          vec2 q=abs(deckPos-bridgeShift-vec2(34.6,-2.))-vec2(6.,23.);
           float island=max(max(q.x,q.y),.7071*(q.x+q.y+.8));
           tone*=.4+.6*smoothstep(-.2,3.6,island);
           float shadow=1.;
@@ -1290,13 +1377,13 @@ function deckFinish(material,grain,paint,uniforms){
         if(surfaceTier>=3.){
           // Heat-stained catapult runs and long, narrow hook scars
           // follow the real shuttle and arresting-wire positions.
-          float launch=deckPos.y-(deckPos.x<0.?2.:-16.);
-          float railEdge=abs(abs(deckPos.x)-8.22);
+          float launch=plan.y-(plan.x<0.?2.:-16.);
+          float railEdge=abs(abs(plan.x)-8.22);
           float exhaust=(1.-smoothstep(.48,2.4,railEdge+.35*stain.a))
                         *smoothstep(-154.,-90.,launch)*(1.-smoothstep(9.,19.,launch));
           tone*=mix(vec3(1.),vec3(.86,.81,.76),exhaust*(.72+.51*scuff.b));
           float hook=1.-smoothstep(.02,.055+.5*pixel,abs(deckPos.x+.044*stain.r));
-          hook*=smoothstep(20.,64.,deckPos.y)*(1.-smoothstep(98.,112.,deckPos.y))
+          hook*=smoothstep(20.,64.,plan.y)*(1.-smoothstep(98.,112.,plan.y))
                 *(1.-smoothstep(.025,.15,pixel))*smoothstep(-.46,.1,brush.g+stain.b);
           tone+=vec3(.076,.083,.089)*hook;
           smoothness=max(smoothness,.67*hook);
@@ -1328,9 +1415,11 @@ function deckFinish(material,grain,paint,uniforms){
         vec4 grit=aggregate(vPlate.xy,px,py,vec2(.37,.18));
         float distanceFade=1.-smoothstep(.19,.54,max(plateWidth.x,plateWidth.y));
         float glassPane=smoothstep(1.8,3.1,diffuseColor.b/max(.003,diffuseColor.r));
+        if(surfaceTier>=3. && vPlate.z>0.)
+          windowGloss=distanceFade*smoothstep(2.9,4.1,diffuseColor.b/max(.003,diffuseColor.r));
         float aged=grit.b*.24+salt.r*.21;
         vec3 enamel=diffuseColor.rgb*(1.+aged*(1.-glassPane));
-        float island=step(27.,deckPos.x)*step(abs(deckPos.y),26.)*step(.1,vPlate.z);
+        float island=step(27.,deckPos.x-bridgeShift.x)*step(abs(deckPos.y-bridgeShift.y),26.)*step(.1,vPlate.z);
         if(island>.5||vPlate.z< -1.7){
           vec2 grid=vPlate.xy/vec2(4.74,2.31);
           grid.x+=.5*mod(floor(grid.y),2.);
@@ -1341,6 +1430,17 @@ function deckFinish(material,grain,paint,uniforms){
           float run=smoothstep(.1,.49,salt.g+grit.r*.23+.12*seam);
           enamel*=mix(vec3(1.),vec3(.91,.85,.78),run*(1.-glassPane));
           enamel*=1.-.32*seam*(1.-glassPane);
+          if(surfaceTier>=3. && max(plateWidth.x,plateWidth.y)<.1 && edge.x<.18){
+            // Two fastener rows follow the staggered butt welds. Let
+            // the bright steel heads fade before the broader seam does.
+            float aa=max(.004,.5*max(plateWidth.x,plateWidth.y));
+            vec2 delta=vec2(edge.x-.096,mod(vPlate.y,.33)-.165);
+            float ring=length(delta);
+            float cap=1.-smoothstep(.023-aa,.023+aa,ring);
+            float hole=1.-smoothstep(.042-aa,.042+aa,ring);
+            float fade=(1.-glassPane)*(1.-smoothstep(.012,.05,aa));
+            enamel*=1.+fade*(.77*cap-.57*hole);
+          }
           if(island>.5){
             // Shade the undersides of the bridge's projecting galleries.
             vec3 clearances=vec3(8.,12.45,16.7)-vPlate.z;
@@ -1377,6 +1477,16 @@ function deckFinish(material,grain,paint,uniforms){
         float fresnel=.033+.34*edge*edge*edge*edge;
         outgoingLight=mix(outgoingLight,deckMirror(deckPos,reflected,roughnessFactor),deckGloss*fresnel);
       }
+      if(windowGloss>.002){
+        // The upper facets of the bridge windows face the deck. Their
+        // reflected horizon moves as the aircraft banks past the island.
+        vec3 viewDir=normalize(vViewPosition);
+        vec3 ray=inverseTransformDirection(reflect(-viewDir,normal),viewMatrix);
+        float rim=1.-clamp(dot(viewDir,normal),0.,1.);
+        vec3 sky=mix(surfaceHaze,surfaceZenith,smoothstep(.0,.71,ray.y));
+        vec3 glazing=sky*mix(vec3(.11,.18,.21),vec3(.67,.79,.82),smoothstep(-.06,.02,ray.y));
+        outgoingLight=mix(outgoingLight,glazing,windowGloss*(.13+.44*rim*rim));
+      }
       #include <opaque_fragment>
     `);
   };
@@ -1386,27 +1496,50 @@ function deckFinish(material,grain,paint,uniforms){
 export function makeCarrier(noiseTexture) {
   const b=batch(), p=batch(), l=batch(), group=new T.Group();
   const close={b:batch(b),p:batch(p),l:batch(l)};
+  const fine={b:batch(b),p:batch(p),l:batch(l)};
   // The close and permanent batches write to the same vertex pools.
   // Paint stays on the deck when the fittings above it are crushed.
-  const spans=new Map();
+  const spans=new Map(),cables=[];
+  const pools=[b.positions,l.positions,p.positions],cursor=[0,0,0];
+  // Move rigid fixtures as a whole. Only the hull, deck and paint between
+  // them expand, preserving the size of the windows, vehicles and lenses.
+  function bake(scale,offset={x:0,z:0}){
+    for(let j=0;j<pools.length;j++){
+      const v=pools[j];
+      for(let i=cursor[j];i<v.length;i+=3){
+        v[i]=v[i]*scale+offset.x;
+        v[i+2]=v[i+2]*scale+offset.z;
+      }
+      cursor[j]=v.length;
+    }
+  }
   function begin(key){
+    bake(carrier.scale);
     const start=b.positions.length,lamps=l.positions.length;
-    return ()=>spans.set(key,[[start,b.positions.length],[lamps,l.positions.length]]);
+    return ()=>{
+      bake(1,key==='island'?carrier.islandShift:key==='lights'?carrier.lightsShift:undefined);
+      spans.set(key,[[start,b.positions.length],[lamps,l.positions.length]]);
+    };
   }
   group.name='Carrier 72';
   buildHull(b,l,close.b);
-  buildDeck(b,p,l,close);
+  buildDeck(b,p,l,close,fine,cables);
   const islandDone=begin('island');
   buildIsland(b,p,l,close.b);
   islandDone();
-  outfitting(b,p,l,close,begin);
+  outfitting(b,p,l,fine,begin);
+  bake(carrier.scale);
+  // Keep the mast beacon and port datum visible on final approach.
+  l.retain();
   const surface={vertexColors:true,side:T.DoubleSide};
   const decal={...surface,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2};
-  group.add(b.mesh('Hull and island',new T.MeshStandardMaterial({...surface,roughness:.73,metalness:.14}),close.b),
-    p.mesh('Flight deck markings',new T.MeshStandardMaterial({...decal,roughness:.68,metalness:.08}),close.p),
-    l.mesh('Approach lights',new T.MeshBasicMaterial({...decal,toneMapped:false}),close.l));
-  const grain=deckGrain();
   const climate=surfaceClimate(carrier,noiseTexture);
+  climate.uniforms.deckPanels={value:deckPanels()};
+  const tier=climate.uniforms.surfaceTier;
+  group.add(b.mesh('Hull and island',new T.MeshStandardMaterial({...surface,roughness:.73,metalness:.14}),close.b,fine.b,tier),
+    p.mesh('Flight deck markings',new T.MeshStandardMaterial({...decal,roughness:.68,metalness:.08}),close.p,fine.p,tier,true),
+    l.mesh('Approach lights',new T.MeshBasicMaterial({...decal,toneMapped:false}),close.l,fine.l,tier));
+  const grain=deckGrain();
   // Sample one original mast vertex to follow its actual collapse and
   // reversal on replay. No mesh scan, extra cameras or copies each frame.
   const [start,end]=spans.get('island')[0],positions=group.children[0].geometry.attributes.position.array;
@@ -1414,7 +1547,23 @@ export function makeCarrier(noiseTexture) {
   for(let i=mast+3;i<end;i+=3)if(positions[i]>positions[mast])mast=i;
   const intact=positions[mast];
   climate.uniforms.islandHeight={value:20.95};
+  // Hand off one cable to the moving hook, leaving its recessed channel
+  // visible. Only the four paint vertices change at catch and release.
+  let held=-1;
+  const paint=group.children[1].geometry.attributes.position;
+  function cable(index,width){
+    const start=cables[index];
+    for(let j=0;j<4;j++)paint.setX(start+j,j<2?-width:width);
+    paint.addUpdateRange(start*3,12);
+    paint.needsUpdate=true;
+  }
   group.userData.updateSurface=(time,weather,tier,f)=>{
+    const next=f?.arrest>0?carrier.wires.indexOf(f.caughtWire):-1;
+    if(next!==held){
+      if(held>=0)cable(held,carrier.wireHalfWidth);
+      if(next>=0)cable(next,0);
+      held=next;
+    }
     climate.update(time,weather,tier,f);
     climate.uniforms.islandHeight.value=20.95*positions[mast]/intact;
   };

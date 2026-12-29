@@ -8,7 +8,7 @@ function recovery(state={}){
   return {rescue:{status:'descending',deploy:1,agl:52,pos:{x:-36000,y:64,z:27000},
     heading:0,vel:{x:0,y:-5.2,z:-13},time:7,sink:5.2,bank:0,elapsed:0,...state}};
 }
-function render(m,ground=clear,W=1280,H=720,u={}){
+function render(m,ground=clear,W=1280,H=720,u={},caps=[]){
   const stack=[],labels=[];
   let x=0,y=0,k=1;
   const c=new Proxy({
@@ -16,6 +16,11 @@ function render(m,ground=clear,W=1280,H=720,u={}){
     restore(){[x,y,k]=stack.pop()},
     translate(a,b){x+=a;y+=b},
     scale(a,b){assert.equal(a,b);k*=a},
+    roundRect(a,b,w,h){
+      assert.ok(x+a*k>=0&&x+(a+w)*k<=W);
+      assert.ok(y+b*k>=0&&y+(b+h)*k<=H-62,'keycaps stay above the hold buttons');
+      caps.push([a,a+w]);
+    },
     fillText(text,a,b,w){
       assert.ok(x+a*k>=0&&x+(a+w)*k<=W+1&&y+b*k>=0&&y+b*k<=H);
       labels.push(text);
@@ -90,4 +95,17 @@ test('skydiving instructions and automatic deployment fit desktop and phone',()=
   assert.match(render(sky),/Steer toward clear ground.*Dive.*Slow/);
   assert.doesNotMatch(render(sky),/DEPLOYING|CANOPY OPEN/);
   assert.match(render(recovery({status:'cut',deploy:0})),/RECOVERY SKIPPED/);
+});
+
+test('freefall and canopy controls reserve separate keycaps for physical inputs',()=>{
+  for(const phase of [{freefall:true,deploy:0},{deploy:1}]){
+    for(const gamepad of [true,false]){
+      const caps=[];
+      const labels=render(recovery(phase),clear,568,320,{gamepad},caps);
+      assert.equal(caps.length,gamepad?3:4);
+      assert.ok(caps.every(([left],i)=>!i||caps[i-1][1]<left));
+      assert.match(labels,gamepad?/Left stick .*Turn .*Up .*Dive .*Down/:/← .*→ .*Turn .*↑ .*Dive .*↓/);
+      assert.match(labels,phase.freefall?/Slow$/:/Brake$/);
+    }
+  }
 });

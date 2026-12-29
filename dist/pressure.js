@@ -6,23 +6,28 @@ import {damageTerrain} from './terrain.js';
 import {strikeWorld} from './worldDamage.js';
 import {damageScale} from './payload.js';
 import {damageReporter,flushDamage} from './ga-damage.js';
+import {launchNova,updateNova} from './nova-game.js';
 const delta=position();
 export function blastSite(p,base,time,store,m,water=false){
   const radius=base*damageScale(store);
   if(!water)damageTerrain(p,radius,time,store);
   const report=damageReporter(m);
-  const count=damageScenery(p,radius,time,report)+strikeWorld(p,radius,time,store,report);
+  // The wide wave batches even downtown buildings. Retain the immediate
+  // crater and nearby tree and rock damage without building rubble twice.
+  const wide=store==='bombNova'&&m?.id===0&&!m.online;
+  const count=damageScenery(p,radius,time,report,wide)+(wide?0:strikeWorld(p,radius,time,store,report));
   if(report)flushDamage(m);
   return count;
 }
 export function pressure(f,m,play){
-  function launch(p,time,scale){
+  function launch(p,time,scale,store,sea=false){
+    if(store==='bombNova'&&launchNova(f,m,p,time,sea))return;
     (m.fronts??=[]).push({p:p.clone(),time,scale});
   }
   if(m.groundBlast&&m.blast&&m.sourceHit!==m.blast){
     m.sourceHit=m.blast;
     const store=m.blastStore??m.loadout?.outer;
-    launch(m.blast,f.time-m.blastAge,damageScale(store));
+    launch(m.blast,f.time-m.blastAge,damageScale(store),store,m.site?.sea);
     if(!m.id||m.id===7)blastSite(m.blast,43,f.time,store,m);
   }
   if(m.bombMiss&&m.burst&&m.sourceMiss!==m.burst){
@@ -30,13 +35,14 @@ export function pressure(f,m,play){
     const store=m.burstStore??m.loadout?.outer;
     // Water and scenery contacts already carry a pressure front below.
     if(!m.burstWater&&!m.impacts?.some(hit=>hit.pos===m.burst))
-      launch(m.burst,m.burstTime,.46*damageScale(store));
+      launch(m.burst,m.burstTime,.46*damageScale(store),store);
     if(!m.id||m.id===7)blastSite(m.burst,35,f.time,store,m,m.burstWater);
   }
   if(m.impacts?.length)for(const hit of m.impacts){
     if(hit.sent)continue;
-    hit.sent=true;launch(hit.pos,hit.time,hit.scale);
+    hit.sent=true;launch(hit.pos,hit.time,hit.scale,hit.store,hit.sea);
   }
+  if(m.novaBlasts?.length)updateNova(f,m,play);
   const fronts=m.fronts;
   if(!fronts)return;
   for(let i=fronts.length-1;i>=0;i--){

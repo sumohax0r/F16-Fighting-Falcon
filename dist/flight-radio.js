@@ -3,8 +3,8 @@
 export function flightRadio(sound){
   let held;
   function update(f,m){
-    if(m.id===18&&m.done)m.closingCall=m.transmission;
-    if(m.id<20||m.rescue||f.crashed||f.failure||!m.transmission)return;
+    if(m.online||m.rescue||f.crashed||f.failure||!m.transmission)return;
+    if(m.id<20&&m.id!==18&&!(m.id===0&&m.sandbox))return;
     const name=m.transmission,until=m.until;
     const fresh=m.radioLine!==name||m.radioUntil!==until;
     if(fresh){

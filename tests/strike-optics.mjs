@@ -209,4 +209,56 @@ test('all pod lessons show a prominent countdown before green, with a distinct f
   assert.ok(labels.includes('Tap Release'));
   s.queued=true;
   assert.equal(banner(),'QUEUED  ·  KEEP CENTERED');
+  assert.ok(!labels.includes('Tap Release'));
+  s.queued=s.canQueue=false;s.override=true;s.releaseIn=2.85;
+  assert.equal(banner(),'WAIT FOR GREEN  ·  2.5 s');
+  assert.ok(labels.includes('Override to drop early'));
+});
+
+test('touch optics clear the stick and release button, including after rotation',()=>{
+  const camera=targetingCamera({clearDepth(){},render(){}},new Scene());
+  const m={scope:{},strike:{optics:true}};
+  for(const [w,h,top,bottom,bar,key,stick] of [
+    [320,568,8,12,37,41,108],[390,844,44,34,41,50,137],[768,1024,20,24,46,52,150]
+  ]){
+    camera.show(m,w,h,true,{top,bottom,bar,key,columns:192});
+    const {y,size}=m.inset;
+    assert.ok(y>=top+bar+70);
+    assert.ok(y+size<h-bottom-bar-key-stick-21);
+    assert.ok(y+size<h-bottom-4*key-28);
+    assert.ok(size>=200);
+  }
+  camera.show(m,640,320,true);
+  assert.ok(m.inset.x>160&&m.inset.y>0);
+  camera.show(m,320,568,true);
+  assert.ok(m.inset.y+m.inset.size<350);
+});
+
+test('the sensor footer separates device hints from the timer and keeps the countdown off the sight',()=>{
+  const {f,m,s}=run();
+  s.frame={point:position(),span:150,range:10000};
+  for(const size of [160,220,450,740])for(const gamepad of [false,true]){
+    m.inset={x:20,y:20,size};
+    for(const ready of [false,true]){
+      m.ready=ready;
+      const keys=[],labels=[];
+      const ctx=new Proxy({
+        roundRect(x,y,w,h){keys.push({x,y,w,h})},
+        fillText(t,x,y,w){labels.push({t,x,y,w})}
+      },{get:(obj,k)=>obj[k]??(()=>{})});
+      drawStrikeOptics(ctx,size+40,size+40,f,m,{gamepad},false);
+      assert.equal(keys.length,2);
+      assert.ok(keys[0].y+keys[0].h<keys[1].y);
+      const action=ready?gamepad?'View':'Space':gamepad?'Left stick':'Arrows';
+      const view=gamepad?'D-pad ←':'X';
+      for(const [i,key] of [action,view].entries()){
+        const {x,y,w,h}=keys[i],label=labels.find(v=>v.t===key);
+        assert.ok(label&&x<label.x&&label.x<x+w&&y<label.y&&label.y<y+h);
+        assert.ok(y>size*.19&&y+h<size*.5);
+        const description=labels.find(v=>v.y===label.y&&v.x>x+w);
+        assert.ok(description.x+description.w<size*.5-48);
+      }
+      if(ready)assert.ok(labels.filter(v=>v.t==='RELEASE NOW').every(v=>Math.abs(v.y)>size*.19+6));
+    }
+  }
 });

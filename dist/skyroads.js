@@ -27,6 +27,32 @@ export const urbanFilm=`
   }
 `;
 
+export const laneArrows=`
+  // The two outer lanes can peel off, the centre can run through.
+  // For a two-lane approach with three exits, share a through lane.
+  float laneArrow(float x,float y,float lane,float count,float exits,float pixel){
+    float index=floor(x/lane);
+    float side=index<.5?-mod(exits,2.):index>count-1.5?step(4.,exits):0.;
+    float through=mod(floor(exits*.5),2.);
+    bool straight=through>.5&&(side==0.||(count==2.&&exits==7.&&side>0.));
+    if(side==0.&&!straight)return 0.;
+    x-=lane*(index+.5);
+    float stem=max(abs(x)-.14,y-2.55);
+    float ink=max(stem,-y);
+    if(straight){
+      float head=max(abs(x)-.43*(y+2.55),y+1.08);
+      ink=min(ink,min(max(stem,-y-1.25),head));
+    }
+    if(side!=0.){
+      float u=x*side;
+      float branch=max(abs(y)-.14,max(-u,u-.64));
+      float head=max(abs(y)-.67*(1.42-u),.53-u);
+      ink=min(ink,min(branch,head));
+    }
+    return clamp(.5-ink/pixel,0.,1.)*min(1.,.52/pixel);
+  }
+`;
+
 // One texel per six metres. Lots don't overlap, so a demolished tower
 // can retire its footprint without redrawing any of its neighbours.
 function skyline(city,buildings){
@@ -46,7 +72,22 @@ function skyline(city,buildings){
       const b=lot.b,height=b.destroyed?0:Math.min(255,Math.ceil((b.eaves-city.y)/2));
       if(lot.height===height)continue;
       lot.height=height;
-      for(let j=lot.top;j<lot.bottom;j++)data.fill(height,j*size+lot.left,j*size+lot.right);
+      // Houses turn with the road. Stamping the whole axis-aligned box
+      // would double the shadow area on a 45-degree bend. Keep at least
+      // half a texel diagonal so even the smallest shed has a centre.
+      const w=Math.max(b.w+.75,3*Math.SQRT2),d=Math.max(b.d+.75,3*Math.SQRT2);
+      for(let j=lot.top;j<lot.bottom;j++){
+        if(!height||!b.dx||!b.dz){
+          data.fill(height,j*size+lot.left,j*size+lot.right);
+          continue;
+        }
+        const z=city.z+(j+.5)*6-2304-b.z;
+        for(let i=lot.left;i<lot.right;i++){
+          const x=city.x+(i+.5)*6-2304-b.x;
+          if(Math.abs(x*b.dx+z*b.dz)<=w&&Math.abs(z*b.dx-x*b.dz)<=d)
+            data[j*size+i]=height;
+        }
+      }
       dirty=true;
     }
     if(dirty)map.needsUpdate=true;
@@ -89,6 +130,7 @@ function streetGraph(roads,[gx,gz,dx,dz]){
   }
   const spans=[];
   for(const [id,{line,width}] of roads.entries()){
+    const kind=roads[id].district==='rural'?2:roads[id].district==='suburb'?1:0;
     const points=[...cuts[id]].sort((a,b)=>a[1]-b[1]);
     for(let i=1;i<points.length;i++){
       const [start,s]=points[i-1],[end,t]=points[i],len=t-s;
@@ -96,14 +138,14 @@ function streetGraph(roads,[gx,gz,dx,dz]){
       const arm=(node,at,dir)=>{
         const p=station(line,at+dir*Math.min(15,len*.4));
         const angle=Math.atan2(p.z-node.z,p.x-node.x);
-        const a={width,angle,cut:0,limit:len*.43};
+        const a={width,angle,cut:0,limit:len*.43,kind};
         node.arms.push(a);
         return a;
       };
       spans.push({id,width,line,s,t,a:arm(start,s,1),b:arm(end,t,-1)});
     }
   }
-  const portal={width:12,angle:Math.atan2(dz,dx),limit:18,cut:18,dx,dz};
+  const portal={width:12,angle:Math.atan2(dz,dx),limit:18,cut:18,dx,dz,kind:0};
   nodes.get(Math.round(gx*100)+','+Math.round(gz*100)).arms.push(portal);
   for(const {arms} of nodes.values()){
     arms.sort((a,b)=>a.angle-b.angle);
@@ -120,6 +162,13 @@ function streetGraph(roads,[gx,gz,dx,dz]){
     for(const a of arms){
       if(arms.length===1)a.cut=0;
       a.cross=arms.length>=3&&a.limit-a.cut>6;
+      // Look out through the opposite arms from an arriving driver's
+      // bearing. A two-way T should never point straight into a block.
+      a.turns=0;
+      if(a.cross&&a.width>=7)for(const b of arms)if(b!==a){
+        const turn=b.angle-a.angle-Math.PI;
+        a.turns|=Math.cos(turn)>.68?2:Math.sin(turn)<0?1:4;
+      }
     }
   }
   return {nodes,spans,portal};
@@ -130,6 +179,75 @@ function station(line,t){
   while(i<line.length-1&&line[i][2]<t)i++;
   const [x,z,s]=line[i-1],[u,v,end]=line[i],dx=(u-x)/(end-s),dz=(v-z)/(end-s);
   return {x:x+dx*(t-s),z:z+dz*(t-s),dx,dz,t};
+}
+
+function blockPath({a,b,s,t,line}){
+  // A mouth is square to the chord into its junction. A tangent taken
+  // from the next sampled bend can fold a kerb back across the fan.
+  function mouth(at,cut){
+    const p=station(line,at+cut);
+    if(cut){
+      const centre=station(line,at),x=p.x-centre.x,z=p.z-centre.z;
+      const d=Math.hypot(x,z)*Math.sign(cut);
+      p.dx=x/d;p.dz=z/d;
+    }
+    return p;
+  }
+  const first=mouth(s,a.cut),last=mouth(t,-b.cut),path=[first];
+  function extend(q){
+    const p=path.at(-1),x=q.x-p.x,z=q.z-p.z,d=Math.hypot(x,z);
+    const turn=Math.hypot(p.dx-q.dx,p.dz-q.dz);
+    // Smooth only visible bends. Bound the Hermite midpoint offset to
+    // keep the pavement on the same survey as drives and buildings.
+    if(d>12&&turn>.07){
+      const f=Math.min(d*.125,.58/turn);
+      path.push({x:(p.x+q.x)*.5+(p.dx-q.dx)*f,z:(p.z+q.z)*.5+(p.dz-q.dz)*f,
+        dx:x/d,dz:z/d,t:(p.t+q.t)*.5});
+    }
+    path.push(q);
+  }
+  for(let i=1;i<line.length-1;i++){
+    const [x,z,u]=line[i];
+    if(u<=first.t+.25||u>=last.t-.25)continue;
+    const [px,pz]=line[i-1],[qx,qz]=line[i+1],d=Math.hypot(qx-px,qz-pz);
+    // Blend away from the mouth over fourteen metres. Survey vertices
+    // can be centimetres from the cut and must share its cross-section.
+    const end=u-first.t<last.t-u?first:last;
+    const f=Math.min(1,Math.abs(u-end.t)/14);
+    const dx=end.dx*(1-f)+(qx-px)/d*f,dz=end.dz*(1-f)+(qz-pz)/d*f;
+    const len=Math.hypot(dx,dz);
+    extend({x,z,dx:dx/len,dz:dz/len,t:u});
+  }
+  extend(last);
+  return path;
+}
+
+// Estimate hardscape and cultivation from local frontage, not distance
+// to the map label. Use the existing ground vertices. A service court
+// spreads parallel to its warehouse, a field runs behind a farmhouse.
+function landUse(city,lots,half,step){
+  const side=2*half/step+1;
+  const yards=new Float32Array(side*side),crops=new Float32Array(side*side);
+  for(const l of lots){
+    if(l.spur)continue;
+    const farm=l.district==='rural',office=l.h>14;
+    const dx=l.dx??1,dz=l.dz??0;
+    const back=farm?28:0;
+    const x=l.x-city.x+half+dz*back,z=l.z-city.z+half-dx*back;
+    const w=l.w*.5+(farm?65:l.core?98:office?68:51);
+    const d=l.d*.5+(farm?104:l.core?98:office?53:36);
+    const weight=farm?1.35:l.core?1.45:office?.78:.17;
+    const radius=Math.max(w,d),grid=farm?crops:yards;
+    const i0=Math.max(0,Math.ceil((x-radius)/step)),i1=Math.min(side-1,(x+radius)/step);
+    const j0=Math.max(0,Math.ceil((z-radius)/step)),j1=Math.min(side-1,(z+radius)/step);
+    for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++){
+      const u=i*step-x,v=j*step-z;
+      const a=(u*dx+v*dz)/w,b=(v*dx-u*dz)/d;
+      const coverage=Math.max(0,1-a*a-b*b);
+      grid[j*side+i]+=coverage*coverage*weight;
+    }
+  }
+  return {side,yards,crops};
 }
 
 function pavement(city){
@@ -152,16 +270,30 @@ function pavement(city){
   const {lots,roads,distance}=cityPlan(city);
   // Continuous ground beneath the buildings lets long shadows reach the
   // next street. Dissolve the turf back into the natural forest at the edge.
-  const step=32;
-  for(let z=-2240;z<2240;z+=step)for(let x=-2240;x<2240;x+=step){
-    const r00=distance(x,z),r10=distance(x+step,z);
-    const r01=distance(x,z+step),r11=distance(x+step,z+step);
-    if(Math.min(r00,r10,r01,r11)>48)continue;
-    const i=pos.length/3;
-    pos.push(x,.048,z,x+step,.048,z,x,.048,z+step,x+step,.048,z+step);
-    for(const r of [r00,r10,r01,r11])attr.push(r,0,0,0);
-    join(i,i+2);
+  const step=32,half=2240;
+  const {side,yards,crops}=landUse(city,lots,half,step);
+  // Share the four corners between adjacent blocks. This also keeps the
+  // combined ground and road draw within 16-bit indices for these cities.
+  const corners=new Int32Array(side*side).fill(-1),gap=new Float32Array(side*side);
+  for(let j=0;j<side;j++)for(let i=0;i<side;i++)
+    gap[j*side+i]=distance(i*step-half,j*step-half);
+  function verge(k,x,z){
+    if(corners[k]!==-1)return corners[k];
+    corners[k]=pos.length/3;
+    pos.push(x,.048,z);
+    attr.push(gap[k],Math.min(1,yards[k]),0,Math.min(1,crops[k]));
+    return corners[k];
   }
+  for(let j=0;j<side-1;j++)for(let i=0;i<side-1;i++){
+    const k=j*side+i;
+    const r00=gap[k],r10=gap[k+1],r01=gap[k+side],r11=gap[k+side+1];
+    if(Math.min(r00,r10,r01,r11)>48)continue;
+    const x=i*step-half,z=j*step-half;
+    const a=verge(k,x,z),b=verge(k+1,x+step,z);
+    const c=verge(k+side,x,z+step),d=verge(k+side+1,x+step,z+step);
+    indices.push(a,c,b,b,c,d);
+  }
+  const gardens=[];
   for(const l of lots){
     const x=l.x-city.x,z=l.z-city.z;
     const edge=l.core?0:l.h>14?4.3:.65;
@@ -172,45 +304,51 @@ function pavement(city){
       // A short concrete apron tees into the longer shared drive.
       link(x,z,...l.spur,3.6,3,.103);
     }else if(l.entry){
-      link(x,z,...l.entry,l.h>14?3.8:2.3,3,.11);
-      // Break up continuous turf with separate front lawns, garden
-      // borders and entries that follow each individual lot's bearing.
       const len=Math.hypot(l.entry[0]-x,l.entry[1]-z);
+      const r=l.h>14?3.8:2.3;
+      if(l.district){
+        // Cross the planted verge above its 14 cm grass bed, then tuck
+        // under the 18 cm carriageway. The drive opens slightly where
+        // wheels turn in. Retain the flat parking pad beside the house.
+        const verge=l.streetWidth>7?5.5:3,run=verge+1.5;
+        const mouth=len-l.streetWidth-verge;
+        const cross=(s,w,y)=>pair(x-s*l.dz,z+s*l.dx,w*l.dx,w*l.dz,s,-w,3,y);
+        const start=cross(0,r,.11);
+        const apron=mouth>2*run+.05?cross(mouth-2*run,r,.11):start;
+        if(apron!==start)join(start,apron);
+        join(apron,cross(mouth+run,r+.53,.164));
+      }else link(x,z,...l.entry,r,3,.11);
+      // A shop forecourt already has its own stone paving. Avoid
+      // painting a rectangular lawn into each gap between storefronts.
+      if(l.h>14)continue;
       const edge=len-l.streetWidth-5.6,back=-l.d*.5-4.5;
       const px=x-back*l.dz,pz=z+back*l.dx;
       if(edge>l.d/2+1){
         const far=l.district==='rural';
         const tag=far?8+l.design:4+l.design;
-        link(px,pz,x-edge*l.dz,z+edge*l.dx,l.w*.5+2.35,tag,.062);
+        gardens.push(pos.length/3);
+        link(px,pz,x-edge*l.dz,z+edge*l.dx,l.w*.5+2.35,tag,.068);
       }
     }
   }
   const {nodes,spans,portal}=streetGraph(roads,gateways[city.style]);
   const markerOffset=pos.length/3*2;
   const markers=[];
-  for(const span of spans){
-    const {a,b,s,t,line}=span;
-    const first=station(line,s+a.cut),last=station(line,t-b.cut);
-    span.path=[first];
-    for(let i=1;i<line.length-1;i++){
-      const [x,z,u]=line[i];
-      if(u<=first.t+.25||u>=last.t-.25)continue;
-      const [px,pz]=line[i-1],[qx,qz]=line[i+1],d=Math.hypot(qx-px,qz-pz);
-      span.path.push({x,z,dx:(qx-px)/d,dz:(qz-pz)/d,t:u});
-    }
-    span.path.push(last);
-  }
+  for(const span of spans)span.path=blockPath(span);
   // Emit the entire sidewalk bed before any carriageway. Index order
   // preserves asphalt priority even where depth rounds to the same value.
   // Negative route IDs distinguish junction stone (-1), bare asphalt
   // (-2), and sidewalk strips (-3 - road ID) sharing the road lamp phase.
+  // Two bits for lane type, then the road ID, then three direction bits
+  // per approach. The sidewalk keeps the same ID for its lamp phase.
   for(const walk of [true,false]){
     const y=walk?.14:.18;
     for(const {id,width,path,a,b} of spans){
-      const r=width+(walk?(width>7?5.5:3):0);
+      const r=width+(walk?(width>7?5.5:3):0),code=4*id+a.kind;
+      const tag=walk?-12-code:code+512*(a.turns+8*b.turns);
       let prev;
       for(const {x,z,dx,dz,t} of path){
-        const cur=pair(x,z,dz*r,-dx*r,t,width,walk?-3-id:id,y);
+        const cur=pair(x,z,dz*r,-dx*r,t,width,tag,y);
         const da=a.cross?t-path[0].t:999,db=b.cross?path.at(-1).t-t:999;
         markers.push(da,db,da,db);
         if(prev!==undefined)join(prev,cur);
@@ -221,14 +359,16 @@ function pavement(city){
     }
     // A single fan meets the exact end vertices of every approach.
     // Cubic kerb returns leave long, nearly straight sides on T junctions.
-    const vertex=(x,z)=>{
+    let junction=0,bend;
+    const vertex=(x,z,edge=0)=>{
       const i=pos.length/3;
       pos.push(x,y,z);
-      attr.push(0,0,1,walk?-1:-2);
-      markers.push(999,999);
+      attr.push(edge,bend?.radius??0,1,(walk?-4:-8)-junction);
+      if(bend)markers.push(x-bend.x,z-bend.z);
+      else markers.push(999,999);
       return i;
     };
-    // The highway starts 17 m out, overlapping the mouth by one metre.
+    // The highway and both shoulders start at this exact cross-section.
     const [gx,gz,dx,dz]=gateways[city.style];
     const r=portal.width+(walk?5.5:0);
     portal.left=vertex(gx+portal.cut*dx-dz*r,gz+portal.cut*dz+dx*r);
@@ -236,11 +376,27 @@ function pavement(city){
     const copy=i=>i===portal.left||i===portal.right?i:vertex(pos[i*3],pos[i*3+2]);
     for(const {x,z,arms} of nodes.values()){
       if(arms.length<2)continue;
+      junction=Math.min(...arms.map(a=>a.kind));
+      // Two equal approaches on a single-lane bend share one centre
+      // stripe. The circle tangent to both mouths lies on the bisector.
+      bend=null;
+      if(!walk&&arms.length===2){
+        const [a,b]=arms,dot=a.dx*b.dx+a.dz*b.dz;
+        if(a.width===b.width&&a.width>=6&&a.width<7&&a.cut===b.cut&&Math.abs(dot)<.8){
+          const k=a.cut/(1+dot);
+          bend={x:x+(a.dx+b.dx)*k,z:z+(a.dz+b.dz)*k,radius:k*Math.sqrt(1-dot*dot)};
+        }
+      }
       const centre=vertex(x,z);
+      // Carry a narrow gutter around the returns only. The separate
+      // centre leaves each mouth unpainted across its entire width.
+      const rim=walk?centre:vertex(x,z,Math.min(...arms.map(a=>a.width))+4);
+      // The end of each kerb return is also the next mouth's corner.
+      for(const a of arms)a.corner=copy(a.right);
       for(let i=0;i<arms.length;i++){
         const a=arms[i],b=arms[(i+1)%arms.length];
-        const start=copy(a.left),end=copy(b.right);
-        indices.push(centre,copy(a.right),start);
+        const start=copy(a.left),end=b.corner;
+        indices.push(centre,a.corner,start);
         const ax=pos[start*3],az=pos[start*3+2],bx=pos[end*3],bz=pos[end*3+2];
         const outer=a.dx*b.dz-a.dz*b.dx<0;
         const d=Math.hypot(ax-bx,az-bz)*(outer?.62:.43);
@@ -249,13 +405,20 @@ function pavement(city){
         for(let j=1;j<=8;j++){
           const t=j/8,q=1-t,f=t*t*(3-2*t),m=3*t*q*q*u,n=3*q*t*t*v;
           const cur=j===8?end:vertex(ax+(bx-ax)*f-m*a.dx-n*b.dx,az+(bz-az)*f-m*a.dz-n*b.dz);
-          indices.push(centre,prev,cur);
+          indices.push(rim,prev,cur);
           prev=cur;
         }
       }
     }
   }
   const approach=new Float32Array(pos.length/3*2);
+  // The crossing coordinates are spare on garden polygons. Store the
+  // end of the lawn and neighbouring paving coverage at each corner.
+  for(const first of gardens)for(let i=first;i<first+4;i++){
+    const col=Math.round((pos[3*i]+half)/step),row=Math.round((pos[3*i+2]+half)/step);
+    approach[i*2]=attr[(first+2)*4+1];
+    approach[i*2+1]=Math.min(1,yards[row*side+col]??0);
+  }
   approach.set(markers,markerOffset);
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
@@ -296,6 +459,7 @@ export function createStreets(parent,city,uniforms,common,buildings){
       float stripe(float d,float radius,float pixel){
         return clamp(.5+(radius-abs(d))/pixel,0.,1.)*min(1.,2.*radius/pixel);
       }
+      ${laneArrows}
       float streetShade(vec2 p){
         float shade=0.,travel=3.;
         // The coarsest profiles trade penumbra detail for fewer samples.
@@ -346,31 +510,66 @@ export function createStreets(parent,city,uniforms,common,buildings){
         float joint=stripe(min(pavement.x,pavement.y),.038,pixel);
         vec3 stone=vec3(.22,.223,.21)*(.61+.41*grit.g+.26*stain.x-.31*joint);
         vec3 tar=vec3(.060,.065,.072)*(.70+.34*grit.x+.27*stain.y);
+        // The two short scales resolve aggregate, the broad one keeps
+        // whole blocks distinct after tiny gardens have shrunk to pixels.
+        vec2 district=texture2D(earth,mat2(.8,-.6,.6,.8)*worldPoint.xz/579.).rg;
+        float dry=smoothstep(.33,.72,.66*district.y+.34*stain.x);
+        vec3 meadow=cityStyle<.5?vec3(.043,.092,.029):
+                    cityStyle<1.5?vec3(.037,.075,.039):vec3(.062,.131,.037);
+        vec3 lawn=mix(meadow,vec3(.132,.134,.048),dry*.71)*(.36+.75*stain.y+.52*grit.x+.26*district.x);
+        float kind=0.,turns=0.;
+        if(halfRoad>0.){
+          float code=floor(abs(id)+.5);
+          turns=floor(code/512.);
+          code=mod(code,512.);
+          kind=mod(code,4.);
+          id=sign(id)*floor(code*.25);
+          // Worn stone shoulders, then a compacted gravel verge as the
+          // last blocks give way to the farm roads. Keep junctions joined.
+          if(kind>1.5){
+            stone=mix(lawn,vec3(.143,.114,.075)*(.48+.81*grit.g),.33+.38*stain.y);
+            tar=mix(tar,stone,.15+.34*district.x);
+          }else if(kind>.5){
+            stone*=.63+.23*district.g;
+            tar*=.83+.36*district.x;
+          }
+        }
         float enamel=fine*(.63+.32*grit.g);
-        if(halfRoad==0.){
-          if(a>19.+24.*stain.g+6.*grit.x)discard;
-          float density=1.-smoothstep(260.,825.,length(p)+stain.r*123.);
-          vec3 lawn=vec3(.051,.091,.031)*(.42+.8*stain.y+.66*grit.x);
-          paint=mix(lawn,stone*.48,density*(.4+.48*stain.x));
-        }else if(halfRoad<0.){
-          paint=mix(stone,tar,id==2.?.67:.45);
-          if(id>=4.){
-            float hedge=smoothstep(-halfRoad-1.33,-halfRoad-.65,a);
+        if(halfRoad==0.||halfRoad<0.&&id>=4.){
+          bool plot=halfRoad<0.;
+          if(!plot&&a>14.+17.*stain.g+8.*grit.x+10.*district.r)discard;
+          float court=smoothstep(.03,.79,(plot?crossing.y:s)+.41*(stain.y-.5));
+          float planted=smoothstep(.07,.84,(plot?step(7.5,id):id)+.35*(stain.g-.5));
+          vec3 hay=mix(vec3(.086,.139,.032),vec3(.206,.154,.061),dry);
+          lawn=mix(lawn,hay*(.52+.67*stain.r+.35*grit.x),planted*.84);
+          paint=mix(lawn,mix(tar,stone,.17+.49*district.x),court*.86);
+          if(plot){
+            // Let grass and crop rows run out naturally into the broad
+            // ground cover, on the sides and at both ends of each yard.
+            float margin=min(min(s,crossing.x-s),-halfRoad-a);
+            float coverage=smoothstep(.24,2.56,margin+.87*(grit.y-.5)+1.1*(stain.x-.5));
             float tone=mod(id,4.)/3.;
-            vec3 lawn=mix(vec3(.041,.099,.037),vec3(.118,.143,.053),tone);
-            float cut=.87+.13*smoothstep(.15,.85,fract((s+stain.x*.11)/3.2))*fine;
+            lawn=mix(lawn,mix(meadow*1.13,vec3(.145,.166,.068),tone),.47);
+            float cut=1.+.074*(smoothstep(.15,.85,fract((s+stain.x*.11)/3.2))-.5)*fine;
             if(id>7.){
               // Cultivation runs with the long axis of each irregular
               // homestead. Access tracks and field margins stay unplanted.
               float bed=smoothstep(3.1,4.25,a)*smoothstep(.8,2.,s);
               float rows=smoothstep(.1,.46,abs(fract(.87*route.x+.11*stain.y)-.5));
               vec3 earthTone=mix(vec3(.087,.059,.031),vec3(.157,.12,.058),tone);
-              vec3 crop=mix(lawn*1.14,earthTone,.34+rows*fine*.35);
+              vec3 crop=mix(lawn*1.14,earthTone,.22+.38*dry+rows*fine*.27);
               lawn=mix(lawn,crop,bed);
             }
-            paint=mix(lawn*cut,vec3(.026,.043,.014),hedge)*(.61+.59*stain.y+.35*grit.r);
-          }else if(id==3.){
-            paint=stone*.86;
+            paint=mix(paint,lawn*cut*(.64+.41*stain.y+.32*grit.r),coverage);
+          }
+        }else if(halfRoad<0.){
+          paint=mix(stone,tar,id==2.?.67:.45);
+          if(id==3.){
+            // Front paths vary by neighbourhood. Compacted wheel tracks
+            // remain visible on longer unsealed approaches.
+            float track=stripe(a-.86,.32,pixel);
+            float edge=stripe(a+halfRoad+.16,.09,pixel);
+            paint=mix(tar,stone,.42+.45*district.g)*(.99+.21*stain.y-.24*track-.18*edge);
           }else if(id==1.){
             // Granite borders and inset bands around the tower forecourts.
             float edge=max(a,abs(s-51.));
@@ -382,6 +581,12 @@ export function createStreets(parent,city,uniforms,common,buildings){
           }
         }else if(id<0.&&id> -2.5){
           paint=id< -1.5?tar:stone;
+          if(s>0.)paint=mix(paint,vec3(.78,.48,.10),enamel*stripe(length(crossing)-s,.085,pixel));
+          if(route.x>0.&&kind<1.5){
+            gutter=stripe(route.x-.36,.28,pixel);
+            paint*=1.-.32*fine*gutter;
+            paint+=.095*fine*stripe(route.x-.085,.085,pixel);
+          }
         }else{
           float kerb=a-halfRoad;
           float nearEnd=min(crossing.x,crossing.y);
@@ -400,8 +605,12 @@ export function createStreets(parent,city,uniforms,common,buildings){
           float incoming=crossing.x<crossing.y?route.x:-route.x;
           float stopBar=stripe(nearEnd-4.65,.23,pixel)*step(.16,incoming);
           float zebra=stripe(nearEnd-2.05,1.4,pixel)*stripe(mod(a,1.2)-.6,.3,pixel);
-          float white=max(stopBar,zebra)*step(a,halfRoad-.55);
+          float white=max(stopBar,zebra)*step(a,halfRoad-.55)*(1.-step(1.5,kind));
           white=max(white,max(trim,divider*dash)*openRoad);
+          if(turns>0.&&incoming>0.&&kerb<-.6&&abs(nearEnd-15.)<3.5&&pixel<1.4){
+            float exits=crossing.x<crossing.y?mod(turns,8.):floor(turns*.125);
+            white=max(white,laneArrow(incoming,nearEnd-15.,lane,lanes,exits,pixel));
+          }
           tar*=1.-.14*stripe(wear-.88,.32,pixel)-.21*stripe(kerb+.27,.2,pixel);
           gutter=stripe(kerb+.45,.35,pixel)*openRoad;
           if(fidelityTier>1.5&&pixel<1.&&id>=0.){
@@ -423,10 +632,33 @@ export function createStreets(parent,city,uniforms,common,buildings){
                 abs(kerb+1.7+seed)-.53)+.12*(grit.g-.5);
               float repair=(1.-smoothstep(-pixel,pixel,cut))*openRoad*resolved;
               tar*=1.-repair*(.13+.25*stain.r)-.41*stripe(cut,.066,pixel)*openRoad*resolved;
+              // Cast iron covers occupy a subset of the repaired trenches.
+              // Keep lifting slots and the diamond tread off the paint.
+              if(seed>.42&&kind<1.5&&nearEnd>19.&&pixel<.46){
+                vec2 lid=vec2(kerb+1.7+seed,mod(slot,53.)-27.);
+                float radius=length(lid);
+                if(radius<.72){
+                  vec2 mesh=abs(mod(vec2(lid.x+lid.y,lid.x-lid.y),.121)-.0605);
+                  float ridges=stripe(min(mesh.x,mesh.y),.015,pixel);
+                  float ring=stripe(radius-.32,.028,pixel);
+                  float key=stripe(abs(lid.x)-.22,.045,pixel)*stripe(lid.y,.063,pixel);
+                  vec3 iron=vec3(.063,.065,.066)*(.69+.58*ridges+.94*ring-.59*key);
+                  tar=mix(tar,iron,stripe(radius,.39,pixel)*(1.-smoothstep(.08,.46,pixel)));
+                }
+              }
             }
           }
           tar=mix(tar,vec3(.78,.48,.10),centre*enamel*openRoad);
           tar=mix(tar,vec3(.66,.65,.59),white*enamel);
+          // Raised reflectors sit in the gaps in the dashed lines.
+          // The amber pair follows the double yellow down the avenue.
+          if(halfRoad>=7.&&id>=0.&&pixel<.65){
+            float bead=stripe(mod(s,10.)-5.,.105,pixel)*openRoad*(1.-smoothstep(.16,.65,pixel));
+            float amber=stripe(a-.36,.074,pixel)*step(10.,halfRoad);
+            float lens=max(amber,divider)*bead;
+            tar=mix(tar,mix(vec3(.72,.72,.68),vec3(.84,.42,.055),amber),lens);
+            glow+=.25*night*lens;
+          }
           paint=id<0.?stone:tar;
           paint+=.10*stripe(kerb-.17,.18,pixel);
           // Warmer pools on side streets. Vary spacing, side, brightness
@@ -440,7 +672,7 @@ export function createStreets(parent,city,uniforms,common,buildings){
           float dist=length(gap);
           // Road coordinates stay in metres round bends. Share the light
           // spacing with the pole sockets and the adjacent gutter inlets.
-          if(pixel<1.&&abs(kerb)<2.){
+          if(pixel<1.&&abs(kerb)<2.&&kind<1.5){
             float detail=1.-smoothstep(.22,1.,pixel);
             if(route.w>=0.){
               float inlet=max(abs(kerb+.28)-.235,abs(gap.y)-.54);
@@ -466,8 +698,16 @@ export function createStreets(parent,city,uniforms,common,buildings){
             float loopEdge=max(wear-.31*lane,abs(nearEnd-7.6)-1.65);
             paint*=1.-.63*stripe(loopEdge,.042,pixel)*(1.-smoothstep(.18,.45,pixel));
           }
+          if(kind>.5){
+            // A narrow pavement beside the houses. Farther out the
+            // kerb disappears beneath grass and gravel.
+            float edge=kerb+.66*(stain.r-.5)+.27*(grit.r-.5);
+            float verge=kind>1.5?smoothstep(-.63,1.78,edge):smoothstep(1.38,1.92,edge);
+            paint=mix(paint,lawn,verge);
+          }
           float power=smoothstep(.08,.38,bulb)*(halfRoad>9.?.68:.84);
-          glow=night*power*smoothstep(1.,5.,nearEnd)*(.23*exp(-.015*dist*dist)+
+          if(kind>1.5)power*=.16*smoothstep(.52,.78,bulb);
+          glow+=night*power*smoothstep(1.,5.,nearEnd)*(.23*exp(-.015*dist*dist)+
             .98*exp(-dist*dist/(2.+.3*pixel*pixel))/(1.+.11*pixel*pixel));
         }
         // Spall the painted surface down to aggregate at the torn edge.

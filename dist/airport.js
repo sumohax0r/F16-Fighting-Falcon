@@ -303,7 +303,9 @@ function ramp() {
   const standZ=[-682,-590,-497,-405,-314,-220,-128,115,207,299,391,483,575,667,759,851,943,1035];
   // Access roads, parking and taxi network.
   rect(467,0,11,2800,'#676762');
-  for(const z of [-1220,-1000,-655,-72,365,1150]) rect(406,z,171,9,'#646464');
+  for(const z of [-1220,-1000,-655,-72,365]) rect(406,z,171,9,'#646464');
+  // The southern spur meets the access road at the eastern map edge.
+  rect(424.75,1150,208.5,9,'#646464');
   for(const [x,z,w,h] of aprons) {
     rect(x,z,w+4,h+4,'#78766b');
     rect(x,z,w,h,'#92908a');
@@ -768,6 +770,9 @@ void main(){
   float cavity=mix(.42,1.,smoothstep(-.44,1.54,p.y));
   vec3 coat=paint;
   float glass=0.;
+  // Resolve the relief at metre scale, then fade before a fixing head
+  // crosses a pixel. A row of fasteners costs no extra geometry or atlas.
+  float detail=surfaceTier>.5?1.-smoothstep(38.,138.,d):0.;
   if(kind==1.||kind==2.){
     float course=st.x*(kind==1.?3.66:1.68);
     float rib=seam(course,kind==1.?.134:.046);
@@ -778,6 +783,18 @@ void main(){
     shade*=1.-rib*.27+groove*.056-join*.14;
     shade*=.99+.35*(stain.r-.5)-.11*seam(st.x/6.3,.014);
     finish=.118;
+    if(detail>0.){
+      // Paired fasteners beside the lap, dark washers with zinc centres.
+      vec2 lap=vec2((fract(course*.5+.5)-.5)*2./(kind==1.?3.66:1.68),
+                    abs(fract(st.y/2.52+.5)-.5)*2.52-.094);
+      float w=clamp(fwidth(st.x)+fwidth(st.y),.003,.15);
+      float r=length(lap);
+      float head=(1.-smoothstep(.011,.017+w,r))*detail/(1.+w*12.);
+      float washer=(1.-smoothstep(.023,.032+w,r))*detail/(1.+w*9.);
+      shade*=1.-.52*washer+.83*head;
+      finish+=.17*head;
+      shade*=1.-.18*detail*join*(.51+stain.g);
+    }
     if(kind==1.){
       float edge=min(min(panel.x,1.-panel.x),min(panel.y,1.-panel.y));
       shade*=.83+.17*smoothstep(.0,.041,edge);
@@ -786,6 +803,13 @@ void main(){
     float seamX=seam(st.x/4.63,.012),seamY=seam(st.y/2.65,.019);
     shade*=.91+.31*(dust.r-.5)+.22*(stain.r-.5)-.22*max(seamX,seamY);
     coat=mix(coat,vec3(.096,.087,.078),.31*(1.-smoothstep(.06,2.6,p.y)));
+    if(!roof&&detail>0.){
+      vec2 tie=abs(fract(st/vec2(4.63,2.65)+.5)-.5)*vec2(4.63,2.65)-vec2(.38,.28);
+      float w=max(.002,fwidth(st.x)+fwidth(st.y));
+      float hole=1.-smoothstep(.027,.047+w,length(tie));
+      float lip=1.-smoothstep(.04,.071+w,length(tie));
+      shade*=1.+detail*(.17*lip-.79*hole)/(1.+w*15.);
+    }
     finish=.017;
   }else if(kind==4.||kind==13.){
     glass=1.;
@@ -793,6 +817,11 @@ void main(){
       float mullion=max(seam(st.x/2.55,.034),seam(st.y/1.85,.025));
       coat=mix(coat,vec3(.24,.276,.28),mullion);
       glass=1.-mullion;
+      if(detail>0.){
+        float seal=max(seam(st.x/2.55,.047),seam(st.y/1.85,.042));
+        coat*=1.-detail*max(0.,seal-mullion)*.81;
+        glass*=1.-detail*max(0.,seal-mullion);
+      }
     }
     finish=.36;
   }else if(kind==5.){
@@ -809,6 +838,12 @@ void main(){
   }else if(kind==9.){
     shade*=.38;
     finish=.025;
+  }else if(kind==11.){
+    // Staggered triangular panel joints on the curved weather enclosure.
+    vec2 tile=panel*vec2(24.,14.);
+    float flange=max(seam(tile.y,.008),max(seam(tile.x+.5*tile.y,.007),seam(tile.x-.5*tile.y,.007)));
+    shade*=.96+.08*panel.y-.23*flange;
+    finish=.14-.089*flange;
   }else if(kind==12.){
     shade*=.34+.58*seam(st.y*4.,.15);
     finish=.045;
@@ -860,7 +895,7 @@ function station(group, points, uniforms, damage, parts) {
   let target;
   const mark=(...args)=>{target=damage.add(...args)};
   const lights=(x,y,z,c,power,kind=0)=>points.push([x,y,z,c,power,kind,null,target]);
-  const body=[], detail=[], drums=[], globes=[], beams=[], fine=[], tapered=[];
+  const body=[], detail=[], drums=[], globes=[], beams=[], fine=[], tapered=[], fittings=[];
   const unit=new T.Object3D(),up=new T.Vector3(0,1,0),line=new T.Vector3();
   function part(batch,x,y,z,w,h,d,c,kind=0,rx=0,ry=0,rz=0) {
     unit.position.set(x,y,z);unit.scale.set(w,h,d);
@@ -870,16 +905,20 @@ function station(group, points, uniforms, damage, parts) {
   const slab=(...a)=>part(body,...a);
   const trim=(...a)=>part(detail,...a);
   const tiny=(...a)=>part(fine,...a);
+  // Shallow relief attached to a solid host. These fittings share its
+  // blast and replay clock without enlarging the flight contact surface.
+  const fit=(...a)=>part(fittings,...a);
   const drum=(x,y,z,r,h,c,k=5)=>part(drums,x,y,z,r,h,r,c,k);
   const pipe=(x,y,z,r,h,c,k=8,rx=0,ry=0,rz=0)=>part(beams,x,y,z,r,h,r,c,k,rx,ry,rz);
-  const ball=(x,y,z,r,c)=>part(globes,x,y,z,r,r,r,c);
-  function bar(a,b,width,color,kind=8,round=false){
+  const ball=(x,y,z,r,c)=>part(globes,x,y,z,r,r,r,c,11);
+  function bar(a,b,width,color,kind=8,round=false,batch=round?beams:fine){
     line.set(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
     unit.position.set((a[0]+b[0])*.5,(a[1]+b[1])*.5,(a[2]+b[2])*.5);
     unit.scale.set(width,line.length(),width);
     unit.quaternion.setFromUnitVectors(up,line.normalize());unit.updateMatrix();
-    (round?beams:fine).push([unit.matrix.clone(),color,kind,target]);
+    batch.push([unit.matrix.clone(),color,kind,target]);
   }
+  const brace=(a,b,w,c,k=8)=>bar(a,b,w,c,k,false,fittings);
   const dark=0x293338,zinc=0x9aa0a0,sand=0xb6ad98,grey=0x747c7e;
   const blue=0x253d49,white=0xdad9cf,red=0xb9432b,iron=0x555b5a;
   const yellow=0xe3a836,teal=0x435a61,rubber=0x242527;
@@ -893,7 +932,32 @@ function station(group, points, uniforms, damage, parts) {
       pipe(x,y+2.31,z+s*.22*d,.182*d,.16,iron);
       pipe(x,y+2.4,z+s*.22*d,.158*d,.1,dark);
       pipe(x,y+2.48,z+s*.22*d,.045*d,.15,zinc);
+      // Recessed impellers. The guard crosses both the hub and the
+      // blades, with its feet supported by the raised circular casing.
+      const center=z+s*.22*d;
+      for(let i=0;i<6;i++){
+        const a=i*Math.PI/3;
+        fit(x+.093*d*Math.sin(a),y+2.485,center+.093*d*Math.cos(a),.044*d,.043,.105*d,grey,8,0,a+.29);
+      }
+      for(let i=-3;i<=3;i++){
+        const u=.043*i;
+        fit(x+u*d,y+2.581,center,.034,.043,d*2*Math.sqrt(.178**2-u*u),iron,8);
+      }
+      for(const k of [-1,1]){
+        fit(x,y+2.61,center+k*.07*d,.335*d,.038,.034,zinc,8);
+        fit(x+k*.17*d,y+2.49,center,.047,.21,.062,iron,8);
+      }
+      const edge=z+s*(d/2+.033);
+      fit(x,y+1.26,edge,w*.85,1.29,.079,iron,12);
+      for(const k of [-1,1])
+        fit(x+k*w*.447,y+1.26,edge,.09,1.36,.16,zinc,8);
+      for(let i=0;i<8;i++)
+        fit(x,y+.72+.15*i,edge+s*.07,w*.83,.047,.14,grey,8,s*.38);
     }
+    fit(x+w*.5+.023,y+1.17,z,.079,1.23,d*.52,grey);
+    fit(x+w*.5+.08,y+1.17,z,.057,1.11,d*.48,zinc,8);
+    fit(x+w*.5+.135,y+1.26,z+d*.185,.075,.36,.067,iron);
+    fit(x+w*.5+.12,y+1.45,z-d*.06,.031,.25,.49,yellow,45);
   }
   function personnel(x,z,y=0){
     trim(x-.04,y+1.38,z,.12,2.76,1.56,0x292d2c,9);
@@ -902,6 +966,21 @@ function station(group, points, uniforms, damage, parts) {
     tiny(x-.254,y+1.16,z-.41,.11,.057,.33,zinc,8);
     tiny(x-.49,y+2.87,z,1.46,.16,2.36,zinc);
     tiny(x-.46,y+.12,z,1.35,.26,2.1,grey,3);
+    // Recessed vision panel, overhead closer, key cylinder and push pad.
+    fit(x-.22,y+2.34,z+.23,.114,.101,.59,iron,8);
+    fit(x-.235,y+1.01,z-.41,.092,.13,.091,iron,8);
+    fit(x-.21,y+.47,z,.049,.35,1.12,zinc,8);
+    for(const s of [-1,1]){
+      fit(x-.18,y+1.39,z+s*.68,.11,2.68,.113,zinc,8);
+      fit(x-.244,y+1.85+s*.414,z,.054,.052,.84,iron);
+      fit(x-.244,y+1.85,z+s*.399,.054,.79,.061,iron);
+      brace([x-.113,y+2.39,z+s*.82],[x-.84,y+2.81,z+s*.82],.053,grey);
+    }
+    for(const h of [.48,1.28,2.17])fit(x-.235,y+h,z+.61,.083,.19,.073,grey,8);
+    fit(x-.18,y+1.43,z-.919,.13,.381,.246,dark);
+    fit(x-.253,y+1.531,z-.919,.027,.061,.171,0x73ac75,10);
+    fit(x-.46,y+2.773,z,.18,.068,.87,white,10);
+    for(let i=-3;i<=3;i++)fit(x-.73,y+.26,z+i*.24,.61,.02,.097,iron);
   }
   function hangar(x,z,w,d,h,shade,open,index){
     mark(x,z,'hangar');
@@ -935,6 +1014,15 @@ function station(group, points, uniforms, damage, parts) {
           tiny(frame,h*.775,z+s*bay*.5,.26,.28,bay,iron);
           tiny(frame,.53,z+s*(bay-.32),.56,.66,.57,yellow,45);
           tiny(frame,h*.775-.21,z+s*bay*.6,.49,.16,2.6,0xbebca0,10);
+          // Exposed flange and diagonal web under the roof truss.
+          fit(frame,h*.716,z+s*bay*.5,.24,.089,bay,grey,8);
+          for(let k=0;k<7;k++){
+            const lo=h*.716,hi=h*.769;
+            brace([frame,k%2?hi:lo,z+s*bay*k/7],[frame,k%2?lo:hi,z+s*bay*(k+1)/7],.077,zinc);
+          }
+          fit(frame-.17,h*.387,z+s*(bay-.32),.091,h*.702,.437,zinc,8);
+          for(const y of [1.14,h*.688])
+            fit(frame-.223,y,z+s*(bay-.32),.055,.38,.46,iron,8);
         }
       }
       // Rear shelving, stocked bins, gantry and the safety cordon across
@@ -944,9 +1032,14 @@ function station(group, points, uniforms, damage, parts) {
       trim(face+6.1,beam,z,.59,.6,bay*2,0xc38d38);
       trim(face+6.1,beam-.32,z,.92,.16,bay*2,iron);
       tiny(face+6.1,beam-.65,trolley,1.18,.56,1.79,0x856632);
+      fit(face+5.761,beam,z,.151,.39,1.73,yellow,45);
+      fit(face+5.47,beam-.68,trolley,.161,.46,1.37,yellow,45);
       for(const s of [-1,1]){
         tiny(face+6.1,beam-1.95,trolley+s*.29,.06,2.12,.06,iron);
         tiny(face+6.1,beam-.36,z+s*(bay-.59),1.78,.29,.57,dark);
+        fit(face+5.827,beam-.73,z+s*(bay-.59),.354,.397,.37,grey);
+        fit(face+5.946,beam-1.91,trolley+s*.29,.034,2.07,.034,grey,8);
+        fit(face+5.89,beam-3.03,trolley+s*.47,.445,.69,.066,iron,8);
       }
       tiny(face+6.1,beam-3.03,trolley,.41,.65,.93,yellow,45);
       bar([face+6.1,beam-3.3,trolley],[face+6.1,beam-3.93,trolley+.11],.16,iron);
@@ -960,6 +1053,15 @@ function station(group, points, uniforms, damage, parts) {
           const height=bin>8?1.18:bin>5?.78:.56;
           tiny(face+13.2,y+.1+height*.5,v,2.36,height,bay*(bin>5?.167:.194),bin>8?0x665a47:0x585b52,9);
           tiny(face+11.99,y+height*.7,v,.12,.13,.75,0xa89153);
+          fit(face+12,y+.12+height,v,.121,.085,bay*.18,iron);
+          for(const side of [-1,1]){
+            fit(face+11.964,y+.1+height*.5,v+side*bay*.054,.114,height,.06,grey);
+            fit(face+11.84,y+.026,v+side*bay*.077,.13,.129,.32,0xc08032);
+            fit(face+11.891,y+.125+height*.5,v+side*bay*.054,.054,.117,.109,zinc,8);
+            if(j===3&&side===s)continue; // The end upright is in the side wall.
+            fit(face+11.809,y-.11,v+side*bay*.113,.163,.224,.262,iron,8);
+            fit(face+11.69,y-.109,v+side*bay*.113,.087,.078,.085,zinc,8);
+          }
         }
         tiny(face+11.86,2.25,v-s*bay*.116,.21,4.15,.17,0x696f69);
         if(j===3)tiny(face+11.86,2.25,v+s*bay*.116,.21,4.15,.17,0x696f69);
@@ -968,6 +1070,12 @@ function station(group, points, uniforms, damage, parts) {
         const v=z-bay+j*bay/3;
         pipe(face+.11,.95,v,.115,1.75,0xc78e30);
         tiny(face+.1,.215,v,.6,.21,.6,dark);
+        fit(face+.11,1.843,v,.243,.069,.243,iron);
+        for(const s of [-1,1]){
+          fit(face+.11,1.479,v+s*.129,.131,.278,.086,grey,8);
+          for(const k of [-1,1])if(Math.abs(v+k*.216-z)<bay)
+            fit(face+.1+s*.216,.338,v+k*.216,.069,.091,.069,zinc,8);
+        }
         if(j<6)tiny(face+.07,1.49,v+bay/6,.093,.23,bay*.331,yellow,45);
       }
     }
@@ -984,6 +1092,8 @@ function station(group, points, uniforms, damage, parts) {
       trim(x,1.37,cap-s*.21,w+.3,2.7,.31,0x6e716d,3);
       trim(x,h*.735,cap-s*.2,w-.95,1.68,.31,blue,13);
       tiny(x,h*.735-.92,cap-s*.12,w,.22,.41,0x808784);
+      fit(x,h+.187,cap+s*.304,w+1.93,.079,.094,zinc,8);
+      fit(x,h-.269,cap+s*.227,w+1.93,.108,.16,dark);
       for(let i=0;i<bays;i++){
         const q=face+pitch*(i+.5),len=depth*(index%2?.51:.37),width=bays===4?3.26:2.05;
         const y=h+.021*d;
@@ -998,12 +1108,27 @@ function station(group, points, uniforms, damage, parts) {
           }
         }
         tiny(q,h*.51,cap,.34,h-.26,.25,grey,8);
+        for(const k of [-1,1]){
+          fit(q+k*width*.423,y+.697,z+s*d*.25,.047,.047,len,iron,8,angle*s);
+          fit(q+k*pitch*.254,h*.735,cap,.109,1.818,.117,zinc,8);
+          fit(q+k*pitch*.31,h-.053,cap+s*.309,.144,.572,.109,zinc,8);
+          // Foot pads at the concrete plinth, clear of the gutter.
+          fit(q+k*.2,.674,cap+s*.074,.087,1.281,.151,iron,8);
+        }
+        fit(q,y+.69,z+s*d*.25,width+.23,.16,.182,zinc,8,angle*s);
+        fit(q,1.381,cap+s*.119,.54,.153,.171,iron,8);
+        fit(q,.233,cap+s*.171,.531,.273,.183,zinc,8);
       }
       for(const q of [face+1,x,rear-1]){
         tiny(q,h*.50,cap+s*.28,.29,h,.27,0x757c7a,8);
         tiny(q,1.12,cap+s*.28,.43,2.2,.46,iron);
         tiny(q,h-.41,cap+s*.23,.65,.58,.49,iron,8);
         for(const y of [2.32,h*.56,h-1.16])tiny(q,y,cap+s*.19,.42,.14,.57,zinc,8);
+        for(const y of [2.32,h*.56,h-1.16]){
+          for(const k of [-1,1])fit(q+k*.133,y,cap+s*.486,.081,.087,.096,iron,8);
+        }
+        fit(q,.323,cap+s*.541,.39,.299,.468,grey,8,s*.317);
+        fit(q,.211,cap+s*.75,.293,.174,.097,dark,0,s*.317);
       }
       // Corner buttress, inset service door, high-visibility sacrificial poles.
       trim(face+recess*.5,h*.5,z+s*(d*.46),recess+.06,h,d*.08,shade,1);
@@ -1021,6 +1146,25 @@ function station(group, points, uniforms, damage, parts) {
       trim(face-1.69,h*.945,lightZ,.84,.43,2.06,0x4b5050);
       tiny(face-1.73,h*.945+.24,lightZ,.88,.09,2.19,dark);
       trim(face-1.79,h*.921,lightZ,.82,.14,1.91,0xf3e9c7,10);
+      for(let j=-4;j<=4;j++)
+        fit(face-1.798,h*.921-.093,lightZ+j*.209,.842,.062,.037,iron,8);
+      for(const k of [-1,1]){
+        const corner=z+s*(span*.5+.411)+k*.278;
+        for(let j=0;j<7;j++){
+          const y=.461+j*(h*.732/6);
+          fit(face-.562,y,corner,.144,.234,.189,grey,8);
+          fit(face-.649,y,corner,.061,.088,.083,zinc,8);
+        }
+      }
+      // Recessed door motor controls at the apron end of each guide.
+      const controls=z+s*(span*.5+.791);
+      fit(face-.367,1.43,controls,.352,.917,.471,dark);
+      fit(face-.571,1.43,controls,.088,.866,.427,zinc,8);
+      for(let j=0;j<3;j++)
+        fit(face-.642,1.257+j*.21,controls,.069,.119,.119,[red,iron,0x61795d][j],6);
+      fit(face-.211,h*.45+.916,controls+s*.187,.093,h*.9-1.83,.117,grey,8);
+      for(const f of [.26,.49,.73,.887])
+        fit(face-.144,h*f,controls+s*.187,.272,.109,.194,zinc,8);
       lights(face-2.25,h*.911,lightZ,0xffeba4,1.2);
     }
     trim(x,crown+.29,z,w+2,.47,1.1,0x707778);
@@ -1057,6 +1201,31 @@ function station(group, points, uniforms, damage, parts) {
         tiny(q-.25,h*.731,runner,.29,.064*h,1.05,iron,8);
         tiny(q-.28,.45,runner,.28,.42,1.28,dark);
         tiny(q-.43,.47,runner,.06,.22,.72,zinc,8);
+        // Paired roller boxes, end plates and maintenance caps.
+        for(const k of [-1,1]){
+          const end=runner+k*.412;
+          fit(q-.443,h*.731,end,.14,.072*h,.11,zinc,8);
+          fit(q-.53,h*.731,end,.057,.121,.135,dark);
+          fit(q-.439,.464,runner+k*.523,.097,.484,.116,grey,8);
+          fit(q-.489,.468,runner+k*.238,.078,.106,.106,iron,8);
+        }
+        fit(q-.349,h*.749,runner,.466,.109,1.25,grey,8);
+        fit(q-.419,h*.731,runner,.114,.188,.39,grey,8);
+        fit(q-.266,h*.6,v+s*(bay*.5-.43),.099,h*.147,.097,zinc,8);
+        fit(q-.278,h*(.6+s*.063),v,.091,.114,bay-.78,grey,8);
+        // Bolted end stiles and sill scuff strips.
+        const stile=v+s*(bay*.5-.19);
+        for(const f of [.07,.262,.516,.68]){
+          fit(q-.319,h*f,stile,.064,.268,.305,grey,8);
+          for(const u of [-1,1])fit(q-.371,h*f+.076*u,stile,.055,.061,.064,zinc,8);
+        }
+      }
+      for(let j=-2;j<=2;j++)fit(q-.283,h*.6,v+j*(bay-.84)/6,.102,h*.127,.09,zinc,8);
+      fit(q-.23,.676,v,.12,.111,bay-.17,zinc,8);
+      fit(q-.26,h*.39,v,.085,.091,bay-.49,iron,8);
+      for(const k of [-.245,0,.245]){
+        fit(q-.204,h*.389,v+bay*k,.073,h*.25,.087,grey,8);
+        fit(q-.29,h*.39,v+bay*k,.076,.221,.221,zinc,8);
       }
       const lock=v-bay*.37;
       tiny(q-.29,1.425,lock,.12,1.19,.42,iron,8);
@@ -1065,6 +1234,12 @@ function station(group, points, uniforms, damage, parts) {
         tiny(q-.43,y,lock+.43,.21,.17,.15,dark);
       }
       tiny(q-.51,1.425,lock+.43,.12,.51,.12,yellow);
+      for(const side of [-1,1]){
+        fit(q-.363,1.425+side*.511,lock,.079,.079,.351,zinc,8);
+        fit(q-.31,1.425+side*.647,lock,.131,.179,.362,grey,8);
+      }
+      fit(q-.331,1.425,lock,.072,2.41,.099,dark);
+      fit(q-.341,2.75,lock,.11,.41,.761,yellow,45);
       if(i===0||i===5)tiny(q-.245,h*.375,v,.08,.88,1.67,white,34);
       if(open&&(i===1||i===4))tiny(q-.36,h*.383,v,.17,.93,bay-.65,yellow,45);
     }
@@ -1093,7 +1268,14 @@ function station(group, points, uniforms, damage, parts) {
     for(const s of [-1,1]){
       tiny(rear+.68,.77,dock+s*3.69,.39,1.48,.42,yellow,45);
       bar([rear+.31,4.53,dock+s*3.61],[rear+2.08,5.51,dock+s*3.61],.13,iron);
+      fit(rear+.354,2.677,dock+s*3.38,.167,5.371,.181,zinc,8);
+      fit(rear+.433,.691,dock+s*2.391,.193,.151,.541,iron,8);
+      for(let j=0;j<8;j++)
+        fit(rear+1.196,2.47+j*.191,utility+s*1.633,.158,.066,3.113,grey,8,0,0,-.26);
     }
+    fit(rear+.342,.191,dock,.152,.19,6.649,rubber);
+    fit(rear+1.536,5.43,dock,.471,.161,2.366,white,10);
+    for(let j=1;j<=9;j++)fit(rear+.322,.51*j,dock,.06,.049,6.547,iron,8);
     if(open||index%4===0){
       // Raised ridge ventilator. A projecting cap shades both louvre banks.
       const run=w*(open?.54:.31);
@@ -1241,6 +1423,7 @@ function station(group, points, uniforms, damage, parts) {
   // level and taller landside hall stay visible beyond the detail cutoff.
   {
     const [x,z,w,d,h]=terminal,face=x+w/2;
+    const clearOfGate=q=>gates.every(v=>Math.abs(v-q)>6.21);
     mark(x,z,'terminal');
     slab(x,h/2,z,w,h,d,0xa9aba5,3);
     slab(x,7.78,z,w+.52,6.96,d+.52,blue,13);
@@ -1250,6 +1433,28 @@ function station(group, points, uniforms, damage, parts) {
       const q=z+i*11.82;
       trim(face+.59,5.65,q,1.36,11.27,.8,zinc,8,0,0,-.12);
       tiny(face+1.2,11.2,q,4.85,.33,.34,white);
+      // Tapered column shoes and outriggers carry the projecting eaves.
+      if(clearOfGate(q)){
+        fit(face+.33,.39,q,1.19,.66,1.179,iron,8);
+        fit(face+.41,.758,q,1.21,.147,1.24,grey,8);
+      }
+      brace([face+1.49,8.48,q],[face+3.41,11.09,q],.222,teal);
+      for(const k of [-1,1]){
+        fit(face+.583,5.65,q+.409*k,1.489,11.27,.106,teal,8,0,0,-.12);
+        fit(face+2.03,10.773,q+.252*k,.453,.594,.122,iron,8);
+      }
+      if(i<9){
+        for(const k of [1,2,3,4]){
+          const v=q+11.82*k/5;
+          if(!clearOfGate(v))continue;
+          fit(face+.349,7.832,v,.213,6.78,.143,zinc,8);
+          fit(face+.47,8.432,v,.113,.238,.267,iron,8);
+        }
+        fit(face+.402,8.432,q+5.91,.268,.111,11.47,grey,8);
+        fit(face+3.47,11.267,q+5.91,.221,.236,11.83,white,8);
+        for(const y of [5.21,8.47,11.04])
+          fit(face+1.11,11.209,q+y,4.287,.094,.121,teal,8);
+      }
     }
     for(let i=-5;i<5;i++){
       const u=7.7*(i+.5),top=terminalRoof(u),a=Math.atan(-.006*u);
@@ -1257,6 +1462,13 @@ function station(group, points, uniforms, damage, parts) {
       const infill=terminalRoof(Math.abs(u)+3.85)-.2;
       if(infill>h)slab(x+u,(h+infill)/2,z,7.7,infill-h,d+.12,grey,1);
       trim(x+u,top,z,7.93,.68,d+3.35,i===0||i===-1?0x607b81:0xb8bdbb,2,0,0,a);
+      for(let j=-8;j<=8;j++)
+        fit(x+u,top+.38,z+12.57*j,7.91,.141,.101,grey,8,0,0,a);
+      if(Math.abs(u)>4){
+        for(const k of [-1,1]){
+          fit(x+u+k*3.671,top+.385+k*3.671*Math.tan(a),z,.156,.14,d+3.4,zinc,8);
+        }
+      }
       for(const k of [-1,1])trim(x+u,top-.24,z+k*(d/2+1.71),7.96,1.11,.44,white,8,0,0,a);
     }
     for(const k of [-1,1]){
@@ -1292,10 +1504,44 @@ function station(group, points, uniforms, damage, parts) {
       trim(-331,3.45,q,22.37,.45,4.7,iron,8,0,0,-.037);
       slab(-315,4.63,q,12.93,3.19,4.04,white,1,0,0,-.037);
       trim(-307.18,4.56,q,4.05,3.57,4.38,dark,12);
+      // Accordion folds, aircraft seal and reinforced floor threshold.
+      fit(-305.119,4.59,q,.094,3.102,3.523,rubber);
+      fit(-305.043,4.598,q,.086,2.916,2.484,iron,12);
+      fit(-304.937,3.139,q,.367,.162,3.41,yellow,45);
+      fit(-305.003,6.189,q,.261,.271,4.412,rubber);
+      fit(-319.43,1.057,q,.619,.471,3.128,iron,8);
+      fit(-319.43,2.872,q,1.496,.269,4.312,grey,8);
+      for(let j=0;j<11;j++){
+        const u=-307.429+j*.212;
+        fit(u,6.357,q,.089,.185,4.563,iron);
+        for(const k of [-1,1])fit(u,4.593,q+2.226*k,.084,3.602,.213,iron);
+      }
       for(const k of [-1,1]){
         tiny(-319.43,1.91,q+1.39*k,.43,3.16,.41,iron);
         pipe(-319.43,.71,q+1.39*k,.64,.59,rubber,7,Math.PI/2);
         tiny(-308.81,4.53,q+2.26*k,2.72,3.6,.42,grey);
+        fit(-305.04,4.56,q+2.036*k,.288,3.441,.278,rubber);
+        fit(-306.23,2.696,q+2.029*k,2.243,.176,.34,yellow,45);
+        fit(-319.43,1.772,q+k*1.387,.657,1.827,.642,grey,8);
+        fit(-319.43,.714,q+k*1.71,.691,.678,.142,zinc,8);
+        fit(-319.43,.714,q+k*1.79,.307,.293,.094,iron,8);
+        for(const s of [-1,1]){
+          brace([-319.43,1.22,q+k*1.389],[-319.43+1.34*s,2.981,q+k*1.389],.153,iron);
+          fit(-319.43+s*.413,2.709,q+k*1.391,.206,.285,.752,dark);
+        }
+        for(let j=0;j<10;j++){
+          const u=-338.42+j*1.963,y=5.55-(u+331)*.037;
+          fit(u,y,q+2.323*k,.112,1.659,.134,iron,8,0,0,-.037);
+          fit(u,y-1.79,q+k*2.389,.291,.547,.163,grey,8,0,0,-.037);
+        }
+        for(const y of [4.74,6.359])fit(-329.91,y-.04,q+k*2.341,19.42,.103,.19,white,8,0,0,-.037);
+        fit(-314.79,5.162,q+k*2.051,10.276,1.063,.093,blue,13,0,0,-.037);
+        for(let i=0;i<5;i++){
+          const u=-319.53+i*2.314;
+          fit(u,5.162-(u+314.79)*.037,q+k*2.114,.133,1.139,.145,zinc,8,0,0,-.037);
+        }
+        fit(-320.063,4.796,q+k*2.303,.277,3.587,.254,grey,8,0,0,-.037);
+        fit(-320.043,3.426,q+k*2.469,.404,.544,.123,yellow,45);
       }
       lights(-342,8.5,q+4.42,0xffe8bc,1.1);
     }
@@ -1315,6 +1561,9 @@ function station(group, points, uniforms, damage, parts) {
     for(let i=0;i<count;i++){
       const q=z+d*((i+.5)/count-.5);
       trim(x,h+.99,q,w*.78,.37,3.47,0x748287,4);
+      for(const s of [-1,1])fit(x,h+1.17,q+s*1.694,w*.78+.36,.23,.137,iron,8);
+      for(let j=-6;j<=6;j++)
+        fit(x+j*w*.065,h+1.206,q,.129,.144,3.633,zinc,8);
       for(const k of [-1,1]){
         const u=x+k*w/2;
         trim(u+.19*k,3.27,q,.57,6.46,10.23,dark);
@@ -1323,6 +1572,26 @@ function station(group, points, uniforms, damage, parts) {
         trim(u+k*2.49,6.59,q,5.33,.45,11.53,teal);
         if(k<0)trim(u-2,.55,q,4,1.08,10.37,grey,3);
         else for(const s of [-1,1])tiny(u+1.66,.86,q+s*5.42,.41,1.51,.41,yellow);
+        const foot=k<0?1.097:.152;
+        fit(u+.672*k,foot+.117,q,.148,.263,9.514,rubber);
+        fit(u+5.123*k,6.586,q,.188,.519,11.57,iron,8);
+        fit(u+4.181*k,6.333,q,.627,.142,2.943,white,10);
+        for(const s of [-1,1]){
+          const edge=q+s*4.924;
+          fit(u+.604*k,3.208,edge,.442,6.343,.274,grey,8);
+          fit(u+.766*k,2.13,edge,.212,.48,.342,yellow,45);
+          brace([u+.794*k,4.579,edge],[u+4.698*k,6.448,edge],.166,iron);
+          fit(u+2.714*k,6.253,edge,4.368,.211,.213,zinc,8);
+          fit(u+1.223*k,5.471,edge,.155,1.665,.183,grey,8);
+          fit(u+.681*k,foot+.686,q+s*3.621,.203,.173,.867,iron,8);
+          fit(u+.779*k,3.962+s*.621,q,.143,.11,9.033,zinc,8);
+          if(k<0){
+            fit(u-4.093,.608,q+s*3.79,.26,.744,.741,rubber);
+            fit(u-4.031,.818,q+s*2.79,.116,.221,.861,yellow,45);
+          }
+        }
+        for(let j=-2;j<=2;j++)fit(u+.808*k,3.97,q+1.479*j,.124,1.169,.12,iron,8);
+        for(let j=1;j<6;j++)fit(u+.629*k,foot+j*(3.27-foot)/6,q,.067,.057,9.523,grey,8);
       }
       if(i%2===0)lights(face+4.61,6.27,q,0xffd795,1.12);
     }
@@ -1331,8 +1600,28 @@ function station(group, points, uniforms, damage, parts) {
   for(const [i,[x,z]] of cargoStacks.entries())for(let k=0;k<6;k++){
     if(!k)mark(x,z,'cargo');
     const q=z+(k-2.5)*4.53;
-    trim(x,1.37,q,7.01,2.61,3.1,containerTints[(i+k)%5],1);
-    if((i+k)%3)trim(x,4.01,q,7.01,2.6,3.1,containerTints[(i+2*k)%5],1);
+    function container(y,h,tint){
+      trim(x,y,q,7.01,h,3.1,tint,1);
+      // Corner castings support the upper tier. Break the exposed end
+      // into two leaves with cam locks, hinges and an inspection plate.
+      fit(x+3.513,y,q,.047,h-.084,.086,rubber);
+      for(const s of [-1,1]){
+        fit(x+3.544,y,q+s*1.443,.102,h,.174,iron,8);
+        fit(x,y+.5*h-.088,q+s*1.537,7.01,.161,.084,grey,8);
+        for(const l of [-1,1]){
+          fit(x+3.55,y+l*(.5*h-.073),q+s*.77,.113,.137,1.503,grey,8);
+          fit(x+3.616,y+l*(.5*h-.116),q+s*1.393,.12,.201,.219,zinc,8);
+          fit(x+3.609,y+l*.724,q+s*1.342,.092,.152,.284,zinc,8);
+          const rod=q+s*(.738+.413*l);
+          fit(x+3.602,y,rod,.082,h-.193,.083,zinc,8);
+          fit(x+3.661,y-.391,rod-s*l*.137,.074,.092,.342,iron,8);
+          for(const u of [-1,1])fit(x+3.616,y+.902*u,rod,.137,.143,.171,iron,8);
+        }
+      }
+      fit(x+3.539,y+.553,q+.771,.053,.311,.517,white,46);
+    }
+    container(1.37,2.61,containerTints[(i+k)%5]);
+    if((i+k)%3)container(4.01,2.6,containerTints[(i+2*k)%5]);
   }
   {
     const [x,z,w,d,h]=fireStation;
@@ -1348,6 +1637,17 @@ function station(group, points, uniforms, damage, parts) {
       trim(-277.78,3.03,q,.24,5.64,10.14,white,2);
       trim(-277.61,3.81,q,.16,1.66,9.72,blue,13);
       trim(-277.54,.64,q,.34,.94,10.19,red);
+      fit(-277.629,6.224,q,.784,.378,10.976,dark);
+      fit(-277.428,6.396,q,.723,.171,3.91,zinc,8);
+      fit(-277.072,6.423,q,.196,.114,3.41,white,10);
+      for(const s of [-1,1]){
+        fit(-277.642,3.132,q+s*5.181,.349,6.097,.221,white);
+        fit(-277.511,1.053,q+s*5.184,.255,1.921,.383,yellow,45);
+        fit(-277.496,3.81+.861*s,q,.149,.091,9.761,iron,8);
+        fit(-277.375,.87,q+s*3.12,.127,.147,.819,zinc,8);
+      }
+      for(let j=-3;j<=3;j++)fit(-277.513,3.816,q+1.234*j,.146,1.689,.113,iron,8);
+      for(const y of [1.25,1.85,2.45,5.19,5.762])fit(-277.647,y,q,.057,.051,10.218,grey,8);
       lights(-277.49,6.45,q,0xffd591,1.25);
     }
     ac(x,h+.62,z-20,7,5);
@@ -1391,6 +1691,18 @@ function station(group, points, uniforms, damage, parts) {
     tiny(x-5.79,y,z,.1,1.29,.11,zinc,8);
     tiny(x,y-.75,z+6.29,2.34,.14,.39,zinc,8);
     tiny(x,y,z+6.31,.11,1.41,.1,zinc,8);
+    for(const s of [-1,1]){
+      fit(x-5.796,y,z+1.27*s,.151,1.411,.114,iron,8);
+      fit(x+1.04*s,y,z+6.299,.107,1.433,.124,iron,8);
+      fit(x-5.89,y-.862,z+.94*s,.23,.211,.14,grey);
+      fit(x+.83*s,y-.893,z+6.362,.14,.211,.196,grey);
+    }
+    fit(x-5.771,y+.734,z,.438,.134,2.843,zinc,8);
+    fit(x,y+.783,z+6.27,2.387,.136,.424,zinc,8);
+    if(i<6){
+      fit(x-5.858,y+.261,z,.08,.08,2.447,grey);
+      fit(x,y+.319,z+6.384,1.993,.08,.084,grey);
+    }
   }
   // Landward lift shaft, recessed vents and service risers. Vertical
   // ribs carry through to the thicker transfer floor above the stairs.
@@ -1436,6 +1748,20 @@ function station(group, points, uniforms, damage, parts) {
       const lip=Math.abs(i)===2.5?.55:0,offset=Math.sign(i)*lip*.5;
       trim(x+i*2.86+offset,44.34,z+s*9.74,2.86+lip,5.43,.23,blue,4,.22*s);
       trim(x+s*9.24,44.34,z+i*3.03+offset,.23,5.43,3.03+lip,blue,4,0,0,-.22*s);
+      // Individual glazing shoes and paired wiper arms hug the inclined
+      // glass. Their pivots sit on the lower transom above the catwalk.
+      const u=x+i*2.86,v=z+i*3.03;
+      fit(u,42.08,z+s*9.439,.41,.29,.227,dark,8,.22*s);
+      fit(x+s*8.929,42.08,v,.23,.29,.41,dark,8,0,0,-.22*s);
+      for(const k of [-1,1]){
+        const a=u+.047*k,b=v+.047*k;
+        brace([a,42.12,z+s*9.451],[a+.89,44.28,z+s*9.943],.046,iron);
+        brace([x+s*8.954,42.12,b],[x+s*9.443,44.28,b+.89],.046,iron);
+        fit(u+k*.83,46.692,z+s*10.45,.383,.227,.147,iron,8,.22*s);
+        fit(x+s*9.962,46.692,v+k*.83,.144,.227,.38,iron,8,0,0,-.22*s);
+      }
+      fit(u+.89,44.28,z+s*9.952,.078,2.109,.077,rubber,0,.22*s);
+      fit(x+s*9.449,44.28,v+.89,.078,2.109,.077,rubber,0,0,0,-.22*s);
     }
     for(const k of [-1,1]){
       tiny(x,44.34+k*2.36,z+s*(9.85+k*.53),17.45,.16,.32,teal,8,.22*s);
@@ -1446,6 +1772,23 @@ function station(group, points, uniforms, damage, parts) {
       tiny(x+s*9.29,44.31,z+i*3.03,.4,5.56,.24,zinc,8,0,0,-.22*s);
       tiny(x+s*11.21,42.21,z+i*3.87,.094,1.6,.094,zinc);
       tiny(x+i*3.74,42.21,z+s*11.69,.094,1.6,.094,zinc);
+      const u=x+i*3.74,v=z+i*3.87;
+      fit(x+s*11.21,41.627,v,.35,.126,.36,grey,8);
+      fit(u,41.627,z+s*11.69,.36,.126,.35,grey,8);
+      for(const y of [42.26,42.94]){
+        fit(x+s*11.21,y,v,.15,.169,.144,iron,8);
+        fit(u,y,z+s*11.69,.144,.169,.15,iron,8);
+      }
+      for(const k of [-1,1]){
+        fit(x+s*11.21,41.71,v+k*.118,.077,.081,.069,zinc,8);
+        fit(u+k*.118,41.71,z+s*11.69,.069,.081,.077,zinc,8);
+      }
+      if(Math.abs(i)<3){
+        brace([x+s*8.49,38.37,v],[x+s*10.861,40.56,v],.24,grey);
+        brace([u,38.37,z+s*9.01],[u,40.56,z+s*11.32],.24,grey);
+        fit(x+s*10.33,40.405,v,1.83,.189,.41,zinc,8);
+        fit(u,40.405,z+s*10.77,.41,.189,1.83,zinc,8);
+      }
     }
     for(const y of [42.26,42.94]){
       tiny(x+s*11.22,y,z,.1,.105,23.4,zinc);
@@ -1455,6 +1798,18 @@ function station(group, points, uniforms, damage, parts) {
     tiny(x+s*7,48.33,z+3,.52,.67,.52,zinc);
     tiny(x+s*6,50.38,z-5,.16,4.96,.16,white,8);
     tiny(x+s*6,48.33,z-5,.46,.65,.46,iron);
+    for(const y of [48.697,49.36,51.81]){
+      fit(x+s*7,y,z+3,.244,.14,.24,zinc,8);
+      fit(x+s*6,y,z-5,.237,.14,.226,grey,8);
+    }
+    fit(x+s*7,52.717,z+3,.149,.448,1.491,iron,8);
+    fit(x+s*6,52.186,z-5,.119,.097,1.041,grey,8);
+    for(const k of [-1,1]){
+      fit(x+s*7,52.71,z+3+k*.693,.147,1.163,.126,white,8);
+      fit(x+s*6,52.187,z-5+k*.447,.123,.891,.122,zinc,8);
+      brace([x+s*7,49.846,z+3],[x+s*7,48.026,z+3+k*1.171],.084,grey);
+      brace([x+s*6,49.681,z-5],[x+s*6,48.021,z-5+k*1.134],.079,iron);
+    }
     for(const k of [-1,1]){
       trim(x+s*9.88,48.12,z+k*10.31,.48,.45,.48,iron);
       tiny(x+s*9.88,48.42,z+k*10.31,.32,.24,.32,red);
@@ -1471,6 +1826,14 @@ function station(group, points, uniforms, damage, parts) {
   trim(x+5.96,48.36,z+7.4,2.4,.77,2.02,iron,8);
   tiny(x+5.96,48.8,z+7.4,2.56,.18,2.16,zinc,8);
   drum(x,49,z,4.6,2.7,grey);
+  // Bolted ring at the drive pedestal and radial gussets under the mount.
+  for(let i=0;i<24;i++){
+    const a=i*Math.PI/12,dx=Math.sin(a),dz=Math.cos(a);
+    fit(x+4.34*dx,50.397,z+4.34*dz,1.16,.101,.272,iron,8,0,a);
+    for(const k of [-1,1])
+      fit(x+4.34*dx+k*.287*dz,50.472,z+4.34*dz-k*.287*dx,.088,.091,.088,zinc,8,0,a);
+    if(i%2===0)brace([x+3.89*dx,50.38,z+3.89*dz],[x+1.57*dx,50.38,z+1.57*dz],.118,zinc);
+  }
   // Service ladder from the roof to the radar pedestal, with grab rails.
   for(const k of [-1,1]){
     tiny(x+k*.57,49.65,z+4.94,.12,3.52,.12,zinc,8);
@@ -1492,6 +1855,17 @@ function station(group, points, uniforms, damage, parts) {
     trim(u,57,v,1.266,1.7,.19,0xabb3af,15,0,-a);
     tiny(u,57,v-.133,.099,1.92,.17,iron,15,0,-a);
     for(const k of [-1,1])tiny(u,57+k*.85,v,1.31,.11,.34,teal,15,0,-a);
+    // Rear cross bracing and perforated reflector battens use the same
+    // rotating shader as the dish. A strike drops them with its frame.
+    const edge=(t,y,offset)=>[u+t*Math.cos(a)-offset*Math.sin(a),y,v+t*Math.sin(a)+offset*Math.cos(a)];
+    for(const s of [-1,1]){
+      brace(edge(.53*s,56.19,-.17),edge(-.51*s,57.81,-.17),.057,grey,15);
+      fit(...edge(.58*s,57,.123),.053,1.69,.065,zinc,15,0,-a);
+      for(const h of [56.25,57.75])
+        fit(...edge(.44*s,h,.121),.091,.091,.076,iron,15,0,-a);
+    }
+    for(let j=-3;j<=3;j++)
+      fit(...edge(0,57+j*.215,.107),1.179,.032,.047,grey,15,0,-a);
   }
   trim(x,56.04,z,8.12,.24,.64,iron,15);
   trim(x,57,z+2.32,3.78,.39,.31,white,15);
@@ -1523,6 +1897,29 @@ function station(group, points, uniforms, damage, parts) {
     // The roof walk runs through the manway to the ladder landing.
     const access=Math.atan2(3.68,18.1);
     trim(q,16.24,r,37.22,.2,1.57,zinc,8,0,-access);
+    // Raised tread bands and rolled lips on the radial catwalk. Keep a
+    // gap for the bolted manway in the middle of the roof.
+    const step=(u,y,v)=>[q+u*Math.cos(access)-v*Math.sin(access),y,r+u*Math.sin(access)+v*Math.cos(access)];
+    for(const s of [-1,1]){
+      for(let i=0;i<20;i++){
+        const run=s*(2.35+i*.842);
+        fit(...step(run,16.351,0),.126,.037,1.401,iron,8,0,-access);
+      }
+      for(const k of [-1,1]){
+        fit(...step(s*10.31,16.379,k*.749),16.78,.143,.073,grey,8,0,-access);
+        for(const u of [2.3,6.2,10.1,14,17.9])
+          fit(...step(s*u,16.436,k*.749),.218,.101,.109,iron,8,0,-access);
+      }
+    }
+    for(let i=0;i<16;i++){
+      const a=Math.PI*i/8,u=Math.sin(a),v=Math.cos(a);
+      fit(q+1.78*u,16.839,r+1.78*v,.71,.058,.286,grey,8,0,a);
+      fit(q+1.78*u,16.903,r+1.78*v,.126,.106,.123,zinc,8,0,a);
+    }
+    for(const s of [-1,1]){
+      fit(q+.79*s,17.003,r,.117,.116,.954,iron,8);
+      for(const k of [-1,1])fit(q+.79*s,16.91,r+k*.406,.113,.211,.116,iron,8);
+    }
     tiny(q-19.31,16.21,r-3.68,2.41,.29,1.9,iron,8);
     trim(q-21.18,1.05,r+9.87,3.07,.58,7.31,iron,3);
     trim(q-21.18,1.9,r+12.65,2.83,1.13,1.51,0x939388,1);
@@ -1543,6 +1940,25 @@ function station(group, points, uniforms, damage, parts) {
       tiny(px,2.79,r+7.34,.19,.7,.19,dark,8);
       pipe(px,3.13,r+7.34,.38,.09,red);
       for(const dz of [-1.7,5.86])tiny(px,1.43,r+dz,.57,1.48,.25,iron);
+      // Flanged joints at the shutoff, coded pipe bands and pressure
+      // indicator on the approach side of each isolation valve.
+      for(const dz of [1.27,5.16,9.36]){
+        fit(px,2.23,r+dz,.481,.48,.274,s>0?red:yellow,6);
+        for(const k of [-1,1])fit(px,2.23,r+dz+k*.146,.493,.491,.047,iron,8);
+      }
+      for(let i=0;i<8;i++){
+        const a=i*Math.PI/4,u=Math.sin(a),v=Math.cos(a);
+        fit(px+.303*u,2.23+.303*v,r+7.34,.097,.094,.67,zinc,8);
+        fit(px+.29*u,3.198,r+7.34+.29*v,.101,.069,.092,iron,8,0,a);
+      }
+      fit(px,2.633,r+4.13,.078,.46,.084,iron,8);
+      fit(px,2.921,r+4.13,.19,.391,.397,grey,8);
+      fit(px-.102,2.921,r+4.13,.039,.317,.319,white);
+      fit(px-.136,2.981,r+4.083,.031,.183,.038,dark,0,-.61);
+      for(const k of [-1,1]){
+        fit(px+.214*k,1.96,r+5.86,.085,.433,.157,zinc,8);
+          fit(px+.213*k,1.662,r+5.723,.079,.119,.154,dark);
+      }
     }
     for(let k=0;k<34;k++)tiny(q-19.5,1.63+k*.448,r-3.68,.115,.09,1.32,grey);
     // Leave a gate centred on the ladder rather than fencing the exit.
@@ -1550,6 +1966,19 @@ function station(group, points, uniforms, damage, parts) {
     for(let i=0;i<=20;i++){
       const a=1.5*Math.PI-access+.032+i*r0,u=q+18.46*Math.sin(a),v=r+18.46*Math.cos(a);
       tiny(u,16.72,v,.082,1.21,.082,iron);
+      fit(u,16.255,v,.312,.152,.271,grey,8,0,a);
+      fit(u,17.283,v,.143,.125,.145,zinc,8);
+      for(const k of [-1,1])
+        fit(u+k*.104*Math.cos(a),16.35,v-k*.104*Math.sin(a),.06,.087,.061,iron,8,0,a);
+      fit(u,16.689,v,.132,.134,.141,zinc,8);
+      const toe=[q+18.46*Math.sin(a+r0),16.249,r+18.46*Math.cos(a+r0)];
+      if(i<20)brace([u,16.249,v],toe,.157,iron);
+      // Perimeter wind girder, with a bolted clip above each roof strake.
+      if(i<20){
+        const half=a+.5*r0;
+        fit(q+19.097*Math.sin(half),15.571,r+19.097*Math.cos(half),6.02,.16,.483,grey,8,0,half);
+        fit(q+19.148*Math.sin(half),15.362,r+19.148*Math.cos(half),.32,.522,.413,zinc,8,0,half);
+      }
       if(i<20)for(const y of [16.68,17.27])bar([u,y,v],[q+18.46*Math.sin(a+r0),y,r+18.46*Math.cos(a+r0)],.094,iron);
     }
     for(let j=0;j<7;j++){
@@ -1581,10 +2010,22 @@ function station(group, points, uniforms, damage, parts) {
     const p=(radius,y)=>[-238+radius*dx,y,364+radius*dz];
     tiny(...p(11.94,26.32),.11,1.26,.11,iron);
     tiny(...p(11.76,26.86),4.24,.1,.1,zinc,8,0,turn);
+    fit(...p(11.76,26.29),4.24,.074,.092,grey,8,0,turn);
+    fit(...p(11.94,25.808),.364,.193,.291,iron,8,0,turn);
+    fit(...p(10.77,25.774),3.863,.076,.278,zinc,8,0,turn);
+    fit(...p(12.383,25.063),.132,1.249,.158,iron,8,0,turn);
+    for(const y of [24.612,25.49])fit(...p(12.472,y),.12,.129,.083,zinc,8,0,turn);
     if(i%2===0){
       trim(...p(6.29,16.42),2.05,12.85,.48,teal,1,0,turn);
       bar(p(6.2,19.11),p(11.21,24.49),.49,zinc);
       trim(...p(9.28,26.34),6.82,1.29,.32,iron,12,0,turn);
+      brace(p(6.44,22.186),p(9.731,22.955),.176,grey);
+      fit(...p(10.948,24.118),.919,.297,.874,iron,8,0,turn);
+      for(const y of [10.32,13.65,17.96]){
+        fit(...p(6.534,y),2.137,.103,.184,zinc,8,0,turn);
+        for(const s of [-1,1])
+          fit(-238+6.541*dx+.883*s*dz,y,364+6.541*dz-.883*s*dx,.099,.194,.296,grey,8,0,turn);
+      }
     }
   }
   mark(-192,407,'mast');
@@ -1604,7 +2045,25 @@ function station(group, points, uniforms, damage, parts) {
       bar(top,end,.145,c);
       bar(lo,end,.108,c);
       bar(chord(j,k+1),top,.108,c);
+      const a=k*2*Math.PI/3;
+      fit(...top,.303,.406,.31,c,6,0,a);
+      for(const y of [-.129,.129]){
+        fit(top[0]+.165*Math.sin(a),top[1]+y,top[2]+.165*Math.cos(a),.092,.094,.088,iron,8,0,a);
+      }
+      // Pairs of gusset plates capture the intersecting diagonal stays.
+      const opposite=chord(j,k+1),t=(1.48-.078*j)/(2.96-.078*(2*j+1));
+      const joint=opposite.map((v,i)=>v+(top[i]-v)*t);
+      fit(...joint,.234,.376,.193,c,6,0,a+Math.PI/3);
+      fit(...joint,.127,.131,.249,zinc,8,0,a+Math.PI/3);
     }
+    // Cable tray following the taper, carried on a bracket at each web.
+    const a=chord(j,0),b=chord(j+1,0);
+    for(const s of [-1,1])
+      brace([a[0]+s*.192,a[1],a[2]-.212],[b[0]+s*.192,b[1],b[2]-.212],.058,iron);
+    fit(b[0],b[1]-.214,b[2]-.108,.461,.091,.319,grey,8);
+    // Start above the concrete footing and stop short of the bracket.
+    for(let i=j===0?2:0;i<11;i++)
+      fit(a[0],a[1]+5*(i+.5)/12,a[2]-.212-.078*(i+.5)/12,.382,.048,.048,zinc,8);
   }
   for(const s of [-1,1]){
     const y=s>0?53.52:44.34;
@@ -1977,7 +2436,32 @@ function station(group, points, uniforms, damage, parts) {
       tiny(x+5.3,1.79,z+k*1.22,.13,.34,.49,0xffdeac,10);
       tiny(x+4.17,3.72,z+k*1.04,.63,.4,.58,0xff6c2d,10);
       tiny(x-.43,3.25,z+k*.75,3.54,.2,.13,zinc);
+      const side=z+k*1.562;
+      fit(x+3.33,2.335,side,3.34,.121,.141,red,6);
+      fit(x+3.38,1.119,side,2.367,.13,.29,zinc,8);
+      fit(x+4.574,2.717,side+.151*k,.164,.411,.186,iron,8);
+      fit(x+4.563,2.612,side+.071*k,.093,.083,.213,iron);
+      fit(x+2.16,1.847,side,.069,.35,.136,dark);
+      fit(x-5.224,1.675,z+1.183*k,.149,.462,.383,red,10);
+      for(const j of [-1,1])fit(x+3.346+j*1.476,2.791,side,.134,1.238,.136,red,6,0,0,.145);
+      for(let j=0;j<4;j++){
+        const bay=x-4.832+2.072*j;
+        fit(bay,2.122,side,.113,1.354,.114,iron,8);
+        if(j===3)break;
+        fit(bay+1.044,1.716,side,.582,.093,.122,iron);
+        fit(bay+1.02,2.858,side,1.87,.12,.153,white);
+      }
+      for(const j of [-3.67,-1.3,3.49]){
+        fit(x+j,1.674,side,1.842,.116,.21,iron,8);
+        fit(x+j,.86,side+.038*k,.633,.611,.171,grey,8);
+        fit(x+j,.86,side+.126*k,.349,.364,.092,dark);
+      }
     }
+    fit(x+5.272,1.708,z,.122,.839,1.527,dark,12);
+    fit(x+5.266,1.093,z,.336,.246,3.083,white,45);
+    fit(x+4.896,2.767,z,.111,1.148,.113,iron,8,0,0,.145);
+    fit(x-5.214,2.29,z,.093,.69,1.197,white,36);
+    for(let j=0;j<8;j++)fit(x-1.99+j*.443,3.242,z,.081,.093,1.523,iron,8);
     for(const j of [-3.67,-1.3,3.49])pipe(x+j,.86,z,.76,3.17,rubber,7,Math.PI/2);
     pipe(x+1,3.45,z,.38,.85,iron);
     tiny(x+2.17,3.84,z,2.54,.26,.27,zinc);
@@ -1991,7 +2475,18 @@ function station(group, points, uniforms, damage, parts) {
       for(const axle of [3.86,5.48])pipe(x+s*.992,.439,z+axle,.361,.293,rubber,7,0,0,Math.PI/2);
       tiny(x+s*.936,1.852,z+5.247,.091,1.031,.112,yellow,6);
       tiny(x+s*.747,1.01,z+6.081,.225,.198,.1,white,10);
+      fit(x+s*.936,1.852,z+3.679,.097,1.031,.114,yellow,6);
+      fit(x+s*1.053,1.029,z+4.562,.093,.426,.813,white,44);
+      fit(x+s*1.037,.413,z+4.678,.187,.11,.832,iron,8);
+      fit(x+s*1.073,1.963,z+5.152,.189,.237,.106,iron,8);
+      for(const axle of [3.86,5.48]){
+        fit(x+s*1.146,.439,z+axle,.111,.313,.313,zinc,8);
+        fit(x+s*1.207,.439,z+axle,.061,.161,.16,iron,8);
+      }
     }
+    fit(x,.96,z+6.089,.932,.62,.067,dark,12);
+    fit(x,.521,z+6.137,2.141,.191,.203,iron,8);
+    fit(x,2.578,z+4.39,.19,.226,.187,yellow,10);
     tiny(x,.56,z-.88,.16,.16,9.22,iron);
     for(let i=0;i<3;i++){
       const q=z+1.58-3.1*i;
@@ -2002,6 +2497,16 @@ function station(group, points, uniforms, damage, parts) {
         pipe(x,.38,q+.812*side,.31,2.153,rubber,7,0,0,Math.PI/2);
         tiny(x,.92+height,q+.673*side,1.94,.048,.088,yellow);
         for(const strap of [-1,1])tiny(x+side*.944,.875+height*.5,q+.673*strap,.046,height+.133,.088,yellow);
+        for(const end of [-1,1]){
+          fit(x+side*.971,.903+.5*height,q+1.247*end,.088,height+.167,.118,grey,8);
+          fit(x+side*.991,.967+height,q+1.247*end,.126,.139,.137,iron,8);
+          fit(x+side*1.091,.385,q+.812*end,.102,.29,.29,grey,8);
+          fit(x+side*1.142,.385,q+.812*end,.084,.131,.131,iron,8);
+          fit(x+side*.99,1.183,q+.673*end,.072,.217,.161,iron,8);
+          fit(x+side*1.034,1.173,q+.673*end,.045,.079,.094,zinc,8);
+        }
+        fit(x+side*.964,.943+height,q,.116,.09,2.579,zinc,8);
+        fit(x+side*1.034,.717,q,.105,.141,2.563,yellow,45);
       }
     }
   }
@@ -2012,7 +2517,19 @@ function station(group, points, uniforms, damage, parts) {
     trim(x,.72,z,4.53,.89,1.95,c,6);
     trim(x+.14,1.33,z,van?3.51:2.64,van?.75:.52,1.83,blue,4);
     tiny(x+.13,van?1.73:1.63,z,van?3.63:2.69,.13,1.91,c,6);
-    for(const k of [-1,1])tiny(x+1.45*k,.44,z,.69,.61,2.02,rubber);
+    fit(x+2.278,.694,z,.076,.36,.831,dark,12);
+    fit(x-2.274,.653,z,.091,.201,.519,white);
+    for(const k of [-1,1]){
+      tiny(x+1.45*k,.44,z,.69,.61,2.02,rubber);
+      fit(x+2.273,.832,z+k*.658,.101,.209,.434,0xc7ccbf);
+      fit(x-2.278,.824,z+k*.711,.102,.249,.361,0x8d3228);
+      fit(x-.178,1.349,z+k*.919,.157,van?.677:.474,.084,c,6);
+      fit(x+1.147,1.278,z+k*1.017,.245,.126,.263,c,6);
+      for(const j of [-1,1]){
+        fit(x+.144+j*(van?1.692:1.247),1.344,z+k*.89,.161,van?.71:.504,.154,c,6);
+        fit(x+j*1.45,.441,z+k*1.024,.324,.333,.083,grey,8);
+      }
+    }
   }
   for(const r of [-620,-521,-341,244,429,523,785,922,1008]){
     const q=314+rand()*7;
@@ -2119,14 +2636,14 @@ function station(group, points, uniforms, damage, parts) {
   // rolling through the overrun. Keep them out of the solid obstacle grid.
   const solidFineCount=fine.length;
   airfieldLights(group,uniforms,points,damage,fine);
-  function instance(name,geometry,items,mat){
+  function instance(name,geometry,items,mat,solidCount=items.length){
     const batch=new T.InstancedMesh(geometry,mat,items.length);
     batch.name=name;
     const color=new T.Color(),types=new Float32Array(items.length);
     for(let i=0;i<items.length;i++){
       const [matrix,tint,kind]=items[i];
       batch.setMatrixAt(i,matrix);
-      if(mat===material&&(items!==fine||i<solidFineCount))parts.add(geometry,matrix,batch,i);
+      if(mat===material&&i<solidCount)parts.add(geometry,matrix,batch,i);
       if(mat===material){
         batch.setColorAt(i,color.setHex(tint));
         types[i]=kind;
@@ -2143,18 +2660,75 @@ function station(group, points, uniforms, damage, parts) {
   instance('Fuel tanks',cylinder,drums,material);
   instance('Weather dome',new T.SphereGeometry(1,24,14),globes,material);
   const medium=instance('Siding',box(),detail,material);
-  const close=instance('Service equipment',box(),fine,material);
-  const tubes=instance('Pipes and vehicles',new T.CylinderGeometry(1,1,1,12),beams,material);
+  // Keep long members and runway lamps visible across the field. Split
+  // sub-metre hardware by apron and northing, keeping a whole vehicle or
+  // building together even if its footprint straddles a cell boundary.
+  const cells=new Map(),local=[];
+  function cell(item){
+    const [x,z]=item[3].shapes[0];
+    const key=Math.round(z/190)*3+(x<0?0:x<240?1:2);
+    if(!cells.has(key))cells.set(key,{boxes:[],tubes:[],relief:[]});
+    return cells.get(key);
+  }
+  const equipment=[],pipes=[];
+  for(const [i,item] of fine.entries()){
+    item[4]=i;
+    if(i>=solidFineCount||!item[3]||item[2]===10||item[3].kind==='sign'){equipment.push(item);continue}
+    const e=item[0].elements;
+    const a=Math.hypot(e[0],e[1],e[2]),b=Math.hypot(e[4],e[5],e[6]),c=Math.hypot(e[8],e[9],e[10]);
+    const small=Math.max(a,b,c)<4&&((a>.75)+(b>.75)+(c>.75)<2);
+    (small?cell(item).boxes:equipment).push(item);
+  }
+  for(const [i,item] of beams.entries()){
+    item[4]=i;
+    const e=item[0].elements;
+    const small=item[3]&&Math.hypot(e[0],e[1],e[2])<.37&&Math.hypot(e[4],e[5],e[6])<1.43;
+    (small?cell(item).tubes:pipes).push(item);
+  }
+  for(const [i,item] of fittings.entries()){
+    item[4]=fine.length+i;
+    cell(item).relief.push(item);
+  }
+  // An extra submission for a handful of isolated couplings costs more
+  // than drawing them with the long pipes.
+  for(const {tubes} of cells.values())if(tubes.length<24){
+    pipes.push(...tubes);
+    tubes.length=0;
+  }
+  const pipeGeometry=()=>new T.CylinderGeometry(1,1,1,12);
+  const close=instance('Service equipment',box(),equipment,material,equipment.length-(fine.length-solidFineCount));
+  const tubes=instance('Pipes and vehicles',pipeGeometry(),pipes,material);
+  for(const {boxes,tubes,relief} of cells.values()){
+    // The closest detail is a suffix. Adjust the draw count without
+    // rewriting buffers or losing hidden parts during a replay seek.
+    function district(name,geometry,items,count){
+      const mesh=instance(name,geometry,items,material,count);
+      mesh.computeBoundingBox();
+      mesh.boundingBox.expandByScalar(8);
+      mesh.boundingBox.min.y=0;
+      mesh.boundingBox.getBoundingSphere(mesh.boundingSphere);
+      local.push({mesh,count,full:items.length});
+    }
+    if(boxes.length||relief.length)district('Apron fittings',box(),boxes.concat(relief),boxes.length);
+    if(tubes.length)district('Apron couplings',pipeGeometry(),tubes,tubes.length);
+  }
   const cones=instance('Cones',new T.CylinderGeometry(.123,1,1,8),tapered,material);
   const shadowA=instance('Roof shadow',base,body,shadows);
   const shadowB=instance('Tank shadow',cylinder,drums,shadows);
   const reach=[.77,.87,1,1.12,1.24];
-  return (d,tier)=>{
+  const eye=new T.Vector3(),reliefReach=[0,72,98,119,135];
+  return (d,tier,camera)=>{
     const range=reach[tier];
     close.visible=cones.visible=d<2490*range;
     tubes.visible=d<3280*range;
     medium.visible=d<6300*range;
     shadowA.visible=shadowB.visible=d<7600*range;
+    eye.subVectors(camera.position,group.position);
+    for(const {mesh,count,full} of local){
+      const distance=mesh.boundingBox.distanceToPoint(eye);
+      mesh.count=distance<reliefReach[tier]?full:count;
+      mesh.visible=mesh.count>0&&distance<310*range;
+    }
   };
 }
 
@@ -2496,7 +3070,7 @@ export function createAirport(scene,noiseTexture) {
       group.visible=d<16000;
       if (!group.visible)return;
       climate.update(time,weather,tier,f);
-      detail(d,tier);
+      detail(d,tier,camera);
       uniforms.night.value=weather.night||0;
       for(const k of ['sun','sunlight','ambient','haze','fog','gold','storm'])uniforms[k].value=weather[k];
       uniforms.clock.value=time;

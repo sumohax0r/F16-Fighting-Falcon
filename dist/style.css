@@ -177,6 +177,10 @@ kbd,.key{display:inline-block;font:500 .83rem Mono,monospace;min-width:28px;text
 #notice{top:16%;padding:8px 15px;font:600 1.2rem Cond,sans-serif;letter-spacing:.045em;text-transform:uppercase}
 #coach{bottom:4.5vh;display:flex;align-items:center;justify-content:center;gap:21px;padding:12px 18px;white-space:nowrap;font-size:.95rem;background:#081625ad;backdrop-filter:blur(10px)}
 #coach span{display:flex;align-items:center;gap:6px}
+#notice:has(.weaponOptions){pointer-events:none;min-width:0;max-width:94vw;width:max-content;padding:5px 5px 7px;background:#061721ee;color:#e3f1fa;font:600 clamp(13px,1.04vw,17px) Cond,sans-serif;letter-spacing:.055em;clip-path:polygon(8px 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%,0 8px)}
+.weaponOptions{display:flex;gap:3px;margin-bottom:5px;letter-spacing:.035em}
+.weaponOptions span{flex:1;min-width:0;white-space:nowrap;background:#bed8ef17;color:#d2deea;padding:4px clamp(6px,1vw,16px);font-size:1.1em;border-bottom:2px solid #b9dbff40}
+.weaponOptions [aria-current]{background:#a2ffc0;color:#061721;border-color:#fff;text-shadow:none}
 #coach:empty,#notice:empty{display:none}
 #deckGuide{position:absolute;left:50%;top:67%;transform:translate(-50%,-50%);padding:8px 14px;border-radius:3px;background:#071827e8;color:#fff;font:600 clamp(13px,1.2vw,19px)/1.2 Cond,sans-serif;letter-spacing:.05em;text-align:center;text-transform:uppercase;pointer-events:none}
 #deckGuide progress{display:block;width:100%;height:4px;margin:7px auto 0;background:#ffffff40;accent-color:#98f1bf;border:0;appearance:none}
@@ -254,7 +258,7 @@ kbd,.key{display:inline-block;font:500 .83rem Mono,monospace;min-width:28px;text
 #shade.chartMode #panel #close{grid-area:1/3;min-height:40px;margin:8px max(var(--chart-pad),env(safe-area-inset-right)) 8px 0}
 #chartInfo{grid-area:1/2;display:flex;align-items:center;justify-content:center;gap:2vw;white-space:nowrap;
   font:500 clamp(12px,1.08vw,18px)/1.2 Mono,monospace;color:#d5e4ee}
-#chartInfo strong{font-weight:500;color:#ffca61}
+#chartInfo strong{font-weight:500;color:#ffca61;overflow:hidden;text-overflow:ellipsis}
 #chartViewport{position:relative;grid-area:2/1/3/-1;overflow:hidden;background:#112f42;min-height:0}
 #chart{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none;outline:none}
 #chart.panning{cursor:grabbing}
@@ -264,35 +268,47 @@ kbd,.key{display:inline-block;font:500 .83rem Mono,monospace;min-width:28px;text
 #chartTools button+button{border-top:1px solid #afcbd84a}
 #chartTools .icon{width:21px;height:21px}
 #chartTools button:hover,#chartTools button:focus-visible{background:#244558;color:var(--wp)}
+#chartTools button[aria-pressed=true]{background:#143b4f;color:var(--wp)}
 #chartBar{grid-area:3/1/4/-1;display:flex;align-items:center;gap:clamp(9px,1vw,18px);border-top:1px solid var(--line);
   padding:10px max(var(--chart-pad),env(safe-area-inset-right)) 10px max(var(--chart-pad),env(safe-area-inset-left))}
 #chartBar>.icon,#chartStatus.active{color:var(--wp)}
 #chartStatus{flex:1;font:500 clamp(15px,1.22vw,21px)/1.25 Barlow,sans-serif;color:#dbe8ee}
 #chartStatus.active{font:500 clamp(13px,1.12vw,19px)/1.35 Mono,monospace}
 #chartStatus small{font:inherit;color:#cadde5;margin-left:1.6em}
+#chartStatus:not(.active){display:flex;align-items:center;font:600 clamp(14px,1.16vw,20px)/1.12 Cond,sans-serif;
+  text-transform:uppercase;letter-spacing:.045em}
+#chartStatus>span{display:inline-flex;align-items:center;gap:.42em;padding-inline:.88em}
+#chartStatus>span:first-child{padding-left:0}
+#chartStatus>span+span{border-left:1px solid var(--line)}
+#chartStatus kbd+kbd{margin-left:-.24em}
 #chartBar button{height:42px;padding:0 1.05em;gap:.31em;text-transform:uppercase;white-space:nowrap;
   font:600 clamp(16px,1.28vw,22px)/1 Cond,sans-serif;letter-spacing:.055em}
 #chartBar button .icon{width:1em;height:1em}
 @media(max-width:980px){
-  #chartInfo span:last-child,#chartStatus small{display:none}
+  #chartInfo span:last-child,#chartStatus small,#chartStatus>span:nth-child(n+4){display:none}
 }
 @media(max-width:730px){
   .chartMode #panelHeading{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(100%)}
   #chartInfo{grid-area:1/1/2/3;justify-content:start;padding-left:max(10px,env(safe-area-inset-left))}
   #chartBar button{padding:0 .65em}
   #chartBar button span,#chartBar>.icon{display:none}
+  #chartStatus>span:nth-child(n+3){display:none}
 }
 @media(max-width:550px){
   #chartInfo span:first-child,#chartBar button .icon{display:none}
   #chartBar button{font-size:15px;padding:0 .48em}
   #chartStatus{font-size:14px}
+  #chartStatus>span:nth-child(n+2),#chartClear kbd{display:none}
 }
 @media(max-height:500px){
   #shade.chartMode #panel #close{margin-block:3px}
   #chartBar{padding-block:4px}
   #chartTools button{height:40px;width:42px}
 }
-@media(max-height:360px){#chartTools{grid-template-columns:1fr 1fr}}
+@media(max-height:360px){
+  #chartTools{grid-template-columns:1fr 1fr}
+  #chartTools button:last-child{grid-column:1/-1;width:auto}
+}
 @media(max-width:500px){.sortie{gap:11px;padding:14px 10px}.sortie em{display:none}.row{gap:8px}#content{font-size:15px}}
 @media(min-width:590px) and (max-aspect-ratio:9/10){
   .art{background-size:auto 69%;background-position:58% top}

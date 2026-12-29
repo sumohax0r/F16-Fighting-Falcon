@@ -5,8 +5,10 @@ import {track} from './analytics.js';
 import {createLobby} from './lobby.js';
 import {matchOptions,canManage} from './match-menu.js';
 import {installEscape} from './escape.js';
+import {flightTools} from './flight-tools.js';
 import {installPadMenu,standardPad} from './pad-menu.js';
 import {flightBindings,shortcuts,shortcutKeys} from './inputs.js';
+import {controlGuide,devices} from './control-guide.js';
 import {fullscreenControl} from './fullscreen.js';
 import {configure,presets,presetName,capacity,loadBand} from './payload.js';
 import {targetType,targetTypes,strikeSelector,weatherStrip,departure} from './free-setup.js';
@@ -18,7 +20,7 @@ import {watchDownloads,preparing,report} from './assets.js';
 import {icon} from './icons.js';
 import {careerHeader,sortieBadge,briefingReward,settleSortie} from './commendations.js';
 import {difficultyNames,difficultyTier} from './difficulty.js';
-import {bindSorties,missionSteps,firstMove,prepareTakeoff} from './briefing.js';
+import {bindSorties,missionSteps,firstMove,briefingActions,prepareTakeoff} from './briefing.js';
 import {mountLiveries} from './liveries.js';
 import {createStory,storySelection,storyChapter,completeStory,storyNext,storyCheckpoint} from './story.js';
 import {missions,locations} from './missions.js';
@@ -30,7 +32,7 @@ import {FT,NM} from './flight.js';
 const $=id=>document.getElementById(id),sound=createSound();
 const coarse=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
 const motion=matchMedia('(prefers-reduced-motion: reduce)');
-const settings={theme:0,menuSound:0,...motionBlurPreference({},motion.matches),loadout:configure(),enemies:false,difficulty:1,targets:false,autoQuality:true,stats:false,nativeResolution:true,flightLimit:0,adaptiveScenery:true,adaptiveClouds:true,touch:coarse,location:0,weather:0,volume:.30,musicVolume:.10,lobbyMusic:true,flightMusic:true,mute:false,assist:false,invert:true,radio:true,shake:true,quality:coarse?0:1,view:0,hints:true,records:{}};
+const settings={theme:0,menuSound:0,...motionBlurPreference({},motion.matches),loadout:configure(),enemies:false,wingman:false,difficulty:1,targets:false,autoQuality:true,stats:false,nativeResolution:true,flightLimit:0,adaptiveScenery:true,adaptiveClouds:true,touch:coarse,location:0,weather:0,volume:.30,musicVolume:.10,lobbyMusic:true,flightMusic:true,mute:false,assist:false,invert:true,radio:true,shake:true,quality:coarse?0:1,view:0,hints:true,records:{}};
 settings.radioVolume=1;
 settings.readability=0;
 const storage='f16-fighting-falcon-v1',storyId='ninth-channel';
@@ -230,7 +232,9 @@ const fullscreen=fullscreenControl($('expand'),sheet=>{
   }else if(active)engine.toast('Full screen unavailable');
   else modal('Full screen','<p>This browser restricts full screen. Use your browser’s full screen command to expand the game.</p>');
 });
+const tools=flightTools(settings,select);
 function goBack(){
+  if(tools.close(true))return;
   if(!historyPanel.hidden){releaseNotes(false,true);return}
   if(lobby.dismissChat())return;
   if($('resetKit')?.open){$('keepKit').click();return}
@@ -257,6 +261,7 @@ document.addEventListener('fullscreenchange',()=>{
   $('expand').setAttribute('aria-label',$('expand').title=document.fullscreenElement?'Exit full screen':'Full screen');
 });
 function modal(title,html,back=null){
+  tools.close();
   if($('warningGuide'))sound.audition();
   if(!dialog)lastFocus=document.activeElement;
   mixer(false);releaseNotes(false);
@@ -328,7 +333,7 @@ const desc={
 // Only authored setting keys and bounded choices leave this module. Volume is
 // grouped in tens of percent and recorded on change, never while dragging.
 function settingChanged(key){
-  if(!Object.hasOwn(desc,key)&&!['enemies','targets','targetType','location'].includes(key))return;
+  if(!Object.hasOwn(desc,key)&&!['enemies','wingman','targets','targetType','location'].includes(key))return;
   const option=key==='targetType'?Object.keys(targetTypes).indexOf(settings.targetType):key==='quality'?(settings.autoQuality?-1:settings.fidelity):
     key==='volume'||key==='musicVolume'||key==='radioVolume'?Math.round(settings[key]*10):Number(settings[key]);
   if(Number.isInteger(option)&&option>=-1&&option<=Math.max(10,locations.length-1)){
@@ -373,7 +378,7 @@ function preferences(tab='Graphics',device=standardPad()?'Gamepad':settings.touc
       toggle('assist','Bank assist')+toggle('shake','Camera vibration')+toggle('hints','Control hints')+
       row('readability','HUD and captions',options('readability',['Standard','High contrast','Large + contrast']))+
       '<div id="captionSample" aria-label="Caption preview"><b>Mercy</b> Falcon, join on my wing.</div>',
-    Controls:()=>toggle('invert','Invert pitch')+toggle('touch','On-screen controls')+controlGuide(device),
+    Controls:()=>toggle('invert','Invert pitch')+toggle('touch','On-screen controls')+controlGuide(device,settings),
     Audio:()=>row('volume','Master volume','<input id="s-volume" type="range" min="0" max="100" value="'+vol+'" data-set="volume"><output id="soundLevel" for="s-volume">'+vol+'%</output>')+toggle('mute','Mute sound')+
       row('musicVolume','Music volume','<input id="s-musicVolume" type="range" min="0" max="100" value="'+Math.round(settings.musicVolume*100)+'" data-set="musicVolume"><output id="musicLevel" for="s-musicVolume">'+Math.round(settings.musicVolume*100)+'%</output>')+
       toggle('lobbyMusic','Lobby music')+toggle('flightMusic','In-flight music')+
@@ -448,7 +453,9 @@ $('content').addEventListener('input',e=>{
   if(k==='view'&&active)engine?.view(settings.view);
   if(k==='invert'&&$('guide')){
     const device=$('guide').querySelector('[aria-pressed=true]').dataset.tab;
-    $('guide').outerHTML=controlGuide(device);
+    const open=Array.from($('guide').querySelectorAll('details'),section=>section.open);
+    $('guide').outerHTML=controlGuide(device,settings);
+    $('guide').querySelectorAll('details').forEach((section,i)=>section.open=open[i]);
   }
   if(k==='location')startingPoint();
   if(dialog==='Free Flight')freeSummary();
@@ -471,42 +478,37 @@ $('content').addEventListener('change',e=>{
   if(key!=='mute')select();
   settingChanged(key);
 });
-const controls={
-  Keyboard:[['Pitch up / down','↑','↓'],['Bank left / right','←','→'],['Throttle up / down','W','S'],['Rudder left / right','A','D'],['Eject while airborne','Hold E · 1.25 s'],['Afterburner','Hold Shift'],['Airbrake / wheel brakes','Hold B'],['Line up when stopped on carrier','Hold B · 1.5 s'],['Level and recover','Hold Ctrl'],['Freefall · Dive / slow','↑','↓'],['Spread out / chute brake','Hold Shift'],['Skip recovery','Hold X · 1.25 s'],['Landing gear','G'],['Change view','C'],['Free look','Hold L + mouse'],['Fire or record · Hold to follow a weapon','Space'],['Select weapon','Q'],['Toggle strike camera','X'],['Map / HUD','M','H'],['Track or switch targets offline','T'],['Multiplayer chat','T'],['Switch multiplayer target','Y'],['Free Flight · Reload after 5 s','R'],['Drop fuel tanks','J'],['Tanker / base / clear','N'],['Stats for nerds','~'],['Flight menu / full screen','Esc','F']],
-  'Mouse & touch':[['Pitch and bank','Hold left + drag'],['Free look','Hold right + drag'],['Mission action','Arm / Fire / Record'],['Weapon / strike camera','Tap weapon'],['Eject · Release to cancel','Hold Eject · 1.25 s'],['Free Flight · Reload after 5 s','Reload'],['Phone motion control','Phone tilt'],['Recalibrate','Center'],['Tanker / base / clear','Tap fuel'],['Adjust throttle','Scroll'],['Touch steering','Joystick'],['Touch throttle','+','−'],['Touch afterburner','A/B'],['Touch brakes','BRAKE'],['Line up when stopped on carrier','Hold BRAKE · 1.5 s'],['Touch recovery','LEVEL'],['Parachute airbrake','Hold Airbrake'],['Skip recovery','Hold to skip / cut · 1.25 s']],
-  Gamepad:[['Menu · Move / adjust','D-pad ↕','← →'],['Confirm / back','A','B'],['Pitch and bank','Left stick'],['Weapon / strike camera','D-pad ←'],['Eject · Release to cancel','LB + RB · 1.25 s'],['Look around','Right stick'],['Throttle up / down','D-pad ↑','D-pad ↓'],['Rudder','LB','RB'],['Afterburner','RT'],['Brakes','LT'],['Line up when stopped on carrier','Hold LT · 1.5 s'],['Parachute airbrake','Hold LT'],['Skip recovery','Hold B · 1.25 s'],['Landing gear','B'],['Level and recover','Hold A'],['Change view','Y'],['Map','X'],['Switch target','R3'],['Free Flight · Reload','D-pad →'],['Drop tanks','L3'],['Mission action','View'],['Flight menu','Start']]
-};
 function controlPanel(tab){preferences('Controls',tab)}
 function refreshBindings(key){
-  const list=$('options'),top=list.scrollTop;
-  $('guide').outerHTML=controlGuide('Keyboard');
-  list.scrollTop=top;
+  const used=Object.values(settings.bindings);
+  for(const select of $('guide').querySelectorAll('[data-shortcut]')){
+    select.value=settings.bindings[select.dataset.shortcut];
+    for(const option of select.options)option.disabled=!option.selected&&used.includes(option.value);
+  }
   $(key?'key-'+key:'resetKeys').focus({preventScroll:true});
-}
-function controlGuide(tab){
-  const keys=controls[tab].map(pair=>pair[0]==='Pitch up / down'&&settings.invert?[pair[0],'↓','↑']:pair);
-  const shortcut=(name,k)=>{
-    if(tab!=='Keyboard'||!shortcuts.includes(k))return '<kbd>'+k+'</kbd>';
-    const used=Object.values(settings.bindings);
-    return '<select id="key-'+k+'" data-shortcut="'+k+'" aria-label="'+name+' shortcut">'+
-      shortcutKeys.map(value=>'<option '+(settings.bindings[k]===value?'selected':used.includes(value)?'disabled':'')+'>'+value+'</option>').join('')+'</select>';
-  };
-  return '<section id="guide"><div class="tabs">'+Object.keys(controls).map(t=>'<button data-tab="'+t+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('')+'</div>'+
-    (tab==='Keyboard'?'<div class="row"><span>Flight shortcuts</span><button id="resetKeys">Reset keys</button></div>':'')+
-    keys.map(([name,...keys])=>'<div class="row"><span>'+name+'</span><div class="keys">'+keys.map(k=>shortcut(name,k)).join('')+'</div></div>').join('')+
-    '<p>'+(tab==='Gamepad'?'Pull back to climb, even with Invert pitch off. Hold both bumpers to eject in flight.':tab==='Mouse & touch'?('Hold the left button. Drag '+(settings.invert?'down':'up')+' to climb or sideways to bank. Return to the starting point or release to center the stick. Hold Ctrl to level. Hold L or the right mouse button and drag to look around. Keep the pointer at either side to turn continuously. Release to recenter. Turn your phone sideways and tap Phone tilt while holding it comfortably. Tap Center to recalibrate or Joystick to switch back. Lower an edge to bank or tip the top toward you to climb. Hold the eye button and drag to look around.'):('In supported fullscreen browsers tap Esc to go back or hold it to exit. Use A and D for rudder. Hold L and drag to either edge to keep looking around. Release to recenter. '+(settings.invert?'Press ↓ to climb.':'Press ↑ to climb.')))+' Bank to turn. Add a little pitch up to tighten the turn.</p></section>';
 }
 function freeSummary(){
   for(const key of ['enemies','targets']){
     const detail=$(key+'Detail');
     detail.hidden=!settings[key];
-    detail.querySelector('select').disabled=detail.hidden;
+    for(const field of detail.querySelectorAll('select,input'))field.disabled=detail.hidden;
     $('s-'+key).setAttribute('aria-controls',detail.id);
   }
   $('skyName').textContent=fronts[settings.weather].name;
   const plan=departure(settings);
+  if(locations[settings.location]?.tanker&&!plan.missingBombs&&!plan.missingMissiles)
+    plan.help='Steer toward the diamond. Keep the white speed marker in the green band, then release the controls.';
   $('manifest').textContent=plan.manifest;
-  $('freeHelp').textContent=plan.help;
+  const help=$('freeHelp');
+  help.replaceChildren();
+  for(const part of plan.help.split(/\b(Space|[A-Z0-9])\b/)){
+    if(!settings.touch&&/^(Space|[A-Z0-9])$/.test(part)){
+      const key=document.createElement('kbd');key.textContent=part;help.append(key);
+    }else help.append(part);
+  }
+  if(plan.caution){
+    const note=document.createElement('strong');note.textContent=plan.caution;help.append(note);
+  }
   $('freeDeparture').classList.toggle('missingStores',plan.missingBombs||plan.missingMissiles);
 }
 function freeFlight(){
@@ -515,7 +517,7 @@ function freeFlight(){
     row('location','Start',options('location',locations.map(l=>l.name)))+
     weatherStrip(fronts,settings.weather,icon)+
     toggle('enemies','Enemy aircraft')+
-    '<div class="freeDetail" id="enemiesDetail">'+difficultyRow()+'</div>'+
+    '<div class="freeDetail" id="enemiesDetail">'+difficultyRow()+toggle('wingman','Second enemy fighter')+'</div>'+
     toggle('targets','Strike targets')+
     '<div class="freeDetail" id="targetsDetail">'+row('targetType','Target type',strikeSelector(settings.targetType))+'</div></div>'+
     '<div id="freeDeparture"><div aria-live="polite"><div id="manifest"></div><p id="freeHelp"></p></div>'+
@@ -544,7 +546,7 @@ function loadout(backTo=null,id=0){
         '<div class="bayModel"><b>F-16C</b><span id="customKit" hidden>'+(fixed?'Mission':'Custom')+'</span></div>'+
         '<dl id="kitSpec" aria-live="polite" aria-atomic="true"></dl>'+
         '<div id="presets" role="group" aria-label="Loadout presets">'+names.map(name=>'<button data-preset="'+name+'">'+name+'</button>').join('')+'</div>'+
-        '<div class="kitNote"><span>'+fittingNote(id,choices)+'</span><button id="undoFit" hidden>Undo</button></div>'+
+        '<div class="kitNote"><span id="fitNote"></span><button id="undoFit" hidden>Undo</button></div>'+
         '<small>'+icon('orbit')+'Drag to rotate</small>'+
       '</div>'+
       '<div class="storeDeck" id="storeDeck"></div>'+
@@ -583,6 +585,7 @@ function loadout(backTo=null,id=0){
     for(const item of $('presets').querySelectorAll('button'))item.setAttribute('aria-pressed',String(item.dataset.preset===name));
     $('customKit').hidden=!fixed&&name!=='Custom';
     if(redraw){
+      $('fitNote').textContent=fittingNote(id,choices,settings.loadout);
       const {level,mass,maximum}=loadBand(kit);
       $('kitSpec').innerHTML='<dt>Fuel</dt><dd>'+kg.toLocaleString('en-US')+' kg</dd>'+
         '<dt>Load</dt><dd class="fitWeight" data-band="'+level+'"><b>'+level+'</b> '+mass.toLocaleString('en-US')+' kg'+
@@ -610,7 +613,10 @@ function loadout(backTo=null,id=0){
     const detail=deck.querySelector('.storeDetail');
     if(!detail)return;
     const b=e?.target.closest('[data-option]')||deck.querySelector('[aria-pressed=true]');
-    if(b)detail.textContent=b.getAttribute('aria-description');
+    if(b){
+      detail.dataset.store=b.dataset.option;
+      detail.textContent=b.getAttribute('aria-description');
+    }
   }
   deck.addEventListener('focusin',previewStore);
   deck.onpointerover=previewStore;
@@ -759,11 +765,12 @@ function briefing(id){
   const m=missions[id];
   const plan=configure(settings.loadout,id);
   const chapter=storyMode?storyChapter(id):null;
+  const gamepad=!!standardPad();
   const summary=m.facts.map(([label,value])=>'<div>'+label+'<strong>'+value+'</strong></div>').join('');
   modal(m.name,wingmark+
     '<div class="sortieBrief"><div class="briefCopy"><div class="eyebrow">'+(chapter?'The Ninth Channel · '+chapter.number:'Single sortie')+' &nbsp; / &nbsp; '+m.mode+'</div>'+
-    '<h3>'+m.name+'</h3><p class="flightLesson">'+firstMove(id,m,settings,!!standardPad())+'</p><p class="story">'+m.story+'</p><div class="flightFacts">'+summary+'</div>'+
-    missionSteps(id,m,plan)+briefingReward(id,settings)+
+    '<h3>'+m.name+'</h3><p class="flightLesson">'+firstMove(id,m,settings,gamepad,true)+'</p><p class="story">'+m.story+'</p><div class="flightFacts">'+summary+'</div>'+
+    missionSteps(id,m,plan,text=>briefingActions(text,settings.touch,gamepad))+briefingReward(id,settings)+
     '<p class="best" id="missionBest" hidden></p></div><div class="briefSetup">'+
     row('weather','Weather',options('weather',fronts.map(w=>w.name)))+
     difficultyRow('Difficulty')+
@@ -806,7 +813,7 @@ function activity(){
   updates.show({online,flight:!patchScreen&&(online||loading||active&&!finished),result:patchScreen||finished});
   presence.setMode(lobby.net.room?'multi':active&&!finished?'single':'menu',active&&!finished&&!dialog&&!loading);
 }
-const lobby=createLobby({updates,modal,hide,activity,matchState,notify:()=>sound.play('roomReady'),launch:net=>launch(0,net),returnToMenu:()=>menu(true)});
+const lobby=createLobby({settings,updates,modal,hide,activity,matchState,notify:()=>sound.play('roomReady'),launch:net=>launch(0,net),returnToMenu:()=>menu(true)});
 // Keep the draft in memory across Back and network failures. These unnamed
 // fields have no form action or submit event for automatic form tracking.
 const draft={title:'',description:'',pending:false,error:'',sent:false};
@@ -990,7 +997,7 @@ function resume(){
   if(!active||finished)return;
   hide();sound.start();if(!inMatch())engine.resume();
 }
-function showMap(){
+function showMap(source){
   if(!active||finished||loading)return;
   if(dialog==='Navigation map'){back();return}
   if(!inMatch())engine.pause();
@@ -999,13 +1006,14 @@ function showMap(){
     '<div id="chartInfo"><span></span><strong></strong><span></span></div>'+
     '<div id="chartViewport"><canvas id="chart" tabindex="0" aria-label="Navigation chart. Click to place a waypoint, drag to pan, or use arrows to pan and Enter to mark the center."></canvas>'+
     '<nav id="chartTools" aria-label="Map controls">'+tool('in','Zoom in (+)','+')+tool('out','Zoom out (−)','−')+
-    tool('aircraft','Center on aircraft',icon('flight'))+tool('fit','Fit route (Home)',icon('expand'))+'</nav></div>'+
+    tool('aircraft','Center on aircraft',icon('flight'))+tool('fit','Fit route (Home)',icon('expand'))+
+    tool('overview','World map (End)',icon('map'))+'</nav></div>'+
     '<div id="chartBar">'+icon('pin')+'<div id="chartStatus" role="status"></div>'+
     '<button id="chartClear" data-chart="clear" aria-label="Clear waypoint" hidden>Clear</button>'+
     '<button class="primary" data-go="back" aria-label="Resume flight">'+icon('play')+'Resume <span>flight</span></button></div>',
     resume);
   $('shade').className='chartMode';
-  closeChart=engine.map($('chart'));
+  closeChart=engine.map($('chart'),source==='keyboard'?'keyboard':source?.pointerType);
   track('map_open',{mission_id:currentId});
 }
 function timeKey(id,tier=settings.difficulty){
@@ -1091,6 +1099,8 @@ async function launch(id,net=null){
   if(id!==0&&!available(id))return;
   if(loading||!net&&requireNewBuild())return;
   select();sound.play('silence');
+  // A retry or direct chapter launch can bypass the briefing.
+  if(id&&!net)sound.prepareRadio(id);
   const g=++generation;
   loading=true;hide();currentId=id;finished=false;
   $('loading').hidden=false;$('loadTitle').textContent=$('loadStatus').textContent='';
@@ -1102,9 +1112,7 @@ async function launch(id,net=null){
     game.start(id,net,false,storyMode?settings.storyFlags:null);
     active=true;loading=!!id&&!net;score();activity();
     $('menu').hidden=true;$('flight').hidden=false;$('loading').hidden=true;
-    $('pause').title=net?'Match menu (Esc)':'Pause (Esc)';
-    $('pause').innerHTML=icon(net?'matchMenu':'pause');
-    $('pause').setAttribute('aria-label',net?'Match menu':'Pause');
+    tools.start(!!net);
     if(net)matchState(net.room);
     if(id&&!net){
       // Keep controls disabled and Escape bound to cancel until the staged
@@ -1191,15 +1199,15 @@ $('content').addEventListener('click',e=>{
   if(b.dataset.go==='back'){back();return}
   if(b.dataset.go!=='launch'&&b.dataset.go!=='restart')select();
   if(b.dataset.go==='kit')return dialog==='Free Flight'?loadout(freeFlight):loadout(()=>briefing(+b.dataset.mission),+b.dataset.mission);
-  if(['in','out','aircraft','fit','clear'].includes(b.dataset.chart)){
+  if(['in','out','aircraft','fit','overview','clear'].includes(b.dataset.chart)){
     track('map_action',{action:b.dataset.chart});
     return;
   }
   if(b.dataset.section)return preferences(b.dataset.section);
   if(b.dataset.tab){
-    const guide=['keyboard','mouse_touch','gamepad'][Object.keys(controls).indexOf(b.dataset.tab)];
+    const guide=['keyboard','mouse_touch','gamepad'][devices.indexOf(b.dataset.tab)];
     if(guide&&b.getAttribute('aria-pressed')!=='true')track('control_guide',{guide});
-    $('guide').outerHTML=controlGuide(b.dataset.tab);
+    $('guide').outerHTML=controlGuide(b.dataset.tab,settings);
     $('guide').querySelector('[aria-pressed=true]').focus({preventScroll:true});return;
   }
   const review=()=>{
@@ -1251,7 +1259,7 @@ window.addEventListener('keydown',e=>{
     if(!e.defaultPrevented&&!(CSS.supports('selector(select:open)')&&e.target.matches?.('select:open')))goBack();
   }else if(e.code==='KeyF'&&!dialog&&!e.ctrlKey&&!e.metaKey)fullscreen();
   else if(e.code==='KeyP'&&active){if(dialog==='Flight paused'||dialog==='Multiplayer'&&inMatch())resume();else pause()}
-  else if(e.code==='KeyM'&&active&&(!dialog||dialog==='Navigation map'))showMap();
+  else if(e.code==='KeyM'&&active&&(!dialog||dialog==='Navigation map'))showMap('keyboard');
   else if(e.code==='Enter'&&$('menu').classList.contains('live')&&!active&&!viewer&&!dialog&&!loading&&document.activeElement===document.body)freeFlight();
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause(false);score()});

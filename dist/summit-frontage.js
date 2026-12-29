@@ -1,8 +1,21 @@
 // Local +Z faces the street. Keep the long ridge and pitch in sync with
 // the roof used by the collision and damage queries.
-const slate=[0x344656,0x54606a,0x485551,0x353941,0x654441,0x506477];
-const render=[0xe3dbc8,0xd3c6ae,0xf0e6d3,0xb8b9ad,0xceaf91,0xc1cad0];
+import {finishes,roofBank,roofDeck,shopSign} from './frontage-materials.js';
+// Slate and charcoal tile, oxidised metal, then fired tile in the older
+// chalet districts. Flat roofs carry gravel or standing-seam zinc.
+const pitchCover=[
+  [0x344656,0x54606a,0x485551,0x353941,0x686a70,0x506477],
+  [0x465e59,0x567469,0x647872,0x38494b,0x7b8e89,0x8e9799],
+  [0x844c3a,0x915742,0x60413c,0x6a5148,0x764336,0x505251]
+];
+const render=[
+  [0xd4d4ca,0xd2c7ae,0xeae4d3,0xb8b9ad,0xbbaa91,0xc1cad0],
+  [0xafb9b4,0xadb6bd,0xdedbd0,0x909c99,0xb1b09f,0xd1cdc6],
+  [0xe6d6c0,0xdfc195,0xb79677,0xcca685,0xe4d0ad,0xf0e4d0]
+];
+const sheet=[0x748082,0x626b70,0x918e84,0x474e57,0x9fa39f,0x6a736f];
 const timber=[0x603e31,0x774936,0x543c33,0x8b5839];
+const enamel=[0x95382a,0x365957,0x365273,0x753639];
 const iron=0x30363d,stone=0x928b80,zinc=0xa9b3b4;
 const sides=[-1,1];
 
@@ -22,8 +35,10 @@ export function summitFrontage(layer,b,lot,city){
       w:(rise?depth:width)/2,d:(rise?width:depth)/2,bottom:base,eaves:base+height,rise});
   }
   const code=glassId*4+design+1,k=(glassId*137+design*47)%59;
-  const roof=slate[k%6],wood=timber[design],paint=render[(k*5+design)%6];
   const home=h<13,pitched=home&&k%5!==0;
+  const {key,wall,cover}=finishes(b,city);
+  const roof=(pitched?pitchCover[cover]:sheet)[(key>>>9)%6];
+  const wood=timber[design],paint=render[wall][(key>>>18)%6];
   const hand=k%2?1:-1;
   const lodge=home&&h>7&&design!==0;
   const split=lodge?3.8:h;
@@ -41,9 +56,18 @@ export function summitFrontage(layer,b,lot,city){
   function panel(color,a,b,low,high,v,type=0){
     layer.face(color,[P(a,low,v),P(b,low,v),P(b,high,v),P(a,high,v)],type);
   }
-  panel(0x425664,u-door+.1,u+door-.1,.34,2.68,d+.24,code);
+  panel(0x425664,u-door+.1,u+door-.1,.34,2.68,d+.24,-4);
   panel(zinc,u-.055,u+.055,.32,2.69,d+.27);
   panel(iron,u-door,u+door,2.07,2.2,d+.28);
+  if(!home)shopSign(layer,P,hand*(w-.47),3.04,d,1,enamel[(key>>>16)%4],key);
+  const stain=(key&1)?0xdda85c:0xe4d3b0;
+  for(const s of sides){
+    panel(stain,u+s*.16-.04,u+s*.16+.04,.92,1.44,d+.3);
+    if(!home){
+      panel(iron,u+s*1.02-.058,u+s*1.02+.058,.34,2.67,d+.28);
+      panel(wood,u+s*1.65-.56,u+s*1.65+.56,.34,.76,d+.27,-2);
+    }
+  }
   box(u,2.83,d+.79,bay,.29,2.12,wood,0,roof);
   for(const s of sides){
     const post=u+s*(bay/2-.34);
@@ -51,12 +75,23 @@ export function summitFrontage(layer,b,lot,city){
     const A=(offset,y)=>P(post-s*offset,y,d+1.48);
     face(wood,A(0,1.96),A(.87,2.83),A(.58,2.83),A(0,2.25));
     panel(iron,post-.155,post+.155,0,.44,d+1.65);
+    panel(stain,post-.155,post+.155,2.28,2.39,d+1.65);
+    panel(wood,post-.25,post+.25,2.65,2.83,d+1.66);
   }
   const rail=home||design===2?wood:stone;
   for(let y=3.8;y<h-.5;y+=3.8){
     const outer=d+1.53;
     face(iron,P(u-bay/2,y,d),P(u+bay/2,y,d),P(u+bay/2,y,outer),P(u-bay/2,y,outer));
     panel(rail,u-bay/2,u+bay/2,y-.18,y+.74,outer,rail===wood?-2:-1);
+    if(y===3.8&&(key&8)){
+      // Inlaid lozenges on the lowest gallery sit between the uprights.
+      const n=Math.max(2,Math.round(bay/2.14));
+      for(let i=0;i<n;i++){
+        const x=u+bay*((i+.5)/n-.5);
+        face(stain,P(x-.41,y+.27,outer+.035),P(x,y+.58,outer+.035),
+          P(x+.41,y+.27,outer+.035),P(x,y-.04,outer+.035));
+      }
+    }
     face(zinc,P(u-bay/2,y+.74,outer-.12),P(u+bay/2,y+.74,outer-.12),
       P(u+bay/2,y+.74,outer+.06),P(u-bay/2,y+.74,outer+.06));
     for(const s of sides){
@@ -68,22 +103,18 @@ export function summitFrontage(layer,b,lot,city){
   if(pitched){
     const rise=b.rise=Math.min(d*.56,4.6);
     const W=w+.69,D=d+.86,peak=h+rise,slope=rise/d;
-    const rim=peak-D*slope;
+    const rim=peak-D*slope,coverCode=design===2?-7:cover===2?-8:-9;
+    roofBank(layer,P,b,key,hand,peak,slope);
     for(const s of sides){
       face(wood,P(s*w,h,-d),P(s*w,h,d),P(s*w,peak,0));
       box(s*w,h,0,.21,rise-.06,.31,iron);
       const drip=D-.14,heel=rim+.14*slope;
-      layer.face(roof,[P(-W,heel,s*drip),P(W,heel,s*drip),P(W,peak,0),P(-W,peak,0)],design===2?0:-1);
+      layer.face(roof,[P(-W,heel,s*drip),P(W,heel,s*drip),P(W,peak,0),P(-W,peak,0)],coverCode);
       // Folded zinc gutter behind the drip edge.
       face(zinc,P(-W,heel,s*drip),P(W,heel,s*drip),P(W,rim,s*D),P(-W,rim,s*D));
       face(wood,P(-W,rim,s*D),P(W,rim,s*D),P(W,rim-.3,s*D),P(-W,rim-.3,s*D));
       for(const end of sides)face(wood,P(W*end,rim,s*D),P(W*end,peak,0),
         P(W*end,peak-.26,0),P(W*end,rim-.26,s*D));
-      if(design===2)for(let j=-3;j<=3;j++){
-        const seam=j*W/4;
-        face(iron,P(seam,rim+.035,s*D),P(seam+.09,rim+.035,s*D),
-          P(seam+.09,peak+.035,0),P(seam,peak+.035,0));
-      }
       // Snow fences sit below the dormers on both slopes.
       const y=rim+slope*.51;
       face(zinc,P(-w,y,s*(D-.51)),P(w,y,s*(D-.51)),P(w,y+.22,s*(D-.51)),P(-w,y+.22,s*(D-.51)));
@@ -114,7 +145,15 @@ export function summitFrontage(layer,b,lot,city){
       face(wood,P(a-half,edge,front),P(a+half,edge,front),P(a,tip,front));
       const pane=half*.62,v=front+.04;
       capVolume(a,low,(front+d*.12)/2,2*half,edge-low,front-d*.12,tip-edge);
-      panel(0x476071,a-pane,a+pane,low+.14,edge-.1,v,code);
+      panel(0x476071,a-pane,a+pane,low+.14,edge-.1,v,-4);
+      panel(stain,a-pane-.14,a+pane+.14,edge-.13,edge+.01,v+.03);
+      if(lodge){
+        panel(0x342d28,a-.49,a+.49,edge+.12,edge+(tip-edge)*.68,v,-1);
+        for(const s of sides){
+          face(stain,P(a+s*half,edge,v),P(a+s*half*.86,edge,v),
+            P(a,tip-.18,v),P(a,tip,v));
+        }
+      }
       face(zinc,P(a-pane-.1,low+.14,front),P(a+pane+.1,low+.14,front),
         P(a+pane+.1,low+.08,v+.16),P(a-pane-.1,low+.08,v+.16));
       face(wood,P(a-.065,low+.1,v+.03),P(a+.065,low+.1,v+.03),
@@ -126,7 +165,7 @@ export function summitFrontage(layer,b,lot,city){
         face(wood,P(q,edge,front+.22),P(a,tip,front+.22),
           P(a,tip-.14,front+.22),P(q,edge-.14,front+.22));
         face(wood,P(q,low,front),P(q,edge,front),P(q,edge,d*.47));
-        face(roof,P(q,edge,front+.22),P(a,tip,front+.22),P(a,tip,d*.12),P(q,edge,d*.47));
+        layer.face(roof,[P(q,edge,front+.22),P(q,edge,d*.47),P(a,tip,d*.12),P(a,tip,front+.22)],coverCode);
       }
     }
     return;
@@ -140,15 +179,25 @@ export function summitFrontage(layer,b,lot,city){
   capVolume(spine,h,d-.46,w*.32,1.16,2.08);
   if(!home){
     box(spine,.42,d+.61,.92,h-.84,.18,0x374953,code);
+    // Split the stairwell glass at its half-landings.
+    for(let y=1.9;y<h-.5;y+=3.8)
+      panel(zinc,spine-.54,spine+.54,y-.09,y+.09,d+.73);
     for(const s of sides){
       const end=s*w;
       box(end,0,-d*.38,1.17,h+.22,d*.65,design%2?wood:stone,0,zinc);
     }
   }
   const center=hand*w*.17,span=w*(design===0?.8:1.27);
-  box(center,h,-d*.17,span,1.21,d*.83,wood,code,roof);
-  box(center,h+1.2,-d*.17,span+.56,.2,d*.83+.56,zinc,0,slate[(k+2)%6]);
+  const metal=(key>>>17)%3===0;
+  box(center,h,-d*.17,span,1.21,d*.83,metal?0x556969:wood,metal?-6:code,roof);
+  box(center,h+1.2,-d*.17,span+.56,.2,d*.83+.56,zinc,0,metal?0x62807c:sheet[(k+2)%6]);
   capVolume(center,h,-d*.17,span,1.4,d*.83);
+  // The stair enclosure is on the opposite hand. Retain a clear path
+  // around the penthouse and keep the shallow beds below the coping.
+  const terrace=(key>>>12)%7;
+  if(terrace<3)
+    roofDeck(layer,P,hand*w*.19,h,d*.61,w*1.1,d*.44,
+      terrace===0?'garden':terrace===1?'solar':'terrace',key);
   // Paired louvred exhausts with inset fan wells on the service roof.
   const unit=Math.min(1.6,span*.36);
   for(const s of sides){
@@ -157,6 +206,10 @@ export function summitFrontage(layer,b,lot,city){
     capVolume(a,h+1.4,v,unit,.54,unit);
     const r=unit*.39;
     face(iron,P(a-r,h+1.96,v-r),P(a+r,h+1.96,v-r),P(a+r,h+1.96,v+r),P(a-r,h+1.96,v+r));
+    for(const t of [-.54,0,.54]){
+      const bar=a+t*r;
+      face(zinc,P(bar-.05,h+1.99,v-r),P(bar+.05,h+1.99,v-r),P(bar+.05,h+1.99,v+r),P(bar-.05,h+1.99,v+r));
+    }
   }
   for(const s of sides){
     box(0,h,s*(d-.1),2*w,.42,.27,cap,0,zinc);

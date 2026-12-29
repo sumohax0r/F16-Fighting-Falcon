@@ -18,6 +18,47 @@ function scene(){
 const missile=(serial,age)=>({serial,age,time:2,hostile:true,start:p(0,500,-1500),
   pos:p(0,500,-1500+600*age),rot:new Quaternion(0,1,0,0)});
 
+test('Kestrel fittings follow apparent size and stay off the main camera on a distant lock',()=>{
+  const {m,draw,far,cam}=scene();
+  const foe=m.foe={pos:p(0,500,-25),gear:0,fuel:200,speed:200};
+  draw(0);
+  const jet=far.getObjectByName('Kestrel range drone');
+  const kit=jet.getObjectByName('Kestrel service panels and fittings');
+  const full=kit.geometry.drawRange.count;
+  assert.ok(kit.visible&&kit.layers.test(cam.layers));
+  assert.ok(full>2*jet.geometry.index.count);
+  foe.pos.z=-130;draw(.04);
+  const medium=kit.geometry.drawRange.count;
+  assert.ok(medium>0&&medium<full);
+  foe.pos.z=-600;draw(.08);
+  assert.ok(!kit.visible);
+  m.sensor=foe.pos.clone();draw(.12);
+  assert.ok(kit.visible&&!kit.layers.test(cam.layers)&&kit.layers.isEnabled(1));
+  assert.equal(kit.geometry.drawRange.count,medium);
+  m.sensor=null;cam.zoom=10;draw(.16);
+  assert.ok(kit.visible&&kit.layers.test(cam.layers));
+  assert.equal(kit.geometry.drawRange.count,full);
+});
+
+test('simultaneous AIM-9 rounds change detail independently with unchanged extents',()=>{
+  const {m,draw,models}=scene();
+  m.rockets=[20,75,400].map((d,i)=>({...missile(i,.3),hostile:false,pos:p(0,500,-d)}));
+  draw(2.3);
+  const rounds=models().sort((a,b)=>b.position.z-a.position.z);
+  const [close,mid,far]=rounds.map(o=>o.geometry);
+  assert.ok(close.index.count>mid.index.count*3&&far.index.count<mid.index.count/5);
+  for(const g of [close,mid,far]){
+    g.computeBoundingBox();
+    for(const end of ['min','max'])assert.ok(g.boundingBox[end].distanceTo(close.boundingBox[end])<1e-5);
+    assert.ok(g.index.array.every(i=>i<g.attributes.position.count));
+  }
+  m.rockets[0].pos.z=-400;m.rockets[2].pos.z=-20;
+  draw(2.32);
+  assert.equal(rounds[0].geometry,far);
+  assert.equal(rounds[1].geometry,mid);
+  assert.equal(rounds[2].geometry,close);
+});
+
 test('a servicing opponent rests on all three tyres with cold engines, then retracts the gear',()=>{
   const {m,draw,far,cam}=scene();
   m.rotation=new Quaternion();

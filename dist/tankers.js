@@ -1,12 +1,12 @@
 // Atlas support flights. Patrols use a shared match clock online and a
 // new set of tracks on every solo launch. Local +Z points aft.
 import {Euler,Quaternion} from './three.module.js';
-import {position,clamp,damp,FT,KTS,atmosphereAt,headingText} from './flight.js';
+import {position,clamp,damp,KTS,atmosphereAt} from './flight.js';
 import {capacity} from './payload.js';
 import {waypoint,setWaypoint,clearWaypoint} from './navigation.js';
 import {tankerCollision} from './atlas-contact.js';
 
-const {sin,cos,abs,min,max,round,PI}=Math;
+const {sin,cos,abs,min,max,PI}=Math;
 const axis=new Euler(0,0,0,'YXZ'),attitude=new Quaternion(),inverse=new Quaternion();
 const port=position(),slot=position(),delta=position(),point=position(),next=position();
 const X=position(1,0,0),Y=position(0,1,0);
@@ -112,29 +112,8 @@ export function requestTanker(f,m,t){
   const previous=waypoint(f);
   setWaypoint(f,t.pos.x,t.pos.z,t.pos.y);
   const r=m.refueling={target:t,previous,mark:waypoint(f),phase:'intercept',delivered:0,
-    command:'Approach from behind',stable:0,assist:false,hold:0,wait:0};
+    stable:0,assist:false,hold:0,wait:0};
   guide(f,r);
-}
-
-function instruction(f,r){
-  const t=r.target;
-  if(r.phase==='complete')return 'Tanks full · Clear to depart';
-  if(t.connected)return 'Fuel flowing · Hold formation';
-  if(f.gearTarget||f.gear>.1)return 'Raise landing gear';
-  if(r.assist)return t.boom>0?'Boom lowering · Hold steady':'Joining · Hold steady';
-  if(r.distance>1500&&abs(r.dy)>300)return (r.dy>0?'Climb ':'Descend ')+round(abs(r.dy)*FT).toLocaleString('en-US')+' ft';
-  if(r.dz< -5||abs(angle(f.heading-t.heading))>.37)return 'Join from behind · HDG '+headingText(t.heading);
-  const diff=round(abs(f.ias-t.ias));
-  if(r.distance<1200&&r.delta>12)return 'Slow down · −'+diff+' kt';
-  if(r.delta< -12)return 'Speed up · +'+diff+' kt';
-  if(abs(r.dy)>36)return (r.dy>0?'Climb ':'Descend ')+round(abs(r.dy)*FT)+' ft';
-  if(abs(r.dx)>42)return 'Move '+(r.dx>0?'right':'left')+' · '+round(abs(r.dx))+' m';
-  if(r.dz>235)return 'Close in · '+round(r.dz)+' m';
-  if(f.burner>.1)return 'Release afterburner';
-  if(abs(angle(f.bank-t.bank))>.62)return 'Match tanker bank';
-  if(abs(f.elevation)>.16)return 'Level out';
-  if(r.wait>0)return 'Breakaway · Reset formation';
-  return 'Match heading · Hold steady';
 }
 
 // Once the pilot has joined from behind at the correct speed, trim out
@@ -215,7 +194,7 @@ export function serviceStep(f,m,dt,u,play,toast,net=null,watch=false){
   }
   if(r.assist&&(override||!healthy||r.distance>350||abs(r.dx)>58||abs(r.dy)>48||r.dz< -6||abs(r.delta)>38||!aligned)){
     r.assist=false;r.stable=0;r.wait=2.5;
-    toast('Atlas · Breakaway',2);
+    // The director displays breakaway while the coupling resets.
     play('tankerOff');
   }
   if(!r.assist){
@@ -223,7 +202,7 @@ export function serviceStep(f,m,dt,u,play,toast,net=null,watch=false){
     r.stable=matched?r.stable+dt:0;
     r.assist=r.stable>=.45;
     r.phase=r.distance>1600?'intercept':inside?'match':'approach';
-    if(r.assist)toast('Formation assist · Steer or change power to disconnect',3);
+    // The flight director shows when formation assist takes control.
   }
   if(r.assist){
     formation(f,r,dt);
@@ -240,7 +219,7 @@ export function serviceStep(f,m,dt,u,play,toast,net=null,watch=false){
         f.fuel+=transfer;r.delivered+=transfer;
         if(f.fuel>=limit-.001){
           f.fuel=limit;t.connected=false;r.phase='complete';r.hold=2.25;
-          play('tankerOff');toast(t.name+' · Tanks full · '+round(r.delivered)+' kg transferred',3.8);
+          play('tankerOff');
         }
       }
     }else{
@@ -249,7 +228,4 @@ export function serviceStep(f,m,dt,u,play,toast,net=null,watch=false){
       retract(t,dt);
     }
   }else retract(t,dt);
-  if((r.refresh??0)<=f.time||r.lastPhase!==r.phase){
-    r.command=instruction(f,r);r.refresh=f.time+.14;r.lastPhase=r.phase;
-  }
 }

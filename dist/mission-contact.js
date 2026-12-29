@@ -13,17 +13,27 @@ const vertexShader=`
 const fragmentShader=`
   varying vec4 patchData;
   void main(){
-    vec2 p=patchData.xy;
+    vec2 p=abs(patchData.xy);
+    float blur=min(.32,.5*length(fwidth(patchData.xy)));
     float shade;
     if(patchData.z>0.5){
-      float edge=length(max(abs(p)-2.1,0.));
-      shade=.62*(1.-smoothstep(.05,1.22,edge));
+      // The square concrete pad has chamfered corners and a dark lower lip.
+      float lip=max(max(p.x,p.y)-2.37,(p.x+p.y-4.57)*.7071);
+      float edge=length(max(p-2.1,0.));
+      shade=.42*(1.-smoothstep(.05,1.22,edge))
+        +.39*(1.-smoothstep(-blur,.18+blur,lip));
     }else{
-      vec2 edge=max(abs(p)-vec2(.57,3.12),0.);
+      vec2 edge=max(p-vec2(.57,3.12),0.);
       float body=1.-smoothstep(.05,1.88,length(edge));
-      float axle=min(abs(p.y+2.8),min(abs(p.y-1.79),abs(p.y-3.16)));
-      float tire=1.-smoothstep(.12,.75,length(vec2(abs(p.x)-1.09,axle*.84)));
-      shade=.56*body+.41*tire;
+      float z=patchData.y;
+      float axle=min(abs(z+2.8),min(abs(z-1.79),abs(z-3.16)));
+      float housing=1.-smoothstep(.05,.71,length(vec2(max(p.x-.94,0.),axle)));
+      // Soft penumbra from the sidewall and a short, denser patch of
+      // rubber at road level. Filter the contact edge on distant flybys.
+      vec2 tire=vec2(abs(p.x-1.09),axle);
+      float wall=1.-smoothstep(.06,.67,length(tire*vec2(1.,.84)));
+      float tread=1.-smoothstep(-blur,.09+blur,length(max(tire-vec2(.16,.11),0.)));
+      shade=.47*body+.12*housing+.22*wall+.17*tread;
     }
     gl_FragColor=vec4(.006,.009,.014,shade*patchData.w);
     #include <colorspace_fragment>
@@ -51,11 +61,11 @@ export function createMissionContact(scene,ground){
     if(actors)for(const actor of actors){
       const {kind,pos,hidden}=actor,beacon=kind==='beacon';
       if(hidden||!pos||(!beacon&&kind!=='truck'&&kind!=='launcher'))continue;
-      const distance=camera.position.distanceTo(pos);
-      if(distance>=520)continue;
+      const d2=camera.position.distanceToSquared(pos);
+      if(d2>=520*520)continue;
       const floor=ground(pos.x,pos.z),gap=Math.abs(pos.y-floor);
       if(floor<=0||gap>=1)continue;
-      const fade=(1-T.MathUtils.smoothstep(distance,220,520))*(1-T.MathUtils.smoothstep(gap,.25,1));
+      const fade=(1-T.MathUtils.smoothstep(Math.sqrt(d2),220,520))*(1-T.MathUtils.smoothstep(gap,.25,1));
       const h=actor.hdg||0,c=Math.cos(h),s=Math.sin(h);
       let i=count*vertices;
       for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
@@ -68,6 +78,10 @@ export function createMissionContact(scene,ground){
     }
     mesh.visible=count>0;
     geometry.setDrawRange(0,count*(rows-1)*(cols-1)*6);
-    if(count)position.needsUpdate=footprint.needsUpdate=true;
+    if(count)for(const attr of [position,footprint]){
+      attr.clearUpdateRanges();
+      attr.addUpdateRange(0,count*vertices*attr.itemSize);
+      attr.needsUpdate=true;
+    }
   };
 }

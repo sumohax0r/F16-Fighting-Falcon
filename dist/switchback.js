@@ -1,3 +1,4 @@
+import {relayText} from './relay-voices.js';
 import {along,nearest,passFloor,insert,bendAhead,direction} from './pass.js';
 import {position,clamp,FT} from './flight.js';
 import {transmit} from './operations.js';
@@ -8,23 +9,11 @@ import {actor,clock} from './story-tools.js';
 // a ridge can't count two packets even when the bends are close together.
 const stations=[2440,5150,8750,11200,14400,16900,20500,24600,29000,33300];
 const heights=[110,135,105,84,115,144,125,108,132,105];
-const lines=[
-  'Scout · Heard you! Follow the left bank to the bend.',
-  'Medic · The avalanche cut the road. We’re on foot now.',
-  'Lines crew · Cables ahead. Stay low under the sag.',
-  'Scout · Hard right. I can see your wing through the mist.',
-  'Driver · The bridge is still standing. Take the high window.',
-  'Engineer · Clear of the bridge. The other team can hear us.',
-  'Medic · We’ve got the stretcher over the ice.',
-  'Scout · Left wall dropped away. Right turn after the notch.',
-  'Engineer · Last packet ahead. Let me hear the count.',
-  'Medic · That’s everyone. We can hear both sides.'
-];
 const spec={
-  name:'Switchback',call:'relayIntro',icon:'map',mode:'Emergency relay',duration:'3–5 min',weather:3,
+  name:'Switchback',call:'',icon:'map',mode:'Emergency relay',duration:'3–5 min',weather:3,
   brief:'Relay ten calls through Glacier Pass before the radio battery dies.',
   story:'An avalanche moved the repeater. A medic with a stretcher is cut off from an engineer with a backpack radio across the slide. Your jet can link them.',
-  order:'Engineer · It only works when I can see the bottom of your jet. Follow the river.',
+  order:relayText.relayIntro,
   detail:'Hold your height above water until clear, even at 100%. Fly below 420 ft at the cables and above 320 ft at the bridge. On Hard and Certain Death, stay below 320 ft at the cables and above 400 ft at the bridge. You get four boosts on Easy, three on Medium, two on Hard and one on Certain Death.',
   lesson:'Miss a window? Get below 800 ft over the river and press Space or tap Boost within 12 seconds. Earn Open Channel by finishing without Boost.',
   facts:[['Radio','10 windows'],['Battery','8 min'],['Recovery','12 s']],
@@ -88,8 +77,8 @@ function tick(f,m,dt,play,toast,ground,s){
     }
     s.lostAt=f.time;
     s.packet=0;m.aim=0;
-    transmit(m,f,'Engineer · Signal dropped. Low over the river, hit Boost!');
-    play('alert');play('relayLost');
+    transmit(m,f,relayText.relayLost);
+    play('alert');
   }
   let captured=false;
   if(s.lostAt){
@@ -117,9 +106,7 @@ function tick(f,m,dt,play,toast,ground,s){
   if(captured){
     play('gate');
     s.cleared=s.missedCrossing=s.fading=false;
-    transmit(m,f,lines[i],5);
-    // The last reply is heard over the closing film.
-    if(!final)play('relay'+(i+1));
+    transmit(m,f,relayText['relay'+(i+1)],5);
     toast((s.lostAt?'Boost recovered':'Packet received')+' · '+(i+1)+'/10',2);
     s.lostAt=0;s.packet=0;m.aim=0;m.button='';m.ready=false;
     m.index++;

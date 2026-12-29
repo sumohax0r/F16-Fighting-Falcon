@@ -214,7 +214,8 @@ export function tug(){
 
 // Separate from the baked hull so small hardware drops out at the first LOD.
 function towGear(){
-  const {box,post,rod,line,finish}=yard('Tug deck equipment');
+  const kit=yard('Tug deck equipment');
+  const {box,post,rod,line,finish}=kit;
   const iron=0x394244,sea=0x20575b,zinc=0xb3bcb6,ochre=0xd38a22;
   for(const s of sides){
     // Forward mooring stations. A horn cleat sits behind each roller chock.
@@ -267,9 +268,157 @@ function towGear(){
   }
   rod(ivory,.211,[-.466,3.87,-1.231],[.466,3.87,-1.231]);
   box(red,0,4.076,-1.231,.201,.024,.098);
+  fireMonitor(kit);
+  winchControls(kit);
+  roofEquipment(kit);
   const mesh=finish().children[0];
   mesh.userData.closeFittings=true;
   return mesh;
+}
+
+// Foredeck water monitor. The pedestal sits to starboard of the service
+// hatch and the hose reel feeds the deck connection on the opposite side.
+function fireMonitor({box,line,rod,post}){
+  const x=1.052,z=-2.805,brass=0xd69946,scarlet=0xda462c,iron=0x333c40;
+  const ring=(i,r)=>[x+Math.sin(i*Math.PI/6)*r,1.579,z+Math.cos(i*Math.PI/6)*r];
+  for(const [c,r,y,h] of [[iron,.231,1.529,.08],[brass,.197,1.587,.042],
+    [red,.122,1.843,.473],[iron,.179,2.104,.053],[scarlet,.17,2.154,.052],
+    [brass,.142,2.202,.043],[red,.108,2.27,.11]])post(c,x,y,z,r,h);
+  for(let i=0;i<12;i+=2)post(steel,...ring(i,.167),.019,.082);
+  for(const s of sides){
+    rod(scarlet,.07,[x,2.29,z],[x+s*.164,2.29,z]);
+    rod(red,.07,[x+s*.164,2.29,z],[x+s*.164,2.47,z-.091]);
+    rod(brass,.073,[x+s*.06,2.47,z-.091],[x+s*.203,2.47,z-.091]);
+  }
+  const barrel=t=>[x,2.47+.23*t,z-.091-t];
+  for(const [c,r,a,b] of [[scarlet,.116,-.184,.136],[iron,.121,.136,.174],
+    [brass,.105,.174,.264],[steel,.072,.264,.45],[iron,.084,.45,.506],
+    [brass,.09,.506,.593],[rubber,.064,.593,.607]])rod(c,r,barrel(a),barrel(b));
+  for(const s of sides){
+    line(iron,.032,barrel(-.087),[x+s*.152,2.392,z+.284]);
+    line(rubber,.052,[x,2.392,z+.284],[x+s*.152,2.392,z+.284]);
+  }
+  // Handwheel and stem on the outboard face of the riser.
+  const point=(i,r)=>[x+.252,1.891+r*Math.cos(i*Math.PI/8),z+r*Math.sin(i*Math.PI/8)];
+  rod(iron,.066,[x,1.891,z],point(0,0));
+  for(let i=0;i<16;i++){
+    line(scarlet,.033,point(i,.16),point(i+1,.16));
+    if(i%4===0)line(brass,.026,point(i,0),point(i,.16));
+  }
+  const reel=(c,r,u,v)=>rod(c,r,[-x+u,1.906,z],[-x+v,1.906,z]);
+  box(iron,-x,1.522,z,.558,.057,.615);
+  for(const s of sides){
+    line(steel,.078,[-x+s*.224,1.54,z+.245],[-x+s*.224,1.906,z]);
+    line(steel,.078,[-x+s*.224,1.54,z-.245],[-x+s*.224,1.906,z]);
+    reel(red,.314,s*.13,s*.174);
+    reel(scarlet,.289,s*.174,s*.19);
+    reel(brass,.086,s*.19,s*.27);
+    reel(iron,.052,s*.27,s*.278);
+    for(let i=0;i<6;i++){
+      const a=i*Math.PI/3;
+      line(iron,.044,[-x+s*.191,1.906+.124*Math.cos(a),z+.124*Math.sin(a)],
+        [-x+s*.191,1.906+.244*Math.cos(a),z+.244*Math.sin(a)]);
+    }
+  }
+  for(let i=0;i<6;i++)reel(i%2?0xccaa76:0xe6cc9a,.247,i*.043-.13,i*.043-.089);
+  rod(0xe6cc9a,.03,[-x,1.906,z-.239],[-x,1.674,z-.239]);
+  rod(brass,.042,[-x,1.674,z-.239],[-x,1.536,z-.239]);
+  // Textured footholds on the centre hatch and a recessed lifting bar.
+  box(iron,0,1.683,-3.146,.396,.027,.215);
+  box(brass,0,1.708,-3.146,.293,.035,.038);
+  for(const s of sides){
+    box(steel,s*.154,1.699,-3.146,.051,.066,.074);
+    box(iron,s*.442,1.678,-3.108,.356,.019,.597);
+    for(let i=0;i<7;i++)box(i===6?brass:steel,s*.442,1.696,-3.337+i*.076,.304,.018,.033);
+  }
+}
+
+function roofEquipment({box,line,rod,post}){
+  const iron=0x333c40,zinc=0xb3bcb6;
+  // Unequal twin air horns and paired junction boxes. Both tubes sit
+  // either side of the searchlight and clear the forward edge of the visor.
+  for(const s of sides){
+    const x=.61*s,y=3.782,z=-2.245+s*.094;
+    box(iron,x,3.637,-1.807,.208,.076,.341);
+    post(steel,x,3.71,-1.807,.062,.14);
+    for(const [c,r,a,b] of [[iron,.084,-1.621,-1.738],[0xe09e3a,.061,-1.738,z+.13],
+      [steel,.093,z+.13,z+.072],[zinc,.13,z+.072,z],[iron,.142,z,z-.037],[rubber,.113,z-.037,z-.047]])
+      rod(c,r,[x,y,a],[x,y,b]);
+    const u=.947*s;
+    box(iron,u,3.647,.941,.368,.098,.415);
+    box(orange,u,3.713,.941,.336,.044,.386);
+    for(const k of sides){
+      box(ivory,u+.088*k,3.74,.941,.047,.018,.382);
+      box(zinc,u,3.749,.941+.155*k,.276,.036,.043);
+    }
+    line(iron,.04,[u,3.628,.935],[.229*s,3.628,.852]);
+    line(iron,.032,[u,3.628,.852],[u,3.628,.248]);
+    for(let i=0;i<3;i++)box(steel,s*(.384+i*.146),3.643,.869+i*.016,.028,.031,.112);
+    line(iron,.018,[s*.761,3.617,-.881],[s*1.054,3.617,-.762]);
+    line(iron,.018,[s*1.054,3.617,-.762],[s*1.054,3.617,.362]);
+    line(iron,.018,[s*1.054,3.617,.362],[u,3.628,.362]);
+  }
+}
+
+function winchControls({box,post,rod,line,panel}){
+  const iron=0x343d3e,zinc=0xb3bcb6,ochre=0xe39a2e,sea=0x20575b;
+  // Brake hydraulics and guards stay outside the drum flanges. The thin
+  // polished ram enters a painted sleeve on each side of the cable bed.
+  for(const s of sides){
+    const x=s*1.116;
+    box(iron,x,1.791,2.543,.144,.176,.378);
+    rod(ochre,.074,[x,1.82,2.476],[x,1.982,2.662]);
+    rod(zinc,.042,[x,1.982,2.662],[x,2.221,2.816]);
+    for(const k of sides){
+      const y=1.775+k*.044;
+      const path=[[x,y,2.419],[s*1.195,y,2.299],[s*1.194,y,2.154],
+        [s*1.016,y+.131,2.017],[s*1.016,y+.131,1.94]];
+      for(let j=1;j<path.length;j++)line(rubber,.035,path[j-1],path[j]);
+      box(steel,s*1.016,y+.131,1.97,.074,.071,.072);
+    }
+    for(let i=0;i<8;i++){
+      const a=i*Math.PI/4;
+      line(sea,.065,[.788*s,2.26+.256*Math.cos(a),2.926+.256*Math.sin(a)],
+        [.788*s,2.26+.442*Math.cos(a),2.926+.442*Math.sin(a)]);
+    }
+    // Keep-clear stripes on both sides of the working wire.
+    box(iron,s*.286,1.499,4.335,.139,.016,1.231);
+    for(let i=0;i<8;i++){
+      const z=3.74+.148*i;
+      const stripe=[[.223,1.514,z],[.223,1.514,z+.067],[.348,1.514,z+.125],[.348,1.514,z+.058]];
+      panel(i===3?0xb37d34:ochre,...(s>0?stripe:stripe.reverse()).map(([x,y,z])=>[x*s,y,z]));
+    }
+    // Cleated figure-eight hawser with a free end disappearing behind
+    // the bitts. The two crossings are at different heights.
+    const point=t=>[s*(1.355+.173*Math.sin(2*t)),1.679+.048*Math.cos(t),4.41+.315*Math.sin(t)];
+    for(let i=0;i<32;i++){
+      const a=i*Math.PI/16;
+      line(i%4===0?0xba9667:0xd5b888,.052,point(a),point(a+Math.PI/16));
+    }
+    line(0xd5b888,.052,point(0),[s*1.551,1.555,4.639]);
+    // Pale depth ticks below the black belt and hazard bands on the
+    // leading edges of the pushing knees.
+    for(let i=0;i<5;i++){
+      const y=.355+i*.106;
+      box(ivory,s*(1.857+.101*(y-.34)),y,-1.399,.016,.03,i%2?.09:.184,0,0,-s*.101);
+    }
+    for(let j=0;j<3;j++)
+      box(ivory,s*.792,1.776+.199*j,-5.508,.016,.074,.244,-.43);
+  }
+  // Outboard control stand with twin levers, a stop button and a dial.
+  box(iron,-1.432,1.557,2.186,.344,.139,.375);
+  box(sea,-1.432,1.841,2.186,.204,.454,.212);
+  box(ochre,-1.432,2.137,2.186,.379,.169,.451);
+  box(iron,-1.432,2.235,2.186,.341,.039,.409);
+  post(steel,-1.508,2.26,2.098,.071,.026);
+  post(ivory,-1.508,2.279,2.098,.057,.015);
+  line(rubber,.01,[-1.508,2.29,2.098],[-1.537,2.29,2.07]);
+  post(red,-1.354,2.284,2.098,.058,.062);
+  for(const s of sides){
+    const x=-1.432+s*.079;
+    line(steel,.024,[x,2.249,2.271],[x,2.376,2.278+s*.062]);
+    post(rubber,x,2.387,2.278+s*.062,.035,.055);
+  }
 }
 
 // Breakwater records a near miss on the mission, not on the civilian actor.

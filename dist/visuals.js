@@ -1,3 +1,4 @@
+import {mainViewMask} from './view-culling.js';
 import {profiles} from './fidelity.js';
 import {atlasTraffic} from './atlas-traffic.js';
 import {inCity} from './skyline-plan.js';
@@ -19,6 +20,7 @@ import {localLighting} from './local-light.js';
 import {traceBuildings} from './ruins.js';
 import {iceWake} from './ice.js';
 import {lightning} from './lightning.js';
+import {novaFlash} from './nova-flash.js';
 import {sonic} from './shock.js';
 import {precipitation} from './rain.js';
 import {condensation,tireWake} from './airflow.js';
@@ -116,19 +118,24 @@ function trails(scene){
       vertexShader:'attribute float weight; varying float density;void main(){density=weight;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader:'varying float density;void main(){gl_FragColor=vec4(.89,.95,1.,density);}'});
     const strip=new T.Mesh(geo,material);strip.frustumCulled=false;scene.add(strip);
-    let prev=-1,origin;
+    let prev=-1,origin,lastVapor=-Infinity;
     const track=Array.from({length:N},()=>({v:position(),time:-5,weight:0}));
     return (jet,cam,f)=>{
       strip.visible=!f.crashed;
       if(!strip.visible)return;
       const t=f.time;
-      if(origin!==f||prev>t||prev<0||t-prev>.21){track.forEach(pt=>{pt.time=-5;pt.weight=0});origin=f;prev=-1}
+      if(origin!==f||prev>t||prev<0||t-prev>.21){track.forEach(pt=>{pt.time=-5;pt.weight=0});origin=f;prev=-1;lastVapor=-Infinity}
       if(t-prev>.013||prev>t||prev<0){track.unshift(track.pop());prev=t}
       const head=track[0];
       const half=f.losses>(side===1?5:6)?1.39:(side===1&&f.losses>2)?3.74:(side===-1&&f.losses>3)?2.82:4.74;
       head.v.set(half*side,.02,2.79).applyQuaternion(jet.quaternion).add(f.pos);
       head.time=t;head.weight=clamp((abs(f.g)-1.97)/3.8+.31*Math.exp(-Math.pow((f.mach-1)*13,2)))*clamp(f.density*1.43);
       head.weight*=.77+.13*sin(t*43.9+side*2.3)+.1*sin(t*24.-side*.8);
+      // Continue recording positions while invisible so onset and rewind
+      // never draw a line back to an old maneuver.
+      if(head.weight>.0001)lastVapor=t;
+      strip.visible=t-lastVapor<1/1.85;
+      if(!strip.visible)return;
       const right=a.set(1,0,0).applyQuaternion(cam.quaternion);
       for(let i=0;i<N;i++){
         const pt=track[i],age=max(0,t-pt.time),v=pt.time<0?track[max(0,i-1)].v:pt.v;
@@ -151,8 +158,9 @@ export async function makeGraphics(canvas,settings){
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
   renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=.92;
   renderer.autoClear=false;renderer.setClearColor(0x000000,1);
+  const novaPulse=novaFlash(renderer);
   const landscape=new T.Scene(),planeScene=new T.Scene(),camera=new T.PerspectiveCamera(49,1,1.2,72000),closeCam=new T.PerspectiveCamera();
-  const atmosphere=createAtmosphere(renderer);
+  const atmosphere=createAtmosphere(renderer),viewMask=mainViewMask(landscape);
   const terrain=createTerrain(landscape,atmosphere.noiseTex,renderer.capabilities.getMaxAnisotropy()||1);
   const support=atlasTraffic(landscape);
   const worldShade=worldShadows(renderer),reflection=waterProbe(renderer);
@@ -225,7 +233,7 @@ export async function makeGraphics(canvas,settings){
   landscape.fog=new T.FogExp2(0xc6dded,.000048);
   const baseDamage=createBaseDamage(landscape,atmosphere.noiseTex);
   const rescueRig=createRescueRig(landscape,planeScene),strikeSite=createStrikeSite(landscape);
-  const ships=fleet(landscape),station=outpost(landscape),drone=pursuit(landscape,planeScene);
+  const ships=fleet(landscape),station=outpost(landscape),drone=pursuit(landscape,planeScene,atmosphere.noiseTex);
   const deckShip=makeCarrier(atmosphere.noiseTex);
   deckShip.position.set(carrier.x,carrier.y,carrier.z);
   landscape.add(deckShip);
@@ -341,7 +349,7 @@ export async function makeGraphics(canvas,settings){
     }
     jet.group.position.copy(f.pos);
     jet.group.quaternion.copy(f.rot).multiply(q.setFromAxisAngle(X,f.aoa)).multiply(q.setFromAxisAngle(Y,f.grounded?0:-.03*f.yaw));
-    jet.update(dt,f);
+    jet.update(dt,f,camera,canvas.height);
     const wreckTime=release(f,m.rescue);
     damage(f,dt,!!input.seek,wreckTime<0);
     if(m.rescue){
@@ -408,7 +416,7 @@ export async function makeGraphics(canvas,settings){
     flares(f,m,camera,w,cockpit);
     // Pick an instant in the same moving weather field for the opening
     // formation. Keep the water, cloud volume and ground shadows in sync.
-    terrain.update(camera,worldTime,groundWeather,settings.quality,tier);
+    terrain.update(camera,worldTime,groundWeather,settings.quality,tier,f);
     waterfalls(sceneTime,groundWeather);
     crossings(camera,sceneTime);
     const plume=view!==3&&!f.crashed?waterfallSpray(camera.position):0;
@@ -430,7 +438,11 @@ export async function makeGraphics(canvas,settings){
     // inspection camera full quality and let the idle flyby adapt.
     const still=view===3&&(!input.menu||dt===0)||input.replay;
     const sceneScale=still||!settings.adaptiveScenery?1:scenery.scale*(tier===0?.72:tier===1?.9:1);
-    const cloudWidth=atmosphere.render(landscape,camera,worldTime,w,flash,f,cockpit,inspection||still&&dt===0,follow||m.rescue?null:jet.group,still?1:budget.scale,settings.adaptiveClouds!==false,sceneScale);
+    let cloudWidth;
+    viewMask.begin(camera);
+    try{
+      cloudWidth=atmosphere.render(landscape,camera,worldTime,w,flash,f,cockpit,inspection||still&&dt===0,follow||m.rescue?null:jet.group,still?1:budget.scale,settings.adaptiveClouds!==false,sceneScale);
+    }finally{viewMask.end()}
     if(!cockpit||orbit>.2||closeThreat){
       closeCam.copy(camera);closeCam.near=cockpit?2.41:.095;closeCam.far=600;closeCam.updateProjectionMatrix();
       if(cockpit&&orbit<=.2)closeCam.layers.set(inboundLayer);
@@ -447,7 +459,8 @@ export async function makeGraphics(canvas,settings){
     if(cockpit){
       deck(dt,f,m,w,camera,planeScene.environment,flash,camera.userData.shudder||0,settings.quality,tier,localLight);
     }
-    if(inset||pod)sensor.show(m,width,height);
+    if(inset||pod)sensor.show(m,width,height,settings.touch,input.bounds);
+    if(m.novaBlasts?.length)novaPulse(m.novaBlasts,f.time+(f.crashTime||0),camera);
     if(metered)stats.end(cloudWidth,atmosphere.sceneryWidth,(settings.autoQuality?'Auto · ':'')+profiles[tier]);
     return orbit;
   }
@@ -460,6 +473,7 @@ export async function makeGraphics(canvas,settings){
     return bay??=import('./hangar.js').then(({makeBay})=>makeBay(renderer,jet,mounts,coverLight||maps[0])).catch(err=>{bay=null;throw err});
   }
   return {draw,resize,camera,stats,sampleFrame,hangar,noise:atmosphere.noiseTex,
+    sceneryStats:terrain.sceneryStats,settleScenery:terrain.settleScenery,
     get unscaled(){return budget.scale===1&&scenery.scale===1},
     get sceneryWidth(){return atmosphere.sceneryWidth}};
 }

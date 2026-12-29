@@ -1,4 +1,6 @@
 // Free Flight contacts are optional. Once enabled, their weapons are live.
+import {handoffDelay} from './air-tracks.js';
+import {addContact,designate,removeContact,setPair} from './duel-pair.js';
 import {contact,strikeAirframe} from './contact.js';
 import {practiceBase,disableBase} from './practice-bases.js';
 import {carrier} from './airfields.js';
@@ -34,7 +36,9 @@ export function configureSandbox(m,settings={}){
   if(settings.difficulty!==undefined)m.difficulty=difficultyTier(settings.difficulty);
   const enemies=!!settings.enemies,targets=!!settings.targets;
   const type=['land','sea','bases'].includes(settings.targetType)?settings.targetType:'mixed';
-  if(m.enemies===enemies&&m.targets===targets&&m.targetType===type)return m;
+  const paired=enemies&&!m.online&&settings.wingman===true;
+  if(m.enemies===enemies&&m.targets===targets&&m.targetType===type&&paired===!!m.wingman)return m;
+  setPair(m,paired);
   if(!targets||m.targetType!==type){
     m.ships=m.tower=m.site=m.bomb=m.drop=null;m.nextSite=m.sites=0;m.firstSea=undefined;
     m.surfaceLabel='';m.targetType=type;
@@ -71,12 +75,15 @@ export function practiceRecap(m,records){
 
 // The first jet enters just off the nose, subsequent passes from either
 // flank. Check sight lines to avoid putting a ridge between both aircraft.
-function spawnJet(f,m,ground){
-  const side=(m.passes||0)%2?-1:1;
+function spawnJet(f,m,ground,slot=0){
+  const side=(m.wingman?slot:(m.passes||0)%2)?-1:1;
   m.passes=(m.passes||0)+1;
   const easy=m.difficulty===0;
-  const flank=m.passes===1?(easy?.031:.067):(easy?.16:.39)+.1*cos(m.passes*2.7);
-  const range=3280+504*sin(m.passes*2.1);
+  // The first pair enters in a loose formation. The two aircraft are
+  // separate tracks in one view, including when the pilot is flying level.
+  const formation=m.wingman&&m.passes<=2;
+  const flank=formation?.042:m.passes===1?(easy?.031:.067):(easy?.16:.39)+.1*cos(m.passes*2.7);
+  const range=formation?3430+100*slot:3280+504*sin(m.passes*2.1);
   let score=Infinity,hdg=0;
   const pos=position();
   for(const k of [1,-1,0,2,-2,3,-3]){
@@ -88,27 +95,29 @@ function spawnJet(f,m,ground){
       const floor=ground(f.pos.x+x*range*u,f.pos.z+z*range*u);
       y=max(y,f.alt+(floor+min(160,95*u)-f.alt)/min(u,1));
     }
-    const cost=y+abs(k-1)*90;
+    const cost=y+abs(k-(formation?0:1))*90;
     if(cost<score){
       score=cost;hdg=h;pos.set(f.pos.x+x*range,min(y,max(4300,f.alt+800)),f.pos.z+z*range);
     }
   }
   // Enter on a closing course. Give the pilot time to look around
   // before the jet can build a lock of its own.
-  hdg+=Math.PI+(m.passes===1?0:side*.19);
-  m.foe={pos,hdg,side,age:0,turn:0,pitch:0,speed:clamp(f.speed-19,152,595),scan:0,floor:0,cool:10,evasion:0,breakAge:10,breakSide:side,
+  hdg+=Math.PI+(formation||m.passes===1?0:side*.19);
+  const jet={pos,hdg,side,age:0,turn:0,pitch:0,speed:clamp(f.speed-19,152,595),scan:0,floor:0,cool:10,evasion:0,breakAge:10,breakSide:side,
     ammo:4};
-  m.threat=0;
+  if(m.wingman){jet.formation=formation;addContact(m,jet,slot);return}
+  m.foe=jet;m.threat=0;
   if(m.air){m.aim=0;m.ready=false}
 }
 const flightPaths=new WeakMap();
-function flyJet(f,m,dt,play,toast,ground){
-  const j=m.foe,p=j.pos,skill=duelSkill(m.difficulty);
+function flyJet(f,m,dt,play,toast,ground,j=m.foe){
+  const p=j.pos,skill=duelSkill(m.difficulty),rotation=j.rot||m.rotation;
   j.age+=dt;
   if(!flightPaths.has(ground))flightPaths.set(ground,(x,z)=>trafficHeight(x,z,ground(x,z)));
   const floor=flightPaths.get(ground),previous=j.servicePhase;
   if(stepNpcService(j,dt,floor,f.pos)){
-    m.threat=j.evasion=j.commit=0;j.cool=5;j.warning=j.confirmed=false;
+    if(!m.wingman||j===m.attacker){m.threat=0;m.attacker=null}
+    j.evasion=j.commit=0;j.cool=5;j.warning=j.confirmed=false;
     j.breakAge=10;j.scan=0;j.separated=false;
     if(!f.grounded&&j.servicePhase==='return'&&previous!=='return'){
       const base=j.sortie.field===carrier?'carrier':'airfield';
@@ -118,8 +127,8 @@ function flyJet(f,m,dt,play,toast,ground){
     if(!f.grounded&&previous==='rejoin'&&!j.servicePhase){
       toast('Jet rearmed  ·  Bearing '+headingText(atan2(p.x-f.pos.x,f.pos.z-p.z))+'°');
     }
-    m.rotation.setFromEuler(pose.set(j.pitch,-j.hdg,-Math.atan(j.turn*j.speed/9.81)));
-    if(j.servicePhase==='lost'){m.foe=null;m.nextJet=f.time+5}
+    rotation.setFromEuler(pose.set(j.pitch,-j.hdg,-Math.atan(j.turn*j.speed/9.81)));
+    if(j.servicePhase==='lost')removeContact(m,j,f.time);
     return;
   }
   const d=horizontal(f.pos,p),bearing=atan2(f.pos.x-p.x,p.z-f.pos.z);
@@ -144,7 +153,10 @@ function flyJet(f,m,dt,play,toast,ground){
   const effort=min(1.05,skill.evade);
   const evade=evading?j.breakSide*min(.6,83*effort/j.speed)*(j.breakAge<1.84?1:-.82):0;
   const turnLimit=min(.39,101/j.speed)*skill.turn;
-  const rate=evading?evade:chase?clamp(error*1.43*skill.turn,-turnLimit,turnLimit):.124*j.side*sin(j.age*1.15+.3)*min(1,skill.evade);
+  // Keep a readable gap between the silhouettes on the first approach.
+  // A lock still provokes a full-strength break from either wing.
+  const weave=j.formation&&j.age<6.4?.036:.124;
+  const rate=evading?evade:chase?clamp(error*1.43*skill.turn,-turnLimit,turnLimit):weave*j.side*sin(j.age*1.15+.3)*min(1,skill.evade);
   j.turn=damp(j.turn,rate,(evading?7.2:2.7)/skill.reaction,dt);
   j.hdg+=j.turn*dt;
   // Approach at a small speed difference, then defend the gap when a
@@ -168,9 +180,12 @@ function flyJet(f,m,dt,play,toast,ground){
   const step=j.speed*dt;
   p.x+=x*step*cos(j.pitch);p.z+=z*step*cos(j.pitch);
   p.y=max(p.y+step*sin(j.pitch),floor(p.x,p.z)+72,95);
-  m.rotation.setFromEuler(pose.set(j.pitch,-j.hdg,-Math.atan(j.turn*j.speed/9.81)));
+  rotation.setFromEuler(pose.set(j.pitch,-j.hdg,-Math.atan(j.turn*j.speed/9.81)));
   j.cool-=dt;
   if(f.grounded||m.incoming||j.ammo===0)return;
+  // Only one hostile controls the warning and launch channel at a time.
+  // Selection with T has no effect on who is pressing the attack.
+  if(m.wingman&&(m.attacker&&m.attacker!==j||f.time<m.nextAttack))return;
   // The final half second is a committed launch. Do not let an ordinary
   // bank or the opponent's own jink cancel a confirmed warning. A ridge
   // or a genuine departure from the seeker envelope still defeats it.
@@ -187,17 +202,20 @@ function flyJet(f,m,dt,play,toast,ground){
   const lockRate=.29*skill.aim/(1+.2*pods),penalty=committed?1:1-.35*clamp((load-1.1)/3.5);
   if(committed&&!seen||j.evasion>.42)j.commit=0;
   else j.commit=clamp((j.commit||0)+dt*(tracking?lockRate*penalty:-.92));
+  if(m.wingman)m.attacker=j.commit>0?j:null;
   m.threat=hostileTrack(j.commit,1/lockRate);
   j.confirmed=m.threat===1;
   if(!j.warning&&m.threat>=.32){j.warning=true;play('alert')}
   if(j.commit===1){
     j.cool=6*skill.fireDelay;j.warning=j.confirmed=false;m.threat=j.commit=0;
+    if(m.wingman){m.attacker=null;m.nextAttack=f.time+j.cool}
     j.ammo--;
     m.incoming=enemyRound(f,m,j);
     m.launchesFaced++;
     play('alert');
   }else if(j.warning&&m.threat===0){
     j.cool=3*skill.fireDelay;j.warning=false;m.lockBreaks++;
+    if(m.wingman)m.nextAttack=f.time+j.cool;
     toast('Lock broken  ·  No launch');
   }
 }
@@ -207,7 +225,7 @@ function flyJet(f,m,dt,play,toast,ground){
 const nose=position(0,0,-1),steer=position(),previous=position(),relative=position(),step=position();
 function enemyRound(f,m,j){
   const serial=m.hostileSerial=(m.hostileSerial||0)-1;
-  const start=position(serial%2?3.15:-3.15,-.58,.4).applyQuaternion(m.rotation).add(j.pos);
+  const start=position(serial%2?3.15:-3.15,-.58,.4).applyQuaternion(j.rot||m.rotation).add(j.pos);
   const velocity=f.pos.clone().sub(start),distance=velocity.length();
   const closing=max(0,-velocity.dot(f.forward)*f.speed/distance);
   const duration=min(clamp(distance/680,2.25,3.5),distance/(420+closing));
@@ -331,7 +349,7 @@ function lane(x,z,hdg,ground){
   const s=sin(hdg),c=cos(hdg);
   for(const side of [-16,0,16]){
     const u=x+c*side,v=z+s*side,h=ground(u,v);
-    if(h>-4||riverWater(u,v,h)||abs(u-carrier.x)<66&&abs(v-carrier.z)<210)return false;
+    if(h>-4||riverWater(u,v,h)||abs(u-carrier.x)<66*carrier.scale&&abs(v-carrier.z)<carrier.halfLength+50)return false;
   }
   return true;
 }
@@ -430,6 +448,36 @@ function impact(f,m,hit,play,toast){
   m.ratio=1;if(m.air)play('splashDrone');toast(m.text);
 }
 
+// The primary sight and the second contact use identical acquisition,
+// obstruction and evasion rules. Only the displayed sight plays a tone.
+function trackJet(f,m,jet,track,dt,play,ground,d,facing,acquired,framed=false){
+  const p=jet.pos,empty=!ammo(m,true);
+  const skill=duelSkill(m.difficulty);
+  const spec=missileSpec(m.loadout?.[weaponRail(m.loadout,true)]);
+  const aligned=facing>cos((acquired?skill.playerHold:skill.playerCone)*Math.PI/180);
+  const close=d<225,far=d>skill.playerRange*(spec.range??1);
+  const seen=aligned&&!far&&(framed?!!track.sensor:visible(f.pos,p,ground,32)&&!traceBuildings(f.pos,p));
+  if(seen&&!empty)track.sensor=p;
+  const cue=empty?'No missiles':far?'Close in':close?'Circle back':
+    !aligned?'Turn toward jet':!seen?'Terrain masking target':'';
+  if(!empty)track.button='Fire';
+  const {reaction}=skill,before=track.aim;
+  aimAt(f,track,dt,!cue,skill.playerLock*(spec.lock??1),play);
+  // Skilled pilots react to a partial track. A novice hesitates even
+  // after a lock, giving a new player a chance to fire.
+  const threshold=.5+.5*reaction;
+  const warned=reaction<1?before<threshold&&track.aim>=threshold:track.ready&&!acquired;
+  if(warned&&!jet.servicePhase&&jet.breakAge>=3.65){
+    jet.breakAge=min(0,1-reaction);
+    jet.breakSide=abs(jet.turn)>.23?-Math.sign(jet.turn):sin(jet.hdg-f.heading)>=0?1:-1;
+    jet.scan=0;
+  }
+  track.ratio=track.aim;track.code=empty?'OUT':track.ready?'LOCK':'SEEK';
+  const status=serviceLabels[jet.servicePhase];
+  track.text=(status||jet.track?.label||'Jet')+'  ·  '+(cue||(track.ready?'Locked  ·  Fire':'Hold for lock'));
+  return cue;
+}
+
 function engage(f,m,dt,play,toast,ground){
   const air=m.air,jet=m.foe?.pos,site=m.site&&!m.site.disabled?m.site.aim:null;
   m.target=(air?jet:site)||null;m.lead=(air?site:jet)||null;
@@ -465,34 +513,134 @@ function engage(f,m,dt,play,toast,ground){
     }
     return;
   }
-  const skill=duelSkill(m.difficulty);
-  const spec=missileSpec(m.loadout?.[weaponRail(m.loadout,true)]);
-  const aligned=facing>cos((acquired?skill.playerHold:skill.playerCone)*Math.PI/180);
-  const close=d<225,far=d>skill.playerRange*(spec.range??1);
-  const seen=aligned&&!far&&(framed?!!m.sensor:visible(f.pos,p,ground,32)&&!traceBuildings(f.pos,p));
-  if(seen&&!empty)m.sensor=p;
-  const cue=empty?'No missiles':far?'Close in':close?'Circle back':
-    !aligned?'Turn toward jet':!seen?'Terrain masking target':'';
-  if(!empty)m.button='Fire';
-  const {reaction}=skill,before=m.aim;
-  aimAt(f,m,dt,!cue,skill.playerLock*(spec.lock??1),play);
-  // Skilled pilots react to a partial track. A novice hesitates even
-  // after a lock, giving a new player a chance to fire.
-  const threshold=.5+.5*reaction;
-  const warned=reaction<1?before<threshold&&m.aim>=threshold:m.ready&&!acquired;
-  if(warned&&!m.foe.servicePhase&&m.foe.breakAge>=3.65){
-    const j=m.foe;
-    j.breakAge=min(0,1-reaction);
-    j.breakSide=abs(j.turn)>.23?-Math.sign(j.turn):sin(j.hdg-f.heading)>=0?1:-1;
-    j.scan=0;
-  }
-  m.ratio=m.aim;m.code=empty?'OUT':m.ready?'LOCK':'SEEK';
-  const status=serviceLabels[m.foe.servicePhase];
-  m.text=(status||'Jet')+'  ·  '+(cue||(m.ready?'Locked  ·  Fire':'Hold for lock'));
+  const cue=trackJet(f,m,m.foe,m,dt,play,ground,d,facing,acquired,framed);
   if(m.action){
     if(m.ready)launch(f,m,air,play);
     else toast(cue||'Hold for lock');
   }
+}
+
+// contact() remembers last frame's relative motion. Sharing that history
+// would test collisions along an imaginary line joining the two aircraft.
+const contactHistory=new WeakMap();
+function movePair(f,m,dt,play,toast,ground){
+  if(!f.grounded)for(let slot=0;slot<2;slot++){
+    if(f.time>=m.returns[slot]&&!m.foes.some(j=>j.slot===slot))spawnJet(f,m,ground,slot);
+  }
+  if(f.grounded)m.attacker=null;
+  for(let i=m.foes.length-1;i>=0;i--){
+    const jet=m.foes[i];
+    if(f.grounded){jet.warning=jet.confirmed=false;jet.evasion=jet.commit=0}
+    flyJet(f,m,dt,play,toast,ground,jet);
+    if(jet.servicePhase==='lost')continue;
+    if(contactHistory.get(jet)?.rotation!==jet.rot)contactHistory.set(jet,{rotation:jet.rot,rockets:[]});
+    const history=contactHistory.get(jet);
+    if(!contact(f,history,jet,dt,play,toast))continue;
+    removeContact(m,jet,f.time);
+    m.hit=m.blast=history.blast;m.blastAge=0;m.groundBlast=false;
+    m.action=m.switchTarget=false;
+  }
+  if(m.foe)m.rotation.copy(m.foe.rot);
+}
+
+// The missile keeps following the actor it had at release. Leave campaign
+// and analytics hooks on the real mission while each shot gets its turn.
+function rounds(f,m,dt,play,toast,ground){
+  for(let i=0;i<m.rockets.length;){
+    const shot=m.rockets[i],jet=shot.track;
+    const result=flyMissile(f,m,dt,ground,shot,jet.pos);
+    if(!result){i++;continue}
+    m.rockets.splice(i,1);
+    jet.track.away=false;
+    if(m.pendingHandoff===jet.id)m.pendingHandoff=null;
+    if(result==='hit'){
+      shot.impactPos=jet.pos.clone();
+      m.blast=shot.impactPos;m.blastAge=0;m.groundBlast=false;m.blastStore=shot.store;
+      (m.impacts??=[]).push({kind:'air',serial:shot.serial,store:shot.store,pos:m.blast,time:f.time,scale:1});
+      removeContact(m,jet,f.time,4.6);
+      m.kills++;damageReporter(m)?.('air');
+      play('splashDrone');toast('Jet down');
+    }else{
+      shot.impactPos=m.burst;
+      if(shot.groundHit)registerImpact(f,m,shot,ground,toast);
+      if(!m.burstWater)play('airBurst');
+    }
+  }
+}
+
+function resetTracks(m){
+  for(const track of m.airTracks){
+    track.ready=track.selected=false;
+    track.aim=track.lock=0;
+  }
+}
+
+// Cycle the two contacts in slot order, then the surface target. A bomb
+// run waits for airborne missile cameras to finish their current pass.
+function cyclePair(m,f,play){
+  m.pendingHandoff=null;
+  const other=m.foes[1],surface=m.targets&&!m.rockets.length&&(ammo(m,false)||survey(f));
+  if(!m.air){
+    if(!ammo(m,true)&&!survey(f))return;
+    select(m,true);
+    if(other?.slot===0)designate(m,other);
+  }else if(surface&&(!other||m.foe.slot===1)){
+    select(m,false);m.observing=!ammo(m,false);
+  }else if(other){
+    designate(m,other);m.action=false;m.ready=false;
+  }else return;
+  play('select');
+}
+
+const quiet=()=>{};
+function displayTrack(f,m,play){
+  const tr=m.foe.track,away=tr.away;
+  const waiting=f.time+1e-7<m.nextAirLaunch;
+  const ready=!waiting&&!away&&tr.ready;
+  if(ready&&!m.ready)play('locked');
+  m.target=tr.pos;m.sensor=away?tr.pos:tr.sensor;
+  m.aim=m.ratio=tr.lock;
+  m.ready=ready;
+  m.button=away?'':tr.button;
+  m.code=away?'AWAY':waiting?'COOL':tr.code;
+  m.text=away?'Missile away':waiting?'Next jet  ·  '+(m.nextAirLaunch-f.time).toFixed(1)+' s':tr.text;
+}
+
+function engagePair(f,m,dt,play,toast,ground){
+  if(m.switchTarget)cyclePair(m,f,play);
+  else if(m.targets&&!m.rockets.length&&!ammo(m,m.air)&&ammo(m,!m.air)&&!m.observing)
+    select(m,!m.air);
+  if(!m.air||!m.foe||!ammo(m,true)&&!m.rockets.length){
+    resetTracks(m);engage(f,m,dt,play,toast,ground);return;
+  }
+  m.lead=m.site&&!m.site.disabled?m.site.aim:null;
+  for(const jet of m.foes){
+    const tr=jet.track;
+    tr.selected=jet===m.foe;
+    if(tr.away)continue;
+    tr.aim=tr.lock;tr.sensor=null;tr.button='';
+    const d=f.pos.distanceTo(jet.pos),facing=delta.subVectors(jet.pos,f.pos).normalize().dot(f.forward);
+    tr.cue=trackJet(f,m,jet,tr,dt,quiet,ground,d,facing,tr.ready);
+    tr.lock=tr.aim;
+  }
+  const other=m.foes[1];
+  if(m.pendingHandoff===m.foe.id&&other&&!other.track.away&&!other.track.cue){
+    designate(m,other);m.pendingHandoff=null;
+  }
+  displayTrack(f,m,play);
+  if(!m.action)return;
+  if(!m.ready){toast(m.code==='COOL'?'Wait for launch cue':m.foe.track.cue||'Hold for lock');return}
+  const jet=m.foe;
+  launch(f,m,true,play);
+  jet.track.away=true;jet.track.ready=false;jet.track.lock=0;
+  m.nextAirLaunch=f.time+handoffDelay;
+  // Never arm or expend the next round on the launch press itself.
+  const next=m.foes[1];
+  if(ammo(m,true)&&next&&!next.track.away){
+    if(!next.track.cue)designate(m,next);
+    else m.pendingHandoff=jet.id;
+  }
+  displayTrack(f,m,play);
 }
 
 export function sandbox(f,m,dt,play,toast,ground){
@@ -509,13 +657,22 @@ export function sandbox(f,m,dt,play,toast,ground){
     m.incoming=null;m.threat=0;
     if(m.foe){m.foe.warning=m.foe.confirmed=false;m.foe.evasion=m.foe.commit=0}
   }
-  if(f.grounded&&!flying){
+  if(m.wingman){
+    movePair(f,m,dt,play,toast,ground);
+    if(f.crashed)return;
+    if(m.rockets.length)rounds(f,m,dt,play,toast,ground);
+    if(f.grounded||m.freeAim||m.bomb)resetTracks(m);
+  }
+  if(f.grounded&&(!flying||m.wingman&&!m.bomb)){
     // A landing pauses hostile fire, not a pursuing fighter's flight or fuel use.
-    if(m.foe)flyJet(f,m,dt,play,toast,ground);
+    if(m.foe&&!m.wingman)flyJet(f,m,dt,play,toast,ground);
     m.button='';m.text='Take off to begin';m.ready=false;m.aim=m.ratio=m.threat=0;
     m.sensor=m.drop=null;m.action=m.switchTarget=false;return;
   }
-  if(m.enemies){
+  if(m.wingman){
+    if(!f.grounded)defend(f,m,play,toast,ground);
+    if(f.crashed)return;
+  }else if(m.enemies){
     if(!m.foe&&f.time>=(m.nextJet||0))spawnJet(f,m,ground);
     if(m.foe)flyJet(f,m,dt,play,toast,ground);
     if(!f.grounded)defend(f,m,play,toast,ground);
@@ -536,7 +693,9 @@ export function sandbox(f,m,dt,play,toast,ground){
     m.action=m.switchTarget=false;
     return;
   }
-  if(flying){
+  if(m.wingman&&!m.bomb){
+    engagePair(f,m,dt,play,toast,ground);
+  }else if(flying){
     const shot=m.bomb||m.rockets[0];
     m.code='AWAY';m.text=m.bomb?'Bomb away':'Missile away';m.sensor=m.target;
     if(m.bomb){

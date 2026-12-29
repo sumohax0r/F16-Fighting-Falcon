@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {flightRadio} from '../dist/flight-radio.js';
+import {relayText} from '../dist/relay-voices.js';
 import relay from '../dist/switchback.js';
 import {along,passFloor} from '../dist/pass.js';
 import {position} from '../dist/flight.js';
@@ -23,7 +25,11 @@ function transit(difficulty,wires,bridge,{level=false}={}){
   const f={speed:155,ias:296,time:0,pos:position()},misses=[],calls=[];
   m.target=m.path[0];
   relay.prepare(m,s);
-  for(let at=0;at<34700&&!m.done&&!f.failure;at+=15.5){
+  let at=0;
+  const radio=flightRadio({speak(caption){
+    for(const name of ['relay4','relay6'])if(caption===relayText[name])calls.push({name,at});
+  }});
+  for(;at<34700&&!m.done&&!f.failure;at+=15.5){
     f.time+=.1;
     along(at,f.pos);
     if(!level){
@@ -36,9 +42,8 @@ function transit(difficulty,wires,bridge,{level=false}={}){
       assert.ok(at>clear&&at<clear+40,'Boost should be available as soon as the tail clears');
       misses.push(m.index+1);
     }
-    relay.tick(f,m,.1,name=>{
-      if(name==='relay4'||name==='relay6')calls.push({name,at});
-    },()=>{},()=>0,s);
+    relay.tick(f,m,.1,()=>{},()=>{},()=>0,s);
+    radio.update(f,m);
   }
   const profile={};
   settleSortie(f,m,profile);

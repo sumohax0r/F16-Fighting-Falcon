@@ -140,12 +140,20 @@ export function createStory({modal,settings,briefing,sound}){
     const inquiry=c.number===15?(closing?3:2):-1;
     sound?.prepareRadio(id);
     let frame,index=0,elapsed=0,last,paused=false,closed=false;
-    function finish(){
-      if(closed)return;
-      closed=true;
+    let cue='',duration=0,offset=0,take,waited=0;
+    function stop(){
+      take=null;
       sound?.stopSpeech();
+    }
+    function close(){
+      closed=true;
+      stop();
       document.removeEventListener('visibilitychange',visibility);
       cancelAnimationFrame(frame);
+    }
+    function finish(){
+      if(closed)return;
+      close();
       back();
     }
     modal('Chapter '+pad(c.number)+' · '+c.title,
@@ -159,12 +167,38 @@ export function createStory({modal,settings,briefing,sound}){
     const reel=document.querySelector('.storyReel'),caption=reel.querySelector('.storyCaption');
     const still=reel.querySelector('.storyStill'),slate=reel.querySelector('.storySlate');
     const bar=reel.querySelector('.storyTrack span'),pause=$('storyPause'),step=$('storyStep');
-    let cue='',duration=0;
+    // The audio cursor excludes loading, the receiver click and time spent
+    // paused. The subtitle clock alone cannot tell us which words were heard.
+    function hold(){
+      if(!take)return;
+      const position=sound.speechPosition();
+      if(position?.name===cue)offset=position.skip;
+      else if(!take.pending)offset=null; // Finished speaking during the reading tail.
+      stop();
+    }
     function read(){
-      if(!paused&&!document.hidden)sound?.speak(cue,elapsed/1000,{
-        current:()=>!closed&&!paused&&!document.hidden,
-        started:seconds=>{duration=Math.max(duration,elapsed+seconds*1000+300)}
-      });
+      if(!sound||paused||document.hidden||closed||take||offset===null)return;
+      const request={
+        pending:true,
+        current:()=>take===request&&!closed&&!paused&&!document.hidden&&reel.isConnected&&!$('shade').hidden,
+        started(seconds){
+          if(!request.current())return;
+          request.pending=false;
+          waited=0;
+          duration=Math.max(duration,elapsed+seconds*1000+300);
+        },
+        failed(){
+          if(take!==request)return;
+          // The caption was visible while loading. Credit that reading time
+          // when the recording is unavailable instead of adding another wait.
+          elapsed+=waited;
+          waited=0;
+          offset=null;
+          take=null;
+        }
+      };
+      take=request;
+      if(!sound.speak(cue,offset,request))request.failed();
     }
     function show(){
       const [speaker,text]=lines[index];
@@ -181,32 +215,45 @@ export function createStory({modal,settings,briefing,sound}){
       if(inquiry>=0&&index===lines.length-1)reel.classList.add('signOff');
       reel.style.setProperty('--shot',index%3);
       step.textContent=index===lines.length-1?'Finish':'Next line';
-      elapsed=index===0&&closing?(flight.closingOffset||0)*1000:0;
+      offset=index===0&&closing?(flight.closingOffset||0):0;
+      elapsed=offset*1000;
+      waited=0;
       cue=lines[index].join(' · ');
       duration=Math.max(3500,1200+text.length*50,650+(sound?.speechLength(cue)??0)*1000);
-      sound?.stopSpeech();
+      stop();
       read();
     }
     function advance(){
+      if(closed)return;
       if(++index>=lines.length)return finish();
       show();
     }
     function run(now){
       if(closed)return;
-      if(!reel.isConnected||$('shade').hidden){document.removeEventListener('visibilitychange',visibility);sound?.stopSpeech();return}
-      if(!paused&&!document.hidden)elapsed+=Math.min(120,now-last||0);
+      if(!reel.isConnected||$('shade').hidden)return close();
+      if(!paused&&!document.hidden){
+        const dt=now-last||0;
+        if(take?.pending){
+          waited+=dt;
+          if(waited>=8000){take.failed();stop()}
+        }else elapsed+=Math.min(120,dt);
+      }
       last=now;
       bar.style.transform='scaleX('+((index+Math.min(1,elapsed/duration))/lines.length)+')';
-      if(elapsed>=duration)advance();
+      if(!paused&&!document.hidden&&elapsed>=duration)advance();
       if(!closed)frame=requestAnimationFrame(run);
     }
     pause.onclick=()=>{
       paused=!paused;
-      if(paused)sound?.stopSpeech();else read();
+      last=undefined;
+      if(paused)hold();else read();
       pause.textContent=paused?'Resume':'Pause';
       reel.classList.toggle('paused',paused);
     };
-    function visibility(){if(document.hidden)sound?.stopSpeech();else read()}
+    function visibility(){
+      last=undefined;
+      if(document.hidden)hold();else read();
+    }
     document.addEventListener('visibilitychange',visibility);
     step.onclick=advance;
     $('storySkip').onclick=finish;

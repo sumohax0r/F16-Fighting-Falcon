@@ -65,7 +65,7 @@ test('the opening intercept uses a real guided shot and the next patrol waits it
 test('a decoy pass leaves the deck clear and only a real arrested stop completes service',()=>{
   const {draw,join,tick,m,s}=scenario();
   draw();join();
-  const flight=new Flight({pos:[carrier.x,carrier.y+gearY+430*Math.tan(3*RAD),carrier.z+530],pitch:-3,
+  const flight=new Flight({pos:[carrier.x,carrier.y+gearY+430*Math.tan(3*RAD),carrier.z+carrier.touchdown+430],pitch:-3,
     speed:84,gear:1,throttle:.272,hdg:0},ground,silent);
   attach(flight,m,{tip:'missileHeavy',outer:'missileLite'});
   for(let i=0;i<1200&&!m.done;i++){
@@ -73,6 +73,7 @@ test('a decoy pass leaves the deck clear and only a real arrested stop completes
   }
   assert.ok(m.done,flight.failure||m.text);
   assert.ok(s.clean&&s.flags.carrier);
+  assert.ok(flight.catReady);
   assert.equal(flight.fuel,flight.fuelCapacity);
 });
 
@@ -81,7 +82,9 @@ test('a bolter gets a fresh approach with no reappearing patrol',()=>{
   draw();join();
   f.forward.set(0,0,-1);f.pos.copy(m.path[2]);tick();
   assert.equal(m.index,3);
-  f.pos.copy(m.path[3]);f.pos.z-=70;tick();
+  f.pos.copy(m.path[3]);f.pos.z=carrier.z+carrier.wires.at(-1)-4;tick();
+  assert.equal(s.bolters,0,'the hook can still reach the last wire');
+  f.pos.z-=3;tick();
   assert.equal(s.bolters,1);
   assert.equal(m.index,2);
   assert.equal(s.foe,null);

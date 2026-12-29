@@ -16,7 +16,7 @@ test('carrier topside collapses independently, leaving the landing deck and laun
   const intact=snapshot(),markings=paint.position.array.slice();
   const tug=([x,z,d])=>point(x-.48*d,1.5,z-.85*d);
   const targets=tractorPositions.map(tug);
-  const mast=point(35,45,-12),lens=point(-28.8,2.5,120);
+  const mast=point(52.5,45,-18),lens=point(-43.2,2.5,180);
   const drop=p=>traceWorld(new Vector3(p.x,100,p.z),p);
   const first=drop(targets[0]);
   assert.equal(first.kind,'tractor');
@@ -34,14 +34,14 @@ test('carrier topside collapses independently, leaving the landing deck and laun
   update(7.4);
   const partial=snapshot();
   update(10);
-  assert.ok(!inside(lens)&&!inside(point(35,9,0)));
+  assert.ok(!inside(lens)&&!inside(point(52.5,9,-6)));
   assert.ok(lamps.color.array.some((x,i)=>!x&&intact[3][i]));
   assert.ok(Array.from(body.position.array).every(Number.isFinite));
   for(let i=0;i<body.position.count;i++)if(body.position.getY(i)>0)
     assert.ok(Math.abs(body.position.getX(i))>carrier.halfWidth);
   assert.deepEqual(paint.position.array,markings);
   assert.equal(solidHit(point(0,10,0),point(0,-10,0)),.5);
-  for(const {x,z} of catapults)assert.equal(solidHit(point(x,2,z),point(x,2,-180),1.3),Infinity);
+  for(const {x,z} of catapults)assert.equal(solidHit(point(x,2,z),point(x,2,-260),1.3),Infinity);
   update(3);
   assert.deepEqual(snapshot(),intact);
   assert.ok(targets.every(inside)&&inside(mast)&&inside(lens));

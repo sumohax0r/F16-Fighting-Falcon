@@ -2,8 +2,8 @@ import {ShaderMaterial} from '../../dist/three.module.js';
 
 // Diagnostics only. Rotate omissions across the same 3D flight to avoid
 // attributing a change in clock speed to whichever build happened to run last.
-const isolate=new URLSearchParams(location.search).has('isolate');
-const exhaust=!isolate&&new URLSearchParams(location.search).has('exhaust');
+const isolate=new URLSearchParams(globalThis.location?.search).has('isolate');
+const exhaust=!isolate&&new URLSearchParams(globalThis.location?.search).has('exhaust');
 const speeds=[1.35,2.70,5.40,10.80];
 const names=exhaust?speeds.map(s=>s.toFixed(2)+'×'):['all','banks','sun','height','AO','trace','sky','land','all2'];
 const mode={value:0};
@@ -15,22 +15,28 @@ if(exhaust)ShaderMaterial.prototype.onBeforeCompile=function(shader){
   const actual=shader.uniforms.uClock;
   shader.uniforms.uClock={get value(){return probe??actual.value}};
 };
+const seen=new Set();
+// Fail closed if a game shader changed. A silent no-op would make the
+// measured cost of that effect look like zero.
+export function instrumentShader(s,matched){
+  const changed=s
+    .replace('float sunlightAt(vec3 p){','float sunlightAt(vec3 p){if(probeId==3)return 1.;')
+    .replace('vec4 reflectedBank(vec3 origin,vec3 ray,float cloudLight){','vec4 reflectedBank(vec3 origin,vec3 ray,float cloudLight){if(probeId==1)return vec4(0.);')
+    .replace('float sunContact(vec2 uv,float z){','float sunContact(vec2 uv,float z){if(probeId==2)return 1.;')
+    .replace('float contactLight(vec2 uv,float z){','float contactLight(vec2 uv,float z){if(probeId==4)return 1.;')
+    .replace('if(missesSky)','if(probeId==5||missesSky)')
+    .replace('if(horizonFade>0.||terrain.a<.999)','if(probeId!=6&&(horizonFade>0.||terrain.a<.999))')
+    .replace('vec2 s=slope(shape);','if(probeId==7){gl_FragColor=shape;return;}vec2 s=slope(shape);');
+  if(changed===s)return s;
+  for(const result of changed.matchAll(/probeId[!=]=(\d+)/g))matched.add(Number(result[1]));
+  return 'uniform int probeId;\n'+changed;
+}
 if(isolate)ShaderMaterial.prototype.onBeforeCompile=function(shader){
-  function edit(s){
-    const changed=s
-      .replace('float sunlightAt(vec3 p){','float sunlightAt(vec3 p){if(probeId==3)return 1.;')
-      .replace('vec4 reflectedBank(vec3 origin,vec3 ray,float cloudLight){','vec4 reflectedBank(vec3 origin,vec3 ray,float cloudLight){if(probeId==1)return vec4(0.);')
-      .replace('float sunContact(vec2 uv,float z){','float sunContact(vec2 uv,float z){if(probeId==2)return 1.;')
-      .replace('float contactLight(vec2 uv,float z){','float contactLight(vec2 uv,float z){if(probeId==4)return 1.;')
-      .replace('if(missesSky)','if(probeId==5||missesSky)')
-      .replace('if(isSky||horizonFade>0.)','if(probeId!=6&&(isSky||horizonFade>0.))')
-      .replace('vec2 s=slope(shape);','if(probeId==7){gl_FragColor=shape;return;}vec2 s=slope(shape);');
-    if(changed===s)return s;
-    shader.uniforms.probeId=mode;
-    return 'uniform int probeId;\n'+changed;
-  }
-  shader.vertexShader=edit(shader.vertexShader);
-  shader.fragmentShader=edit(shader.fragmentShader);
+  const vertex=instrumentShader(shader.vertexShader,seen);
+  const fragment=instrumentShader(shader.fragmentShader,seen);
+  if(vertex!==shader.vertexShader||fragment!==shader.fragmentShader)shader.uniforms.probeId=mode;
+  shader.vertexShader=vertex;
+  shader.fragmentShader=fragment;
 };
 // One graphics context, one flight at a time. Asynchronous GPU queries avoid
 // readback stalls. A hidden tab, disjoint clock or missing timer is reported.
@@ -93,6 +99,10 @@ export async function pace(gl,frame,g,out,scene,params){
     return [p(a,.5),p(a,.95),p(a,.99)].join(' / ');
   }
   mode.value=0;
+  if(isolate){
+    const missing=names.filter((name,i)=>i>0&&i<names.length-1&&!seen.has(i));
+    if(missing.length)throw Error('Missing compiled shader probes: '+missing.join(', '));
+  }
   const mean=interval.reduce((a,b)=>a+b,0)/frames;
   return [scene+' '+gl.drawingBufferWidth+'×'+gl.drawingBufferHeight+' '+frames+'f  '+(1000/mean).toFixed(2)+' fps',
     'Scenery '+Math.min(...widths)+'–'+Math.max(...widths)+' px   '+widths.filter(w=>w===gl.drawingBufferWidth).length+' full frames',

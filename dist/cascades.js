@@ -234,6 +234,11 @@ export function cascades(scene,ground,noiseTex){
       varying vec3 v;
       varying vec4 bank;
       varying float d;
+      // The alpha channel holds the 16-cell distance field. Leave a
+      // bright rim around the darker centre where the foam opens up.
+      float foamRim(float cell){
+        return max(0.,1.-9.*abs(cell-.55))-.9*smoothstep(.59,.80,cell);
+      }
       vec4 pool(){
         vec2 p=bank.xy;
         float phase=v.z*.0193;
@@ -251,22 +256,26 @@ export function cascades(scene,ground,noiseTex){
         vec4 ripples=texture(noise,vec3((.64*q+.36*p)*3.87+.36*bubbles.rb,time*.094-phase));
         float jump=r+.30*(eddy.g-.5)+.15*(bubbles.r-.5);
         float lip=1.-smoothstep(.02,.125,abs(jump-.48-.042*(eddy.r-.5)));
-        float cap=.32*eddy.g+.49*bubbles.a+.41*ripples.b+.19*bubbles.r;
-        float white=smoothstep(.47,.91,cap-.31*r+.13+.14*lip);
-        float edge=smoothstep(-.35,.07,p.x)*(1.-smoothstep(.41,1.13,jump));
-        // Keep thin tongues of foam on the wetted margin, without laying
-        // the blue pool colour across exposed stones on the bank.
+        // Fine cells ride the return currents and merge at a distance.
+        vec2 pixel=fwidth(p);
+        float fine=1.-smoothstep(.003,.013,max(pixel.x,pixel.y));
+        float lace=fine*foamRim(ripples.a+.23*(bubbles.g-.5));
+        // A scalloped line of froth collects against wet stones. Keep
+        // the dry cutoff tied to the river datum even as the wash moves.
         float wet=smoothstep(.13,.86,bank.z);
-        float wash=(1.-wet)*white*smoothstep(.07,.56,bank.z);
+        float wash=(1.-wet)*smoothstep(.07,.56,bank.z);
+        float cap=.32*eddy.g+.49*bubbles.a+.41*ripples.b+.19*bubbles.r;
+        float white=smoothstep(.47,.91,cap-.31*r+.13+.14*lip+.18*lace+.36*wash);
+        float edge=smoothstep(-.35,.07,p.x)*(1.-smoothstep(.41,1.13,jump));
         float skirt=(1.-smoothstep(.77,.995,abs(v.x*2.-1.)))*(1.-smoothstep(1.17,1.51,p.x));
-        vec3 tint=mix(vec3(.039,.27,.31)*foamLight(1.33),foamLight(.96+.34*ripples.g),white);
+        vec3 tint=mix(vec3(.039,.27,.31)*foamLight(1.33),foamLight(.96+.34*ripples.g+.18*lace),white);
         // Short wave groups spread past the aerated centre, bending with
         // the same current as the foam. Fade before individual crests alias.
         float wave=jump*5.2-time*.86;
         float crest=1.-smoothstep(.018,.14,abs(fract(wave)-.5));
         crest*=smoothstep(.42,.7,r)*(1.-smoothstep(.09,.45,fwidth(wave)))*wet;
         tint=mix(tint,foamLight(1.24),crest*(.28+.44*ripples.r));
-        return vec4(tint,edge*skirt*(wet*(.21+.74*white)+.64*wash+.18*crest));
+        return vec4(tint,edge*skirt*min(1.,wet*(.21+.74*white)+.64*wash*white+.18*crest));
       }
       vec4 falling(){
         float s=bank.x,impact=bank.z,layer=bank.w;
@@ -283,14 +292,19 @@ export function cascades(scene,ground,noiseTex){
         vec4 veins=texture(noise,vec3(dx*3.75+.16*fleck.b,s*.011+travel*.49+rock.r*.18,time*.026));
         // Narrow strands dissolve into broader plumes rather than
         // turning into sparkling pixels at oblique or distant views.
-        float detail=1.-smoothstep(.027,.21,fwidth(dx));
+        float pixel=fwidth(dx);
+        float detail=1.-smoothstep(.027,.21,pixel);
         float wisps=detail*(.58*(veins.g-.5)+.51*(fleck.r-.5)+.41*(fleck.b-.5));
         float froth=.52*plume.g+.34*plume.b+.48*boil.g+.23*rock.r+wisps;
+        // Stretch the same bubbles into rivulets at speed. Let them
+        // merge as the sheet hits a ledge.
+        float rib=foamRim(veins.a+.20*(fleck.g-.5));
+        rib*=(1.-smoothstep(.003,.018,pixel))*(1.-.73*impact);
         // Lobes are torn into strands between impacts and turn milky
         // again at the next ledge. The time of flight accelerates below
         // each ledge, carrying foam with it instead of sliding up the wall.
         float line=detail*(1.-smoothstep(.015,.13,abs(veins.b-.44+.25*(plume.r-.5))));
-        float foam=smoothstep(.5,1.08,froth+.14*impact+.08*line);
+        float foam=smoothstep(.5,1.08,froth+.14*impact+.08*line+.21*rib);
         float obstacle=.61*sin(s*.043+1.8*rock.r)+.46*cos(s*.061)+.9*(rock.b-.5);
         float split=smoothstep(.19,1.12,abs(obstacle));
         float grit=.52*(rock.r-.5)-.44*(boil.g-.5)-.44*(plume.r-.5);
@@ -304,7 +318,7 @@ export function cascades(scene,ground,noiseTex){
         float stain=.25*(1.-smoothstep(.33,.94,core+grit+.15*(rock.b-.5)));
         float wet=coverage*(.26+.51*foam)+stain;
         float alpha=mix(wet,air,layer)*fringe*smoothstep(0.,.064,a)*(1.-smoothstep(.945,1.,a));
-        float light=.44+.46*foam+.16*layer+.13*impact+.37*(boil.b-.5)+.15*line;
+        float light=.44+.46*foam+.16*layer+.13*impact+.37*(boil.b-.5)+.15*line+.19*rib;
         vec3 tint=mix(vec3(.028,.084,.116),foamLight(light),min(1.,.22+.79*foam+.23*layer));
         return vec4(tint,alpha);
       }
@@ -370,6 +384,10 @@ export function cascades(scene,ground,noiseTex){
         vec2 ragged=vapor.xy+.37*(roll.rb-.5)+.14*(spray.gb-.5);
         float veil=dot(ragged,ragged);
         float density=.57*roll.g+.42*roll.b+.42*spray.r+.20*spray.b;
+        // Keep the broad mist continuous at range. Close to the foot,
+        // resolve finer droplets travelling with each expanding puff.
+        float fine=1.-smoothstep(.015,.061,fwidth(vapor.x));
+        density+=fine*.54*(spray.a-.5);
         float alpha=smoothstep(.26,.92,density-.71*veil)
           *(1.-smoothstep(.59,1.,dot(vapor.xy,vapor.xy)));
         float glow=max(0.,dot(ragged,rim))*irradiance;
@@ -379,6 +397,8 @@ export function cascades(scene,ground,noiseTex){
           float head=1.-smoothstep(.06,.27,dot(bead,bead));
           float tail=smoothstep(.54,.79,spray.g)*(1.-smoothstep(.1,.38,abs(bead.x)));
           tail*=smoothstep(-1.,-.36,vapor.y)*(1.-smoothstep(-.23,.14,vapor.y));
+          float gap=abs(fract(3.5*bead.y+.32*roll.r)-.5);
+          tail*=1.-fine*smoothstep(.18,.41,gap);
           alpha=kind<1.5?smoothstep(.17,.66,alpha):max(head,tail);
           glow+=.48*irradiance;
         }

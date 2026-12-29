@@ -78,7 +78,7 @@ values('rail','tip outer inner');
 values('store',weapons+' tank_lite tank tank_xl recon jammer empty');
 values('guide','keyboard mouse_touch gamepad');
 values('control','tilt_request joystick recenter');
-values('action','in out aircraft fit clear camera speed photo clean bookmark playback seek');
+values('action','in out aircraft fit overview clear camera speed photo clean bookmark playback seek');
 values('angle','airframe pilot exhaust cockpit');
 values('stage','title aircraft flight loadout briefing');
 values('error_kind','webgl asset');

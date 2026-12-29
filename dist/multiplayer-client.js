@@ -10,9 +10,10 @@ export const respawnTimes=[0,3,5,10,15,30,60,120];
 // and vectors use the original JSON precision and no previous frame.
 export function unpackFrame([match,time,blue,red,rows,rounds,log,won,battle,contest,cityDamage]){
   const idAt=ref=>typeof ref==='number'?rows[ref][0]:ref;
-  const actors=rows.map(([id,name,flags,pos,rot,speed,burner,gear,life,respawn,target,lock,cooldown,kills,deaths,ammo,service,refills,rescue,servicePhase])=>({
+  const actors=rows.map(([id,name,flags,pos,rot,speed,burner,gear,life,respawn,target,lock,cooldown,kills,deaths,ammo,service,refills,rescue,servicePhase,tracks])=>({
     id,name,team:flags&1?'red':'blue',npc:!!(flags&2),pos,rot,speed,burner,gear,
     alive:!!(flags&4),life,respawn,target:idAt(target),lock,cooldown,kills,deaths,
+    ...(tracks?{tracks:tracks.map(([ref,amount,wait=0])=>[idAt(ref),amount,wait])}:{}),
     ...(ammo==null?{}:{ammo,service,refills}),
     ...(servicePhase?{servicePhase}:{}),
     ...(flags&8?{relaunch:true}:{}),
@@ -302,6 +303,9 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
       pos:release?pos:pos.map(x=>Math.round(x*10)/10),
       rot:release?rot:rot.map(x=>Math.round(x*10000)/10000),
       speed:release?f.speed:Math.round(f.speed),gear:f.gear??0,burner:f.burner??0,crashed:!!(f.crashed||f.failure||rescue)};
+    // The automatic tow and the subsequent wait on the shuttle are a
+    // continuation of this stop, never a second request for supplies.
+    if(f.arrested&&f.catReady)body.onShuttle=true;
     // Localized reason text stays on this device. Keep the aircraft's
     // last pose separate from the pilot during a canopy descent.
     // Repeat a completed release until the room acknowledges it. The

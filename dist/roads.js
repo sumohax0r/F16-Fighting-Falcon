@@ -3,6 +3,7 @@ import * as T from './three.module.js';
 import {highways,span,avenues,farms} from './landmarks.js';
 import {connectors,localStreets,expressway,junctions} from './gateway.js';
 import {crosswindReserved} from './field.js';
+import {routes} from './regional-roads.js';
 import {track} from './ruins.js';
 export {crosswindReserved as belowRunway};
 const {abs,ceil,floor,min,max,hypot,round}=Math;
@@ -125,6 +126,37 @@ export function roadCurve(points){
   return new T.CatmullRomCurve3(points.map(([x,z])=>new T.Vector3(x,0,z)));
 }
 
+// Two separate surveys that continue around a corner must share the same
+// cross section. Bisect the outside angle, even when both run away from it.
+// Keep through streets at three-way junctions for the polygon cutter.
+function terminalTangents(){
+  const nodes=new Map(),seams=new Map();
+  for(const line of [...roads,...lanes]){
+    if(line===span)continue;
+    for(const [i,pt] of line.entries()){
+      const key=pt.join(',');
+      if(!nodes.has(key))nodes.set(key,[]);
+      for(const j of [i-1,i+1])if(line[j]){
+        const x=line[j][0]-pt[0],z=line[j][1]-pt[1],d=hypot(x,z);
+        nodes.get(key).push({pt,x:x/d,z:z/d,sign:j-i});
+      }
+    }
+  }
+  for(const arms of nodes.values()){
+    const [a,b]=arms;
+    if(arms.length!==2||a.pt===b.pt)continue;
+    const x=a.x-b.x,z=a.z-b.z,L=hypot(x,z);
+    if(L<1)continue;
+    seams.set(a.pt,[a.sign*x/L,a.sign*z/L]);
+    seams.set(b.pt,[-b.sign*x/L,-b.sign*z/L]);
+  }
+  return seams;
+}
+const seams=terminalTangents();
+// Uninhabited shore tips have lookout parking. Short residential spurs
+// have just enough space to turn around clear of the driveways.
+const lookouts=new Set([roads[0].at(-1),roads[4][0],roads[5].at(-1),roads[6].at(-1),roads[7].at(-1)]);
+const courts=new Set([lanes[4][0],lanes[7][0],lanes[32][0],...[13,14,46,60].map(i=>lanes[i].at(-1))]);
 
 // Cut a shelf in the original survey *before* computing normals. The
 // rendered surface and collision decoder both see the same roadbed. A
@@ -268,7 +300,7 @@ function hasArea(poly){
   return area>.0001;
 }
 export function streetPlan(){
-  const bins=new Map(),tiles=[],portals=[];
+  const bins=new Map(),tiles=[],portals=[],turns=[];
   // Lot gates are placed after the survey. Keep their frontage clear of
   // barriers and signs without holding a global list between map loads.
   const verges=new Map();
@@ -333,23 +365,55 @@ export function streetPlan(){
     }
     return tile;
   }
-  function survey(road,curve){
-    const path=tracks.includes(road),local=lanes.includes(road),type=path?4.75:local?5:6;
+  function turningHead(road,pair,first,big){
+    const [a,b]=first?[pair[1],pair[0]]:pair;
+    const x=(a[0]+b[0])/2,z=(a[1]+b[1])/2;
+    const width=abs(a[2]),dx=(b[1]-a[1])/(2*width),dz=(a[0]-b[0])/(2*width);
+    const pt=(u,v)=>[x+dx*v-dz*u,z+dz*v+dx*u,u,v];
+    const profile=big?[[3,11],[10,11],[12,10.6],[14,8.6],[15,6]]:[[3,6.8],[6,6.8],[8.5,5.6],[10,3.3]];
+    let before=[pt(-width,0),pt(width,0)],prev=null;
+    for(const [d,w] of profile){
+      const next=[pt(-w,d),pt(w,d)];
+      prev=add(road,[...before,next[1],next[0]],big?5.46:5.4,prev);
+      before=next;
+    }
+    turns.push({x,z,dx,dz,pt,big});
+  }
+  function survey(road,curve,local=lanes.includes(road)){
+    const path=tracks.includes(road),type=path?4.75:local?5:6;
     const length=curve.getLength(),steps=ceil(length/11);
     const p=new T.Vector3(),t=new T.Vector3();
-    let previous=null,prev=null,hidden=false;
+    let previous=null,prev=null,hidden=false,approach;
     for(let j=0;j<=steps;j++){
       curve.getPointAt(j/steps,p);curve.getTangentAt(j/steps,t);
       const distance=j*length/steps;
       const ramp=road===highways[0]?length-distance:road===highways[1]?distance:Infinity;
       if(ramp<.001)t.set(-1500,0,-1100).normalize();
-      const width=path?2.6:local?4.63:9.63+2.82*max(0,1-ramp/86);
+      const end=j===0?road[0]:j===steps?road.at(-1):null;
+      if(end){
+        const tangent=seams.get(end);
+        if(tangent)t.set(tangent[0],0,tangent[1]);
+        if(!local){
+          const q=routes.find(r=>r.line.at(-1).x===end[0]&&r.line.at(-1).z===end[1])?.line.at(-1);
+          if(q){approach=q;t.set(j?-q.dx:q.dx,0,j?-q.dz:q.dz)}
+        }
+      }
+      const apron=road===roads[2]?length-distance:Infinity;
+      const farm=road===highways[2]?length-distance:Infinity;
+      if(apron<.001){p.set(2529,0,1150);t.set(-1,0,0)}
+      if(road===lanes[61]&&j===steps)t.set(54,0,90).normalize();
+      const width=path?2.6:local?4.63:9.63+2.82*max(0,1-ramp/86)
+        -5.13*max(0,1-apron/34)-7.03*max(0,1-farm/53);
       const edge=s=>[p.x-t.z*s*width,p.z+t.x*s*width,s*width,ramp<Infinity?ramp:distance];
       const pair=[edge(-1),edge(1)];
       const under=crosswindReserved(p.x,p.z,width);
       if(!local&&under!==hidden&&j)portals.push({pair:under?previous:pair,side:under?1:-1});
-      if(!under&&previous)prev=add(road,[previous[0],previous[1],pair[1],pair[0]],
-        min(ramp,previous[0][3])<86&&ramp<Infinity?6.36:type,prev);
+      if(!under&&previous){
+        prev=add(road,[previous[0],previous[1],pair[1],pair[0]],
+          min(ramp,previous[0][3])<86&&ramp<Infinity?6.36:farm<53?5.4:type,prev);
+        if(approach){prev.approach=approach;approach=null}
+      }
+      if(end&&(lookouts.has(end)||courts.has(end)))turningHead(road,pair,!j,lookouts.has(end));
       if(under)prev=null;
       previous=under?null:pair;hidden=under;
     }
@@ -357,7 +421,19 @@ export function streetPlan(){
   function emit(callback){
     for(const tile of tiles){
       const {quad,type,cutBy}=tile;
-      if(!cutBy.length){
+      if(tile.approach){
+        // Match the two shoulder seams and centre crown on the last
+        // highway panel, before projecting the local road onto terrain.
+        const [a,b,c,d]=quad;
+        const edge=(p,q,u)=>p.map((v,i)=>v+(q[i]-v)*(u+9.63)/19.26);
+        let left=a,right=d;
+        for(const u of [-6,0,6,9.63]){
+          const above=edge(a,b,u),below=edge(d,c,u);
+          callback([left,above,below,right],type,tile);
+          left=above;right=below;
+        }
+        continue;
+      }else if(!cutBy.length){
         const ahead=crosswalk(tile.next),behind=crosswalk(tile.prev);
         if((ahead||behind)&&(type===5||type===6)){
           const at=quad[ahead?2:0][3];
@@ -397,7 +473,7 @@ export function streetPlan(){
       return (v-b)*(x-a)>=(u-a)*(z-b);
     }));
   }
-  return {survey,emit,portals,tiles,obstructed,markDriveway,clearVerge};
+  return {survey,emit,portals,turns,tiles,obstructed,markDriveway,clearVerge};
 }
 
 // Never mark pedestrian crossings for dirt tracks or two contiguous
@@ -436,16 +512,63 @@ function yieldSign(tile,plan,ground,layers){
   g.solid(P,0,-.14,0,.16,.48,.16,0x525b5c);
 }
 
+function roadsideStops(plan,ground,layers){
+  for(const {x,z,pt,big} of plan.turns){
+    const [,yard,near]=layers(x,z);
+    const point=(u,y,d)=>{
+      const [a,b]=pt(u,d);
+      return [a,ground(a,b)+y,b];
+    };
+    // Timber guardrails at the outer rim, with reflective end strips.
+    const r=big?2.8:1.46,v=big?14.76:9.73;
+    for(let j=-2;j<=2;j++){
+      const u=r*j;
+      yard.solid(point,u,-.15,v,.22,1.26,.22,0x615447);
+      near.solid(point,u,.91,v,.234,.122,.234,0xe9cd8c);
+      if(j<2)yard.solid(point,u+r*.5,.645,v-.13,r,.18,.15,0x86705b);
+    }
+    if(!big)continue;
+    for(let j=-2;j<2;j++){
+      const u=2.84*(j+.5);
+      near.solid(point,u,.145,13.17,1.87,.2,.29,0xada99c);
+      for(const k of [-1,1])near.solid(point,u+k*.62,.34,13.17,.27,.017,.29,0xe1c266);
+    }
+    // A single blue parking sign by the inbound shoulder.
+    near.solid(point,10.27,-.23,4,.096,3.69,.096,0x7c868b);
+    near.solid(point,10.27,2.19,4,.96,1.26,.1,0x24567e);
+    for(const [u,y,w,h] of [[-.21,2.41,.13,.8],[.03,3.08,.37,.13],[.03,2.71,.37,.13],[.21,2.8,.13,.33]])
+      near.solid(point,10.27+u,y,3.935,w,h,.034,0xe6e3d7);
+  }
+}
+
 // Cut-and-cover entrances keep the airport strip clear. Traffic disappears
 // inside the portal, which has two concrete wing walls and a lit lintel.
 export function streetFurniture(plan,ground,layers,register){
+  roadsideStops(plan,ground,layers);
   for(const {pair:[a,b],side} of plan.portals){
     const x=(a[0]+b[0])/2,z=(a[1]+b[1])/2,y=ground(x,z);
     const dx=side*(b[0]-a[0])/19.26,dz=side*(b[1]-a[1])/19.26;
     const P=(u,h,v)=>[x+u*dx+v*dz,y+h,z+u*dz-v*dx];
     const [g,near]=layers(x,z);
     const finish=track(register(x,z,19,8,y+6.74,0,dx,dz),y-2,'tunnel',[g,near]);
-    g.solid(P,0,-1,2,16,6.4,2.7,0x1a1c20);
+    // Carry the road and curb into the shade before fading the paint.
+    // The first recessed arch shares its exact lip with the street mesh.
+    g.solid(P,0,-1,6.56,16,6.4,.86,0x0d0f13);
+    g.face(0x353638,[P(-7,.15,0),P(7,.15,0),P(7,.15,6.14),P(-7,.15,6.14)]);
+    for(const k of [-1,1]){
+      for(const [j,col] of [0xccccbf,0x8b8a82,0x535559].entries()){
+        const strip=(u,h,d)=>P(k*u,h,2*j+d);
+        near.face(col,[strip(4.64,.17,0),strip(4.84,.17,0),strip(4.84,.17,2),strip(4.64,.17,2)]);
+        near.face(col,[strip(6.1,.17,0),strip(6.1,.42,0),strip(6.1,.42,2),strip(6.1,.17,2)]);
+        near.face(col,[strip(6.1,.42,0),strip(6.9,.42,0),strip(6.9,.42,2),strip(6.1,.42,2)]);
+      }
+      near.face(0x32373a,[P(k*6.88,.41,0),P(k*6.88,5.38,0),P(k*6.88,5.38,6.14),P(k*6.88,.41,6.14)]);
+      for(const d of [1.7,4.3]){
+        near.solid(P,k*6.81,.41,d,.21,4.29,.18,0x474d52);
+        near.solid(P,k*6.36,4.7,d,1.12,.25,.18,0x585f63);
+        near.solid(P,k*6.69,1.02,d,.14,.21,.16,0xd1994e,10);
+      }
+    }
     g.solid(P,0,5.4,3,19.2,1.1,8.2,0x888983);
     g.solid(P,0,6.5,3,18.9,.24,8,0x606949);
     // Coping, drip groove and construction joints across the headwall.
@@ -490,7 +613,7 @@ export function streetFurniture(plan,ground,layers,register){
       if(!plan.clearVerge(a[0]+dx*.5,a[1]+dz*.5,l*.5+.4))continue;
       const wall=layers(a[0],a[1])[1];
       const point=(q,r)=>{
-        const d=tile.type===6.36?.36:.85;
+        const d=tile.type===6.36?.36+.49*min(1,q[3]/86):.85;
         const x=q[0]+(r[0]-q[0])*d/(2*abs(q[2])),z=q[1]+(r[1]-q[1])*d/(2*abs(q[2]));
         return [x,ground(x,z),z];
       };

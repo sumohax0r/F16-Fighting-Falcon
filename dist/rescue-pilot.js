@@ -14,7 +14,7 @@ const pairs=()=>[vec(),vec()];
 // One skinned draw, with separate responses for the nylon, painted shell,
 // visor, rubber seals and buckles. The seat can be culled after separation.
 const suit=0x626a4f,nylon=0x555e44,web=0x303629,knot=0x867f58,olive=0x48503c,
-  rubber=0x202322,slate=0x434948,steel=0x999f9d,white=0xe1e0ce,ivory=0xa4a9a1,
+  rubber=0x202322,slate=0x434948,steel=0x999f9d,white=0xe1e0ce,
   brass=0xb29559,amber=0xe9a92f,red=0xb33725,black=0x14191a;
 const textile=[.86,.01],leather=[.59,.05],iron=[.34,.61],shell=[.33,.14],glass=[.115,.68];
 const pow=(x,k)=>Math.sign(x)*abs(x)**k;
@@ -24,8 +24,14 @@ function material(){
   mat.customProgramCacheKey=()=>'rescue-suit';
   mat.onBeforeCompile=s=>{
     s.uniforms.seatBurn=mat.userData.burn;
-    s.vertexShader='attribute vec2 finish; varying vec2 reflectance; varying float bounce; uniform float seatBurn;\n'+s.vertexShader
-      .replace('#include <color_vertex>','#include <color_vertex>\n reflectance=finish;')
+    const varyings='varying vec2 reflectance; varying vec2 weave; varying float bounce;\n';
+    s.vertexShader=varyings+'attribute vec2 finish; uniform float seatBurn;\n'+s.vertexShader
+      .replace('#include <color_vertex>',`
+        #include <color_vertex>
+        reflectance=finish;
+        // Diagonal weave in bind space stays attached as the sleeve bends.
+        weave=vec2(dot(position,vec3(620.,927.,771.)),dot(position,vec3(1089.,-555.,935.)));
+      `)
       .replace('#include <project_vertex>',`
         #include <project_vertex>
         // Warm reflected light from the nearer exhaust, evaluated on
@@ -38,7 +44,13 @@ function material(){
           bounce=seatBurn*(.19+max(0.,incidence))/(.52+11.*d2);
         }
       `);
-    s.fragmentShader='varying vec2 reflectance; varying float bounce;\n'+s.fragmentShader
+    s.fragmentShader=varyings+s.fragmentShader
+      .replace('#include <color_fragment>',`
+        #include <color_fragment>
+        // Fade each thread direction independently below screen resolution.
+        vec2 thread=(1.-smoothstep(vec2(.68),vec2(3.1),fwidth(weave)))*sin(weave);
+        diffuseColor.rgb*=1.+smoothstep(.78,.86,reflectance.x)*dot(thread,vec2(.105,.068));
+      `)
       .replace('#include <roughnessmap_fragment>','float roughnessFactor=reflectance.x;')
       .replace('#include <metalnessmap_fragment>','float metalnessFactor=reflectance.y;')
       .replace('#include <opaque_fragment>',`
@@ -144,7 +156,10 @@ function tailor(){
     return result;
   }
   return {part,loft,pad,tube,strap,disc,surface,vertex,mesh,
-    mix(other,w){mixed=bones.indexOf(other);blend=w}};
+    mix(other,w,base){
+      if(base)bone=bones.indexOf(base);
+      mixed=bones.indexOf(other);blend=w;
+    }};
 }
 
 // Keep pack, life preserver and riser anchors together as the torso banks.
@@ -227,9 +242,9 @@ function vest(g){
   disc(brass,.152,1.259,-.185,.006,-.003);
   // Hinge each release lever at the rigid shoulder socket. The free
   // ends of the fabric pull tabs flex independently of the metal.
+  for(const s of sides)disc(steel,.166*s,1.483,-.162,.009,-.006);
   const releases=sides.map(s=>{
     const x=.166*s,y=1.483,z=-.166,side=s<0?'Left ':'Right ';
-    disc(steel,x,y,-.162,.009,-.006);
     const lever=g.part(side+'riser latch');
     tube(steel,[[x,y,z],[x+.018*s,y+.005,z],[x+.025*s,y+.039,z+.005],
       [x+.018*s,y+.053,z+.012],[x-.012*s,y+.053,z+.012],
@@ -247,35 +262,51 @@ function vest(g){
 function helmet(g,chest){
   const {loft,pad,disc,tube,strap,surface,vertex}=g;
   const head=g.part('Helmet');
-  loft(ivory,[[1.549,.008,.008],[1.551,.089,.091,.01],[1.571,.112,.112,.01],
-    [1.611,.125,.128,.015],[1.684,.136,.154,.009],[1.739,.13,.15,.006],
-    [1.774,.111,.132,.007],[1.806,.078,.091,.009],[1.821,.047,.054,.008],
-    [1.828,.001,.001,.008]],24,shell);
-  // Opaque curved visor, rubber surround and painted brow.
-  function lens(col,w,d,lo,hi,finish){
-    surface(col,finish,23,7,(i,k,u)=>{
-      const a=2.52*(u-.5),v=i/6,curve=sin(v*PI),side=sin(a)**2;
-      const y=lo+(hi-lo)*v+.019*side*(1-1.5*v)+.016*(1-v)*Math.exp(-a*a*25);
-      vertex((w+.006*curve)*sin(a),y,-.011-(d+.013*curve)*cos(a),
-        .65+v*.55+.1*sin(4*a),finish);
-    },false);
+  // A dark padded liner closes the aperture below the shield. The shell
+  // clears the headbox at the back and rises sharply over the temples.
+  loft(rubber,[[1.526,.04,.049,-.025],[1.547,.079,.092,-.024],
+    [1.571,.096,.113,-.021],[1.616,.109,.129,-.016],[1.67,.115,.138,-.009],
+    [1.729,.113,.134,-.008],[1.767,.083,.096],[1.78,.011,.011]],18,leather);
+  function crown(a,t,lift=0){
+    const co=cos(a),bottom=1.559+.031*max(0,-co)+.174*smooth((co-.19)/.39);
+    const y=bottom+(1.828-bottom)*sin(t*1.565);
+    const cap=sqrt(max(0,1-sat((y-1.706)/.122)**2));
+    return [(.126*cap+lift)*pow(sin(a),.91),y,.002-((co>0?.151:.128)*cap+lift)*pow(co,.95)];
   }
-  lens(rubber,.14,.168,1.617,1.751,leather);
-  lens(0x283d50,.141,.172,1.628,1.733,glass);
-  lens(0xc4c7b9,.14,.158,1.734,1.755,shell);
+  surface(0xa4aeae,shell,32,12,(i,k,u)=>vertex(...crown(u*tau,i/11),i?.86+.018*i:.53,shell));
+  tube(black,Array.from({length:33},(_,k)=>crown(k*tau/32,0,.001)),.005,leather,6);
+  // Roll the opaque visor into the bridge of the oxygen mask, leaving a
+  // slim rubber edge and a shallow brow shield above the lens.
+  function lens(u,v){
+    const a=u*2-1,m=abs(a),curve=sin(v*PI),theta=a*1.387;
+    const bottom=1.602+.056*Math.exp(-24*a*a)+.072*m**3.8,top=1.742-.028*m**3;
+    return [(.14+.005*curve-.017*(1-v)**2)*sin(theta),bottom+(top-bottom)*v,
+      -.037-(.141+.012*curve)*cos(theta)];
+  }
+  surface(0x151d22,glass,27,9,(i,k,u)=>vertex(...lens(u,i/8),.73+.05*i,glass),false);
+  for(const v of [0,1])
+    tube(black,Array.from({length:27},(_,k)=>lens(k/26,v)),v?.006:.0045,leather,6);
+  surface(0x879596,shell,27,5,(i,k,u)=>{
+    const [x,y,z]=lens(u,1),v=i/4;
+    vertex(x*(1-.155*v),y+.004+.052*v,z-.006+.067*v*v,i?1:.71,shell);
+  },false);
+  pad(slate,0,1.751,-.185,.032,.037,.012,leather);
+  pad(steel,0,1.752,-.192,.022,.012,.004,iron);
   for(const s of sides){
-    pad(rubber,.128*s,1.632,.004,.043,.119,.126,leather);
-    pad(slate,.141*s,1.644,.006,.031,.11,.116,shell);
-    pad(steel,.146*s,1.688,-.038,.027,.038,.071,iron);
-    strap(rubber,[[.134*s,1.68,-.054],[.142*s,1.697,-.028],[.136*s,1.716,.019]],.026,[0,1,0]);
-    strap(white,[[.056*s,1.666,.157],[.056*s,1.726,.155],[.056*s,1.763,.137],
-      [.052*s,1.795,.109],[.05*s,1.816,.067],[.05*s,1.822,.015]],.026);
-    strap(olive,[[.151*s,1.61,.025],[.147*s,1.609,-.059],[.114*s,1.595,-.107],
+    loft(0x899394,[[1.558,.006,.025,.004,.109*s],[1.57,.017,.055,.004,.114*s],
+      [1.595,.024,.07,.002,.117*s,.66],[1.636,.023,.076,-.004,.12*s,.71],
+      [1.668,.02,.07,-.011,.119*s],[1.692,.014,.054,-.012,.115*s],
+      [1.705,.004,.034,-.016,.111*s]],12,shell);
+    tube(black,[[.135*s,1.672,-.064],[.144*s,1.692,-.042],[.14*s,1.711,-.016]],.014,leather,9);
+    tube(steel,[[.118*s,1.697,-.047],[.154*s,1.697,-.047],[.158*s,1.697,-.047]],
+      i=>i===2?.001:.013,iron,10,[0,1,0]);
+    strap(white,Array.from({length:9},(_,k)=>crown(PI+s*(.365+.044*k),.197+.088*k,.003)),.024);
+    strap(olive,[[.14*s,1.61,.025],[.137*s,1.609,-.059],[.114*s,1.595,-.107],
       [.052*s,1.59,-.155]],.029,[0,1,0]);
     pad(steel,.109*s,1.593,-.119,.028,.034,.019,iron);
   }
-  pad(slate,0,1.652,.15,.084,.031,.009,leather);
-  pad(white,0,1.653,.156,.065,.01,.004);
+  pad(slate,0,1.652,.129,.084,.031,.009,leather);
+  pad(white,0,1.653,.135,.065,.01,.004);
   loft(0x414946,[[1.534,.001,.001,-.118],[1.542,.043,.042,-.133],
     [1.564,.064,.05,-.144],[1.601,.068,.046,-.151],
     [1.636,.043,.029,-.166],[1.658,.019,.018,-.174],[1.66,.001,.001,-.17]],14,leather);
@@ -309,6 +340,58 @@ function helmet(g,chest){
   },leather,9);
   g.mix(chest,0);
   return head;
+}
+
+// All grip coordinates are relative to the centre of the 28 mm toggle.
+// The hand points along +Y. Individual fingertips curl back towards the
+// palm, and the three shared flexion axes straighten in sequence on exit.
+const baseJoint=vec(0,.014,.03),middleJoint=vec(0,.035,.006),
+  tipJoint=vec(0,.018,-.026),thumbJoint=vec(0,-.045,.012);
+function glove(g,s,side){
+  const {part,loft,tube,strap}=g;
+  const proximal=part(side+'knuckles'),fingers=part(side+'fingers'),tips=part(side+'fingertips');
+  const thumb=part(side+'thumb'),hand=part(side+'glove');
+  const hide=0x373e33,reinforcement=0x272d27;
+  // Continuous gauntlet, thenar pad and arched palm. Flatten the heel
+  // against the grip and let the pinky edge taper into the wrist.
+  loft(hide,[[-.097,.031,.027],[-.09,.038,.032],[-.079,.04,.033],
+    [-.071,.038,.03,.002],[-.06,.041,.029,.006,-.002*s],
+    [-.045,.047,.029,.012,-.004*s],[-.029,.048,.023,.021,-.003*s,.74],
+    [-.012,.047,.018,.03,0,.67],[.005,.046,.016,.033,0,.64],
+    [.014,.043,.013,.032,0,.61],[.021,.034,.006,.031],[.022,.001,.001,.031]],14,leather);
+  loft(reinforcement,[[-.084,.041,.034],[-.081,.043,.036],
+    [-.069,.042,.033,.002],[-.067,.039,.031,.002]],12,leather);
+  // Stitched back panel curves across the four metacarpals.
+  for(const b of sides){
+    tube(olive,[[b*.024,-.065,.026],[b*.029,-.044,.035],
+      [b*.033,-.024,.04],[b*.032,.003,.044],[b*.018,.009,.048]],.0019,leather,5);
+  }
+  // Joint radii swell through the knuckles, narrowing over each flexion
+  // crease. Separate lengths keep the fingers staggered even when open.
+  for(let i=0;i<4;i++){
+    const x=(i-1.5)*s*.022,reach=[.001,.005,0,-.009][i],width=[1,1.05,.99,.89][i];
+    const path=[[x,.003,.032],[x,.011,.032],[x,.022,.029],
+      [x,.031,.018],[x,.039,.002],[x,.033,-.012],[x,.025,-.021],
+      [x,.018,-.029],[x,.006,-.029],[x,-.004-reach,-.027],
+      [x,-.01-reach,-.024],[x,-.012-reach,-.022]];
+    const radius=[.011,.012,.011,.0105,.0118,.0101,.0098,.0106,.0095,.0094,.007,.0003];
+    tube(hide,path,j=>{
+      if(j<3)g.mix(proximal,j*.5,hand);
+      else if(j<6)g.mix(fingers,(j-3)*.5,proximal);
+      else g.mix(tips,min(1,(j-6)*.5),fingers);
+      return radius[j]*width;
+    },leather,8);
+  }
+  tube(olive,[[-s*.023,-.056,.013],[-s*.036,-.044,.003],
+    [-s*.045,-.033,-.009],[-s*.046,-.022,-.025],[-s*.04,-.014,-.038],
+    [-s*.027,-.006,-.043],[-s*.016,.003,-.041],[-s*.012,.007,-.04]],i=>{
+      g.mix(thumb,min(1,i*.5),hand);
+      return [.014,.019,.018,.016,.015,.013,.011,.001][i];
+    },leather,9);
+  const toggle=part(side+'brake toggle');
+  tube(amber,[[-.078,0,0],[-.074,0,0],[.074,0,0],[.078,0,0]],i=>i%3?.014:.003,leather,8,[0,1,0]);
+  strap(amber,[[-.067,.003,0],[-.062,.037,0],[0,.084,0],[.062,.037,0],[.067,.003,0]],.018,[0,0,1]);
+  return {hand,proximal,fingers,tips,thumb,toggle};
 }
 
 function limbs(g,s){
@@ -373,34 +456,21 @@ function limbs(g,s){
   strap(web,[[.104*s,-.121,-.031],[.105*s,-.111,0],[.104*s,-.121,.031]],.012,[0,1,0]);
   strap(web,[[.104*s,-.14,-.031],[.105*s,-.13,0],[.104*s,-.14,.031]],.012,[0,1,0]);
   const forearm=part(side+'cuff');
-  loft(suit,[[.061,.012,.012],[.046,.044,.043],[.013,.061,.063],
-    [-.048,.069,.066],[-.081,.064,.066],[-.099,.068,.068],[-.142,.058,.06],
-    [-.166,.059,.053],[-.18,.055,.054],[-.191,.064,.055],
-    [-.207,.052,.049],[-.218,.047,.047],[-.234,.048,.046],[-.266,.039,.038],
-    [-.279,.035,.033],[-.29,.01,.01]],12,textile,1.11);
+  // Offset the elbow point and the outer muscle belly. Gather the folds
+  // against the narrow keeper band just above the glove.
+  loft(suit,[[.061,.012,.012],[.046,.044,.043,.01],[.013,.062,.063,.008],
+    [-.048,.07,.066,.003,.006*s],[-.081,.065,.066,.001,.007*s],
+    [-.099,.068,.066,0,.006*s],[-.142,.059,.059,-.003,.005*s],
+    [-.166,.059,.053,-.004,.004*s],[-.18,.055,.054,-.004,.003*s],
+    [-.191,.062,.056,-.003],[-.207,.052,.049],[-.218,.047,.047],
+    [-.234,.048,.046],[-.266,.039,.038],[-.279,.035,.033],[-.29,.01,.01]],12,textile,1.11);
   loft(web,[[-.198,.043,.046],[-.208,.056,.055],[-.235,.05,.05],[-.241,.044,.045]],12);
-  loft(rubber,[[-.237,.047,.047],[-.249,.048,.046],[-.298,.039,.039],[-.31,.028,.028]],12,leather);
-  const fingers=part(side+'fingers'),hand=part(side+'glove');
-  pad(0x373e33,0,-.01,.014,.098,.094,.072,leather);
-  pad(rubber,0,-.017,.044,.088,.059,.018,leather);
-  for(let i=0;i<4;i++){
-    const x=(i-1.5)*s*.022,h=.049-.004*abs(i-1);
-    tube(0x353932,[[x,.011,.033],[x,h-.008,.019],[x,h,-.004],
-      [x,h-.009,-.026],[x,h-.029,-.037],[x,h-.048,-.024]],j=>{
-        g.mix(fingers,j>=4?1:j===3?.48:j===2?.1:0);
-        return j===5?.006:.012;
-      },leather,7);
-  }
-  g.mix(fingers,0);
-  tube(olive,[[-s*.035,-.019,.005],[-s*.051,-.026,-.014],[-s*.046,-.016,-.042],
-    [-s*.029,.005,-.044],[-s*.017,.008,-.038]],i=>.019-.002*i,leather,8);
-  const toggle=part(side+'brake toggle');
-  tube(amber,[[-.078,0,0],[-.074,0,0],[.074,0,0],[.078,0,0]],i=>i%3?.014:.003,leather,8,[0,1,0]);
-  strap(amber,[[-.067,.003,0],[-.062,.037,0],[0,.084,0],[.062,.037,0],[.067,.003,0]],.018,[0,0,1]);
-  return {thigh,shin,boot,arm,forearm,hand,fingers,toggle};
+  loft(rubber,[[-.226,.045,.043],[-.233,.051,.049],[-.246,.049,.045],
+    [-.251,.044,.042],[-.258,.045,.043],[-.276,.039,.037],[-.295,.023,.021]],12,leather);
+  return {thigh,shin,boot,arm,forearm,...glove(g,s,side)};
 }
 
-const down=vec(0,-1,0),pelvis=vec(0,.934,-.02),neck=vec(0,1.522,0),knuckles=vec(0,.047,-.003);
+const down=vec(0,-1,0),pelvis=vec(0,.934,-.02),neck=vec(0,1.522,0);
 const seatCenter=vec(0,1.24,.18);
 function pivot(bone,origin){
   bone.position.copy(origin).applyQuaternion(bone.quaternion).negate().add(origin);
@@ -413,14 +483,15 @@ export function createRescuePilot(group){
   // puts every joint at zero. Only the small bone palette changes each frame.
   chest.add(head);
   for(const {lever,tab} of releases){chest.add(lever);lever.add(tab)}
-  for(const {arm,forearm,hand,fingers,toggle} of joints){
+  for(const {arm,forearm,hand,proximal,fingers,tips,thumb,toggle} of joints){
     chest.add(arm,forearm,hand);
-    hand.add(fingers,toggle);
+    hand.add(proximal,fingers,thumb,toggle);
+    fingers.add(tips);
   }
   group.add(pilot,seat);
   const plume=createPlume(seat);
   const anchors={grips:pairs(),shoulders:pairs()};
-  const direction=vec(),bend=vec(),tmp=vec();
+  const direction=vec(),bend=vec(),tmp=vec(),swing=new T.Quaternion();
   function moveSeat(t,r){
     seat.visible=t<2.7&&r.status==='descending';
     if(!seat.visible)return;
@@ -439,7 +510,7 @@ export function createRescuePilot(group){
     direction.subVectors(target,bone.position).normalize();
     bone.quaternion.setFromUnitVectors(down,direction);
   }
-  function arms({arm,forearm,hand,fingers,toggle},s,grip,raise,pull,cut,stand,t,sky,dive,spread,steer){
+  function arms({arm,forearm,hand,proximal,fingers,tips,thumb,toggle},s,grip,raise,pull,cut,stand,t,sky,dive,spread,steer){
     arm.position.set(s*.203,1.406,0);
     grip.set(.057*s,1.069,-.279)
       .lerp(tmp.set(s*(.324+.041*pull),1.794-.585*pull,-.259-.028*pull),raise)
@@ -460,17 +531,37 @@ export function createRescuePilot(group){
     direction.subVectors(grip,arm.position);
     const length=direction.length();
     direction.multiplyScalar(1/length);
-    bend.set(s*.82,-.91,.63+sky*(.89*dive-.34));
+    // When the hands sweep aft in a dive, favour the back of the
+    // shoulder over the outside. A fixed outboard bias can line up with
+    // the reach direction and flip the elbow during canopy deployment.
+    bend.set(s*(.82-.62*sky),-.91,.63+sky*(.89*dive-.34));
     bend.addScaledVector(direction,-bend.dot(direction)).normalize();
     const reach=.5*(length+(.313**2-.326**2)/length);
     forearm.position.copy(arm.position).addScaledVector(direction,reach)
       .addScaledVector(bend,sqrt(max(0,.313**2-reach**2)));
     aim(arm,forearm.position);aim(forearm,grip);
     hand.position.copy(grip);
-    hand.rotation.set(.39*stand-.12*pull+.23*sky,-s*(.14+.29*sky),
+    // Carry the desired roll of each palm onto the elbow-to-grip axis.
+    // The weighted aim keeps wrist flexion below 19 degrees even when
+    // braking hard or bringing the arms down after touchdown.
+    hand.rotation.set(-2.36*stand-.12*pull+.23*sky,-s*(.14+.29*sky),
       s*(.135*raise-.11*pull-(.48+2.18*dive+.49*spread)*sky));
-    fingers.rotation.x=2.04*max(sky,smooth(cut*4));
-    pivot(fingers,knuckles);
+    tmp.set(0,1,0).applyQuaternion(hand.quaternion);
+    direction.lerp(tmp,.24).normalize();
+    hand.quaternion.premultiply(swing.setFromUnitVectors(tmp,direction));
+    const open=max(sky,smooth(cut*4),.62*stand);
+    proximal.rotation.x=.76*open;
+    pivot(proximal,baseJoint);
+    fingers.rotation.x=2.04*open;
+    // Both phalanges live in palm space. Place the middle hinge at the
+    // moving end of the proximal bone, then rotate the tip in its frame.
+    pivot(fingers,middleJoint);
+    fingers.position.add(tmp.copy(middleJoint).applyQuaternion(proximal.quaternion)
+      .add(proximal.position).sub(middleJoint));
+    tips.rotation.x=1.05*open;
+    pivot(tips,tipJoint);
+    thumb.rotation.set(.26*open,s*.74*open,s*.11*open);
+    pivot(thumb,thumbJoint);
     // Collapse the toggles into the glove until the hands reach the risers.
     toggle.scale.setScalar(max(.001,smooth((raise-.44)*2.5)*(1-stand)*(1-sat(cut*4))));
     grip.applyQuaternion(chest.quaternion).add(chest.position);

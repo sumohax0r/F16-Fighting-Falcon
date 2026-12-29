@@ -6,6 +6,7 @@ import {Flight,position} from '../dist/flight.js';
 import {sortie,tick} from '../dist/missions.js';
 import {attach,presets} from '../dist/payload.js';
 import {launch,flyMissile,flyBomb} from '../dist/operations.js';
+import {stepSalvo} from '../dist/air-salvo.js';
 import {updateFree} from '../dist/practice.js';
 import {createFormation} from '../dist/formation.js';
 
@@ -71,6 +72,29 @@ test('Glacier Pursuit tracks the actual missile, ignores a depleted rail and clo
     weapon_type:'missile',aim_mode:'guided',target_type:'drone'});
   assert.deepEqual(params('dogfight_finish')[0],{game_mode:'mission',mission_id:5,
     opponent_type:'drone',duration_seconds:2,outcome:'win'});
+});
+
+test('a salvo credits both impacts once, including when the second missile hits first',()=>{
+  const {f,m}=setup(0,presets.Dogfight),results=[];
+  beginCombat(f,m);
+  for(const z of [-2300,-750]){
+    m.target=position(0,300,z);
+    launch(f,m,true,silent);
+    const shot=m.rockets.at(-1);
+    shot.track={pos:m.target,hostile:true};
+    shot.dir.subVectors(m.target,shot.pos).normalize();
+  }
+  const sight=m.target=position(200,600,-4000);
+  for(let i=0;i<420&&m.rockets.length;i++){
+    f.time+=1/60;
+    stepSalvo(f,m,1/60,ground,(shot,result)=>results.push([shot.serial,result]));
+    assert.equal(m.target,sight);
+  }
+  finishCombat(m,'exit');
+  assert.deepEqual(results,[[2,'hit'],[1,'hit']]);
+  assert.equal(count('missile_fired'),2);
+  assert.deepEqual(params('weapon_impact').map(p=>p.target_type),['aircraft','aircraft']);
+  assert.equal(count('weapon_miss'),0);
 });
 
 test('guided bomb outcomes distinguish hitting the assigned ship from terrain masking it',()=>{

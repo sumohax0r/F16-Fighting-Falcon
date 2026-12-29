@@ -12,7 +12,7 @@ export const crossingSpecs=[
   {station:17000,kind:'bridge',height:85}
 ];
 const V=(...p)=>new T.Vector3(...p);
-const {abs,min,max,cos,sin,floor,PI}=Math,sides=[-1,1];
+const {abs,min,max,cos,sin,PI}=Math,sides=[-1,1];
 const layouts=new Map();
 export function crossingLayout(spec){
   if(layouts.has(spec))return layouts.get(spec);
@@ -56,14 +56,15 @@ function fabricate(s,draw=true){
     if(last?.batch===batch&&last.start+last.count===start)last.count+=count;
     else piece.parts.push({batch,start,count});
   }
-  function add(batch,g,center,scale,c,rot,faces=63){
+  function add(batch,g,center,scale,c,rot,firstFace=0,endFace=6){
     if(!draw)return;
     const base=batch.length/9;
     const attrs=g.attributes;
-    mark(batch,center.x,base,attrs.position.count);
+    const first=firstFace*4,end=g===cube?endFace*4:attrs.position.count;
+    mark(batch,center.x,base,end-first);
     const patina=.87+.21*((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
     color.setHex(c);
-    for(let i=0;i<attrs.position.count;i++){
+    for(let i=first;i<end;i++){
       p.fromBufferAttribute(attrs.position,i).multiply(scale);
       n.fromBufferAttribute(attrs.normal,i);
       if(rot){p.applyQuaternion(rot);n.applyQuaternion(rot)}
@@ -72,8 +73,28 @@ function fabricate(s,draw=true){
       batch.push(p.x,p.y,p.z,n.x,n.y,n.z,k*color.r,k*color.g,k*color.b);
     }
     const indices=batch.indices??=[];
-    if(faces===63){for(const i of g.index.array)indices.push(i+base)}
-    else for(let i=0;i<36;i++)if(faces&(1<<floor(i/6)))indices.push(g.index.array[i]+base);
+    const stop=g===cube?endFace*6:g.index.count;
+    for(let i=firstFace*6;i<stop;i++)indices.push(g.index.array[i]+base-first);
+  }
+  // Exposed sheet faces and tunnel lining share the steel batch. Keep the
+  // winding of each quad and let its vertex colours carry light into the bore.
+  function panel(p0,p1,p2,p3,front,back=front){
+    if(!draw)return;
+    const base=solids.length/9;
+    mark(solids,(p0[0]+p1[0]+p2[0]+p3[0])*.25,base,4);
+    p.set(...p0);
+    n.crossVectors(a.set(...p1).sub(p),b.set(...p3).sub(p)).normalize();
+    color.setHex(front);
+    for(const v of [p0,p1,p2,p3]){
+      if(v===p2)color.setHex(back);
+      solids.push(...v,n.x,n.y,n.z,color.r,color.g,color.b);
+    }
+    solids.indices.push(base,base+1,base+2,base,base+2,base+3);
+  }
+  function block(x,y,z,w,h,d,physical=true){
+    const shape={piece:span.at(x),x0:x-w/2,x1:x+w/2,y0:y-h/2,y1:y+h/2,z0:z-d/2,z1:z+d/2};
+    if(physical)hits.push(shape);
+    obstacles.push(shape);
   }
   function box(x,y,z,w,h,d,c,physical=false,joined=false){
     if(!wire&&w>24){
@@ -90,11 +111,9 @@ function fabricate(s,draw=true){
     }
     // Keep the slab ends but omit hidden interfaces between adjacent
     // strips of trim. Road paint and asphalt only expose their upper face.
-    const paint=!wire&&h<=.14&&y>=s.height-.1&&w>1;
-    add(solids,cube,V(x,y,z),V(w,h,d),c,null,paint?4:joined&&d<11?60:63);
-    const shape={piece:span.at(x),x0:x-w/2,x1:x+w/2,y0:y-h/2,y1:y+h/2,z0:z-d/2,z1:z+d/2};
-    if(physical)hits.push(shape);
-    if(!paint)obstacles.push(shape);
+    const paint=!wire&&!physical&&h<=.14&&abs(y-s.height)<=.1;
+    add(solids,cube,V(x,y,z),V(w,h,d),c,null,paint||joined&&d<11?2:0,paint?3:6);
+    if(!paint)block(x,y,z,w,h,d,physical);
   }
   function rod(from,to,width,c,physical=false){
     a.set(...from);b.set(...to);
@@ -119,7 +138,7 @@ function fabricate(s,draw=true){
     if(!light)hits.push(shape);
     obstacles.push(shape);
   }
-  const tools={box,rod,orb,lines};
+  const tools={box,rod,orb,lines,panel,block};
   if(s.kind==='bridge')viaduct(s,tools);
   else transmission(s,tools);
   s.hits=hits;s.obstacles=obstacles;
@@ -138,7 +157,7 @@ function fabricate(s,draw=true){
   if(lines.length){
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(lines,3));
-    for(let i=0;i<lines.length;i+=6)mark(lines,(lines[i]+lines[i+3])*.5,i/3,2);
+    for(let i=0;i<lines.length;i+=6)mark(lines,lines.owner?.[i]??(lines[i]+lines[i+3])*.5,i/3,2);
     lines.position=g.attributes.position;
     group.add(new T.LineSegments(g,new T.LineBasicMaterial({color:0x3c4244})));
   }
@@ -153,7 +172,7 @@ function fabricate(s,draw=true){
 
 // A deck truss with a shallow rise in its lower chord. Bearing shoes sit
 // on the river side of each portal. Nothing stands in the middle channel.
-function viaduct(s,{box,rod,orb,lines}){
+function viaduct(s,{box,rod,orb,lines,panel,block}){
   const H=s.height,abut=s.spans.map(x=>x-Math.sign(x)*14);
   const [a,b]=abut,mid=(a+b)/2,len=b-a;
   const cells=2*Math.round(len/23),step=len/cells;
@@ -161,20 +180,21 @@ function viaduct(s,{box,rod,orb,lines}){
   const full=s.spans[1]-s.spans[0],rail=len+14;
   // Surface joints use the thin line batch. Keep every segment inside a
   // single bay so the line and its substrate hinge about the same bearing.
-  const seam=(p,q)=>lines.push(...p,...q);
+  const seam=(p,q,owner)=>{
+    if(owner!==undefined)(lines.owner??={})[lines.length]=owner;
+    lines.push(...p,...q);
+  };
   box(mid,H-1,0,full,1.88,11.6,steel,true);
-  box(mid,H-.07,0,full,.14,10.5,0x43464a);
-  box(mid,H+.015,0,full,.04,.18,yellow);
-  for(let x=a-5;x<b+7;x+=6){
-    const l=x-1.4,r=x+1.4,cut=a+Math.ceil((l-a)/step)*step;
-    if(cut>l&&cut<r){
-      box((l+cut)/2,H+.018,.35,cut-l,.04,.13,ice);
-      box((r+cut)/2,H+.018,.35,r-cut,.04,.13,ice);
-    }else box(x,H+.018,.35,2.8,.04,.13,ice);
-  }
+  box(mid,H-.07,0,rail,.14,10.5,0x43464a);
+  for(const side of sides)box(mid,H+.015,side*.14,rail,.04,.13,yellow);
   for(const d of sides){
     const z=d*4.75;
-    box(mid,H+.018,d*4.07,full,.04,.18,ice);
+    // Folded metal, paint and reflector plates on the outward web.
+    const plate=(u,v,y,h,offset,c,slant=0)=>{
+      const l=d<0?v:u,r=d<0?u:v,f=d*offset;
+      panel([l,y,f],[r,y,f],[r+slant,y+h,f],[l+slant,y+h,f],c);
+    };
+    box(mid,H+.018,d*4.07,rail,.04,.18,ice);
     // The corrugated barrier and tubular rail terminate in the wing walls.
     box(mid,H+.14,d*5.37,rail,.4,.85,zinc,true);
     box(mid,H+.76,d*5.29,rail,.36,.16,steel);
@@ -195,10 +215,14 @@ function viaduct(s,{box,rod,orb,lines}){
       // Backing rib over the post and paired bolt rows on the lap.
       box(x,y,z+d*.58,.135,.76,.06,iron);
       box(x,H-2.31,z+d*.59,.16,.66,.06,iron);
-      for(const u of [x+.26,x+.58]){
-        for(const [level,face] of [[y,z+d*.574],[H-2.31,z+d*.584]]){
-          for(const h of [-.36,0,.36])
-            seam([u-.088,level+h,face],[u+.088,level+h,face]);
+      for(const [level,face] of [[y,5.33],[H-2.31,5.34]]){
+        plate(x-.7,x+.7,level-.5,1,face,i%2?primer:rust);
+        for(const side of sides){
+          for(const t of [.26,.58]){
+            const u=x+side*t;
+            for(const h of [-.36,0,.36])
+              seam([u-.088,level+h,d*(face+.01)],[u+.088,level+h,d*(face+.01)],x);
+          }
         }
       }
       if(i===cells)break;
@@ -206,6 +230,15 @@ function viaduct(s,{box,rod,orb,lines}){
       rod([x,y,z],[next,low(i+1),z],.96,rust,true);
       for(const h of [-.49,.49])
         rod([x,y+h,z+d*.44],[next,low(i+1)+h,z+d*.44],.19,h<0?iron:primer);
+      // Splice seams and fasteners follow the slope of the lower chord.
+      for(const sign of sides){
+        const web=(u,h)=>[x+u,y+u/step*(low(i+1)-y)+sign*h,z+d*.49];
+        seam(web(.81,.35),web(step-.81,.35));
+        for(let k=1;k<=8;k++){
+          const u=step*k/9;
+          seam(web(u-.08,.22),web(u+.08,.22));
+        }
+      }
       const top=j?H-2:y,end=j?low(i+1):H-2;
       rod([x,top,z],[next,end,z],.76,primer,true);
       rod([x,top,z+d*.36],[next,end,z+d*.36],.21,rust);
@@ -215,13 +248,22 @@ function viaduct(s,{box,rod,orb,lines}){
         const u=x+k*step/4;
         box(u,H+.76,d*5.4,.16,1.23,.17,steel);
         if(!k)box(u,H+1.23,d*5.52,.44,.38,.11,yellow);
+        else plate(u-.07,u+.07,H+1,.24,5.49,(i+k)%2?yellow:ice);
+        for(const h of [.39,1.19]){
+          seam([u-.075,H+h,d*5.50],[u+.075,H+h,d*5.50]);
+          seam([u-.075,H+h+.06,d*5.50],[u+.075,H+h+.06,d*5.50]);
+        }
       }
-      // Faded hazard panels along the fascia, with clear breaks between bays.
+      // Handed hazard bands point toward the nearest abutment. Leave a
+      // clear margin at each folded edge and around the drain downpipe.
       box(x+step*.5,H-.99,d*5.82,step-.28,1.17,.09,i%2?ice:rust);
-      // Folded fascia panels, with standing seams at the rail posts.
-      for(let k=1;k<4;k++){
-        const u=x+k*step/4;
-        seam([u,H-1.56,d*5.88],[u,H-.41,d*5.88]);
+      for(let k=0;k<4;k++){
+        const u=x+k*step/4,v=u+step/4;
+        if(k)seam([u,H-1.56,d*5.88],[u,H-.41,d*5.88]);
+        const stripe=(u+v)/2+(j?.42:-.42);
+        plate(stripe-.36,stripe+.36,H-1.44,.92,5.876,i%2?rust:ice,j?-.84:.84);
+        for(const bolt of [u+.34,v-.34])for(const h of [-1.34,-.62])
+          seam([bolt-.06,H+h,d*5.89],[bolt+.06,H+h,d*5.89]);
       }
       for(const h of [-1.44,-.52])
         seam([x+.18,H+h,d*5.88],[next-.18,H+h,d*5.88]);
@@ -235,8 +277,14 @@ function viaduct(s,{box,rod,orb,lines}){
       for(const edge of [4.33,4.9])
         seam([drain-.5,H+.016,d*edge],[drain+.5,H+.016,d*edge]);
       box(drain,H-1.12,d*5.9,.37,1.91,.35,steel);
-      for(const h of [-.56,-1.62])
+      for(const h of [-.56,-1.62]){
+        plate(drain-.18,drain+.18,H+h-.09,.18,6.081,zinc);
         seam([drain-.18,H+h,d*6.09],[drain+.18,H+h,d*6.09]);
+      }
+      for(const u of [drain-1.25,drain+1.25]){
+        plate(u-.12,u+.12,H-2.21,.36,5.96,zinc);
+        for(const off of [-.095,.095])seam([u+off,H-2.21,d*5.97],[u+off,H-1.85,d*5.97]);
+      }
       if(i%4===0){
         box(x,H+1.54,d*5.42,.2,.96,.2,iron);
         orb(x,H+2.12,d*5.42,.21,orange,true);
@@ -253,6 +301,21 @@ function viaduct(s,{box,rod,orb,lines}){
     if(i%4===0)for(let k=0;k<30;k++){
       const z=-4.8+.32*k;
       seam([x+.06,H+.045,z],[x+.24,H+.045,z]);
+    }
+    if(i===cells)break;
+    // Gussets at the crossing of each pair of lateral braces are visible
+    // from the river. Rivet each arm and splice the soffit at the bearing.
+    const u=x+step*.5;
+    for(const y of [(low(i)+low(i+1))/2-.218,H-2.24]){
+      panel([u-.89,y,-.66],[u+.89,y,-.66],[u+.89,y,.66],[u-.89,y,.66],zinc);
+      for(const end of sides)for(const side of sides)for(const t of [.32,.61]){
+        const v=u+end*t,z=side*t*.77;
+        seam([v-.1,y-.01,z],[v+.1,y-.01,z]);
+      }
+    }
+    for(const side of sides)for(const dz of [1.33,2.58,3.82]){
+      const z=side*dz;
+      seam([x+.36,H-1.96,z],[x+step-.36,H-1.96,z]);
     }
   }
   for(const [i,d] of sides.entries()){
@@ -299,23 +362,54 @@ function viaduct(s,{box,rod,orb,lines}){
       box(wall+6*d,H+7.89,side*7.79,10,.46,.39,0x494741);
       box(wall+d,H+6.26,side*8.03,1.06,1.56,.22,dark);
       for(const j of sides)box(wall+d,H+6.26+j*.38,side*8.19,.81,.45,.12,yellow);
-      box(wall+6*d,H+1.7,side*5.18,12,3.45,.23,dark);
       box(wall-.08*d,H+1.62,side*5.61,.27,3.24,.57,yellow);
       for(let k=0;k<4;k++)box(wall-.24*d,H+.36+.82*k,side*5.61,.1,.4,.58,dark);
-      for(let k=0;k<3;k++)orb(wall+d*(.44+k*1.56),H+3.11,side*5,.11,0xffbd54,true);
     }
     box(wall+8*d,H+9.15,0,16.84,1.07,16.35,0x918f84,true);
     box(wall+8*d,H+9.76,0,17.35,.28,16.9,0xb4af9f);
     box(wall-.41*d,H+8.92,0,.65,1.49,1.14,0xb4af9f);
-    box(wall+3*d,H+1.58,0,.3,3.18,10.4,0x0e1013,true);
-    // Segmental arch with separate stone voussoirs and a recessed black throat.
-    for(let i=0;i<18;i++){
-      const angle=(i+.5)*PI/18,y=5.17*sin(angle),z=5.17*cos(angle);
-      box(wall+3*d,H+3.1+y/2,z,.29,y+.25,1.01,0x0e1013,true);
-      box(wall+7*d,H+5.88+y/2,z,13.85,5.51-y,1.02,stone,true);
-      const point=j=>[wall-.13*d,H+3.2+5.55*sin(j*PI/18),5.55*cos(j*PI/18)];
-      rod(point(i),point(i+1),.78,i%2?0xaaa699:0x929084);
+    // Survey the whole lane width. Fade the pavement, paint and continuous
+    // barrel vault into darkness just before the first exposed rock.
+    const radius=5.24,spring=3.17,night=0x06080b;
+    const at=(u,y,z)=>[wall+d*u,H+y,d*z];
+    let depth=3;
+    while(depth<6&&[-radius,-2.62,0,2.62,radius].every(z=>s.heightAt(wall+d*(depth+.5),z)<H-.25))
+      depth+=.25;
+    const strip=(z,width,h,c)=>{
+      const l=z-width/2,r=z+width/2;
+      panel(at(0,h,l),at(0,h,r),at(depth,h,r),at(depth,h,l),c,night);
+    };
+    strip(0,2*radius,0,0x43464a);
+    for(const side of sides){
+      strip(side*.14,.13,.035,yellow);
+      strip(side*4.07,.18,.038,ice);
+      const z=side*(radius-.01),lo=side>0?0:spring,hi=spring-lo;
+      panel(at(0,lo,z),at(0,hi,z),at(depth,hi,z),at(depth,lo,z),0x696458,night);
+      for(let k=0;k<3;k++){
+        const u=(.1+.36*k)*depth;
+        box(wall+d*u,H+3.11,side*5.16,.42,.34,.2,iron);
+        orb(wall+d*u,H+3.11,side*5,.11,0xffbd54,true);
+      }
     }
+    const arch=(u,j,r=radius)=>at(u,spring+r*sin(j*PI/18),r*cos(j*PI/18));
+    const crown=j=>at(0,8.62,radius*cos(j*PI/18));
+    for(let j=0;j<18;j++){
+      const k=j+1,p=arch(0,j),q=arch(0,k),r=radius+.68;
+      panel(p,q,arch(depth,k),arch(depth,j),0x504e49,night);
+      panel(crown(j),crown(k),q,p,stone);
+      // Alternating dressed wedges project out from the wall.
+      const u=-.62,c=j%2?0xaaa699:0x929084;
+      panel(arch(u,j,r),arch(u,k,r),arch(u,k),arch(u,j),c);
+      panel(arch(u,j),arch(u,k),q,p,0x80786b);
+      panel(arch(u,k,r),arch(u,j,r),arch(0,j,r),arch(0,k,r),c);
+      seam(arch(u-.01,j),arch(u-.01,j,r));
+      for(const v of [1,2.55,4.1])seam(arch(v,j,radius-.02),arch(v,k,radius-.02));
+      // Keep the impact volumes behind the lining, one per arch segment.
+      const y=(p[1]+q[1])*.5;
+      block(wall+d*(depth+u)/2,(H+8.62+y)/2,(p[2]+q[2])/2,depth-u,H+8.62-y,abs(p[2]-q[2]));
+    }
+    panel(at(depth,0,-radius),at(depth,0,radius),at(depth,8.62,radius),at(depth,8.62,-radius),night);
+    block(wall+d*(depth+.15),H+4.31,0,.3,8.62,2*radius);
   }
 }
 
@@ -520,17 +614,24 @@ export function buildCrossings(scene){
       point.kind=hit;return point;
     },
     strike(point,radius,time,store,report){
+      let count=0;
       for(const spec of crossingSpecs){
         const s=crossingLayout(spec);
         if(!s||point.distanceToSquared(s.origin)>(650+radius)**2)continue;
-        if(!s.hits)fabricate(s,false);
         delta.subVectors(point,s.origin);
         p.set(delta.dot(s.right),delta.y,-delta.dot(s.forward));v.set(0,0,0);
+        if(store==='bombNova'){
+          if(abs(p.z)>radius+13||p.x<s.spans[0]-radius||p.x>s.spans[1]+radius)continue;
+          if(!active.has(s))build(s);
+          count+=s.sections.wave(p.x,p.y,p.z,radius,time,report,s.kind);
+          continue;
+        }
+        if(!s.hits)fabricate(s,false);
         if(!s.hits.some(h=>!h.piece.down&&touches(h,radius,0)))continue;
         if(!active.has(s))build(s);
         return s.sections.strike(p.x,radius*(s.kind==='bridge'?1.28:1.86),time,report,s.kind);
       }
-      return 0;
+      return count;
     },
     reset(){for(const s of active.keys())s.sections.reset()}
   });

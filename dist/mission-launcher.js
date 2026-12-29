@@ -214,8 +214,7 @@ function rack({box,part,drum}){
   }
 }
 
-// Keep the original body vertex order for the mission light bake. The
-// fittings share one additional indexed mesh and the normal distance tiers.
+// Keep the original body vertex order for the mission light bake.
 function fittings({box,bar,part}){
   // Hatch hinge, grab handle, and rain gutters around the roof access path.
   box(shadow,-.54,3.094,-2.086,.55,.094,.18);
@@ -274,6 +273,185 @@ function fittings({box,bar,part}){
   }
 }
 
+// Work in the inclined rack's frame so the bands, locks and wiring stay
+// concentric with their canisters.
+function tubeHardware({box,bar,part}){
+  const seal=new T.TorusGeometry(.244,.013,5,20);
+  const face=axis(pitch),along=axis(halfPi+pitch);
+  for(const x of [-.73,0,.73]){
+    for(const y of [-.36,.36]){
+      for(const d of sides){
+        part(seal,d<0?alloy:steel,...point(x,y,d*2.369),1,1,1,face);
+        for(const u of sides){
+          // Paired locking dogs with exposed pins and a slot in the end plate.
+          box(soot,...point(x,y+.147*u,2.38*d),.161,.067,.016,pitch);
+          box(steel,...point(x,y+.143*u,2.393*d),.12,.024,.017,pitch);
+          box(sage,...point(x+.143*u,y,2.408*d),.059,.105,.021,pitch);
+          part(nut,iron,...point(x+.143*u,y,2.427*d),.023,.018,.023,along);
+        }
+        part(shell,iron,...point(x,y,d*2.206),.347,.078,.347,along);
+        part(shell,edge,...point(x,y,d*2.222),.349,.019,.349,along);
+      }
+    }
+    // Armoured conduit and paired plugs between the inspection boxes.
+    for(const u of sides){
+      const a=x+u*.037;
+      for(const d of sides){
+        box(rubber,...point(a,.773,.82*d),.023,.022,1.54,pitch);
+        box(steel,...point(a,.787,1.557*d),.041,.043,.103,pitch);
+        box(iron,...point(x+u*.166,.71,1.34*d),.15,.076,.208,pitch);
+      }
+    }
+    for(const z of [-.991,0,.991]){
+      box(steel,...point(x,.774,z),.183,.038,.062,pitch);
+      box(alloy,...point(x,.798,z),.129,.017,.049,pitch);
+    }
+    box(soot,...point(x,.741,1.677),.221,.116,.215,pitch);
+    box(olive,...point(x,.803,1.677),.193,.033,.173,pitch);
+  }
+  // A guarded feed runs down either side of the frame with the slack
+  // loop outside the pivot. Clamps follow the actual slope of the beam.
+  for(const d of sides){
+    const x=d*1.195;
+    for(const u of sides){
+      const cable=new T.CatmullRomCurve3([
+        point(.73*d,.785,1.58*u),point(1.018*d,.87,1.58*u),
+        point(x,.736,1.58*u),point(x,.171,1.58*u),point(x,.032,1.342*u),
+        point(x,.032,.563*u),point(1.237*d,-.16,.345*u),[1.382*d,3.153,1.7+.166*u]
+      ].map(p=>new T.Vector3(...p)));
+      part(new T.TubeGeometry(cable,26,.023,6),rubber,0,0,0,1,1,1);
+      for(const z of [.6,.96]){
+        box(steel,...point(x,.032,z*u),.082,.091,.079,pitch);
+        box(alloy,...point(1.239*d,.032,z*u),.018,.069,.042,pitch);
+      }
+      for(const h of [-.476,.476]){
+        const z=.904*u;
+        box(shadow,...point(1.153*d,h,z),.071,.212,.367,pitch);
+        box(sage,...point(1.194*d,h,z),.023,.175,.321,pitch);
+        for(let j=-1;j<=1;j++)
+          box(iron,...point(1.213*d,h,z+.084*j),.019,.129,.034,pitch+.36);
+      }
+    }
+    for(const h of [-.36,.36]){
+      // Tube identification bands on the exposed side, clear of the frames.
+      box(shadow,...point(1.073*d,h,0),.023,.175,.597,pitch);
+      box(edge,...point(1.091*d,h,-.21),.017,.125,.105,pitch);
+      for(let j=0;j<3;j++)
+        box(edge,...point(1.091*d,h+.041*(j-1),.058),.017,.018,.336-.053*j,pitch);
+    }
+  }
+}
+
+function hydraulics({box,drum,bar,part}){
+  const line=new T.TorusGeometry(.131,.018,5,16);
+  const across=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),halfPi);
+  for(const d of sides){
+    const axle=axis(0,-d*halfPi);
+    // Slew motor, elevation cylinders, ram clevises and return line.
+    const start=new T.Vector3(d*1.176,1.833,.718);
+    const end=new T.Vector3(...point(d*1.163,-.57,-1.34));
+    const delta=end.clone().sub(start);
+    const piston=new T.Quaternion().setFromUnitVectors(new T.Vector3(0,1,0),delta.clone().normalize());
+    box(shadow,start.x,1.444,start.z,.323,.086,.419);
+    for(const u of sides)box(field,start.x+u*.084,1.646,start.z,.062,.408,.178);
+    for(const [t,h,r,color] of [[.5,1,.056,alloy],[.276,.552,.098,shadow],[.53,.055,.113,steel]]){
+      const p=start.clone().addScaledVector(delta,t);
+      part(shell,color,p.x,p.y,p.z,r,h*delta.length(),r,piston);
+    }
+    for(const p of [start,end]){
+      drum(iron,p.x,p.y,p.z,.128,.208,0,halfPi);
+      part(nut,sage,p.x+.122*d,p.y,p.z,.072,.053,.072,axle);
+    }
+    drum(iron,1.172*d,1.869,2.287,.211,.499);
+    drum(sage,1.172*d,2.131,2.287,.196,.064);
+    for(let j=0;j<5;j++)box(steel,1.372*d,1.733+j*.071,2.287,.061,.031,.215);
+    part(line,steel,1.455*d,3,1.7,1,1,1,across);
+    part(nut,sage,1.477*d,3,1.7,.081,.072,.081,axle);
+    const hose=new T.CatmullRomCurve3([
+      [1.303*d,2.12,2.287],[1.411*d,2.277,2.229],[1.404*d,2.347,1.922],
+      [1.389*d,2.541,1.69],[1.384*d,2.74,1.6]
+    ].map(p=>new T.Vector3(...p)));
+    part(new T.TubeGeometry(hose,17,.028,6),rubber,0,0,0,1,1,1);
+    // Service markings, reach gauges and carrying handles on each jack.
+    for(const z of [-.6,3.48]){
+      for(const u of sides){
+        const side=z+u*.181;
+        box(ochre,1.534*d,1.284,side,.317,.182,.023);
+        for(let j=-1;j<=1;j++)box(iron,d*(1.536+j*.099),1.284,side+.018*u,.041,.191,.016,0,0,d*.354);
+        box(iron,d*2.138,.223,z+.236*u,.288,.04,.034);
+        for(const x of [2.015,2.261])box(iron,d*x,.183,z+.236*u,.041,.109,.034);
+        box(steel,d*2.245,.463,z+.092*u,.043,.331,.027);
+        for(let j=0;j<4;j++)
+          box(j%2?iron:ochre,d*2.272,.374+.054*j,z+.092*u,.016,.029,.053);
+        part(nut,alloy,d*1.414,1.391,side,.026,.047,.026,axis(halfPi));
+      }
+    }
+  }
+}
+
+function fieldKit({box,drum,bar,part}){
+  // Low-profile tool chests sit in the gap between cab and turntable.
+  for(const d of sides){
+    const x=d*.664;
+    box(shadow,x,1.609,-1.025,1.171,.414,.926);
+    box(iron,x,1.836,-1.025,1.191,.067,.944);
+    box(olive,x,1.882,-1.025,1.158,.069,.922);
+    box(field,x,1.926,-1.025,1.038,.028,.813);
+    for(let i=-2;i<=2;i++)box(sage,x+i*.18,1.945,-1.025,.074,.041,.694);
+    for(const u of sides){
+      box(steel,x+.392*u,1.799,-.536,.106,.178,.056);
+      box(alloy,x+.392*u,1.775,-.492,.076,.068,.047);
+      box(steel,d*1.296,1.703,-1.025+u*.155,.132,.085,.051);
+    }
+    box(iron,d*1.358,1.703,-1.025,.04,.047,.342);
+
+    // Split armoured visor, branch guards around lamps, and a folded step.
+    box(field,d*.584,2.846,-3.884,1.107,.053,.253,.18);
+    box(edge,d*.584,2.824,-4.014,1.113,.02,.027);
+    for(const u of [.187,.942]){
+      bar(steel,[d*u,2.754,-3.806],[d*u,2.819,-3.994],.027);
+      box(shadow,d*u,2.731,-3.814,.089,.075,.054,.199);
+    }
+    bar(shadow,[d*1.248,2.072,-3.452],[d*1.211,2.841,-3.296],.038);
+    box(iron,d*1.283,2.09,-2.891,.08,.035,1.514);
+    for(const a of sides){
+      box(iron,d*(.958+a*.124),1.495,-4.18,.021,.311,.022);
+      box(shadow,d*(.958+a*.124),1.497,-4.129,.025,.043,.111);
+      box(steel,d*1.369,1.676,-2.854+.405*a,.032,.181,.027);
+      for(const y of [1.54,1.863])box(iron,1.389*d,y,-3.649+.048*a,.027,.052,.026);
+    }
+    // Two short identification chevrons stamped into the recessed door.
+    for(const z of [-3.014,-2.754])for(const u of sides)
+      box(edge,d*1.365,1.696+u*.047,z,.019,.036,.182,u*.493);
+    for(const y of [.568,.856]){
+      for(let j=-2;j<=2;j++)box(iron,d*1.227,y+.043,-1.924+j*.071,.247,.021,.042);
+      box(sage,1.376*d,y,-1.924,.021,.037,.38);
+    }
+    for(const y of [1.323,1.961])box(iron,d*1.331,y,-2.035,.146,.068,.071);
+    box(steel,d*1.409,1.643,-2.035,.041,.699,.043);
+    for(const z of [-1.073,-.314])for(const y of [.57,.999])
+      part(nut,alloy,1.395*d,y,z,.029,.033,.029,axis(0,halfPi));
+    drum(iron,1.382*d,.891,-.717,.111,.092,0,halfPi);
+    drum(olive,1.443*d,.891,-.717,.089,.046,0,halfPi);
+    box(steel,d*1.475,.891,-.717,.026,.037,.137,.48);
+    box(steel,d*1.089,.551,3.871,.431,.061,.033);
+    for(let j=-2;j<=2;j++)
+      box(tread,d*1.089+j*.074,.835,3.865,.038,.421,.026);
+    box(iron,d*.997,.941,4.109,.441,.035,.025);
+    for(const u of sides)box(iron,d*.997+.183*u,.941,4.085,.035,.218,.087);
+  }
+  // Escape hatch fasteners and a sprung whip base at the rear corner.
+  for(let i=0;i<12;i++){
+    const a=i*Math.PI/6;
+    part(nut,steel,-.54+.407*Math.cos(a),3.158,-2.59+.407*Math.sin(a),.022,.036,.022);
+  }
+  for(const u of sides)box(sage,-.54+u*.183,3.158,-2.589,.041,.043,.608);
+  drum(shadow,1.023,3.098,-1.984,.11,.154);
+  for(let i=0;i<5;i++)drum(i%2?iron:rubber,1.023,3.19+i*.035,-1.984,.064-i*.005,.037);
+  bar(iron,[1.023,3.336,-1.984],[1.023,4.478,-1.878],.018);
+  box(ochre,1.023,4.469,-1.878,.022,.064,.022,.093);
+}
+
 export function launcher(){
   const kit=assembly('Mobile air defence');
   wheels(kit);
@@ -283,14 +461,23 @@ export function launcher(){
   const model=kit.finish();
   const hardware=assembly('Launcher fittings');
   fittings(hardware);
-  model.add(hardware.finish().children[0]);
+  tubeHardware(hardware);
+  hydraulics(hardware);
+  fieldKit(hardware);
+  const detail=hardware.finish().children[0];
+  detail.name=detail.parent.name;
+  detail.userData.closeFittings=true;
+  model.add(detail);
   // Dust accumulates along the running gear, while exposed upper edges bleach in the sun.
   const {position,normal,color}=model.children[0].geometry.attributes;
   const tint=new T.Color(),dust=new T.Color(0x917c5c);
+  const glazing=new T.Color(lens),sky=new T.Color(0x6e8e99),dash=new T.Color(0x172a31);
   for(let j=0;j<position.count;j++){
     const y=position.getY(j),ny=normal.getY(j);
-    tint.fromBufferAttribute(color,j)
-      .multiplyScalar(.96+.14*ny+.043*Math.min(2,y))
+    tint.fromBufferAttribute(color,j);
+    if(Math.abs(tint.b-glazing.b)<1e-6&&Math.abs(tint.g-glazing.g)<1e-6)
+      tint.copy(y>2.5?sky:dash);
+    tint.multiplyScalar(.96+.14*ny+.043*Math.min(2,y))
       .lerp(dust,.135*Math.max(0,1-y*.81));
     color.setXYZ(j,tint.r,tint.g,tint.b);
   }

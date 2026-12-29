@@ -70,6 +70,13 @@ registerSolids('mission object',(a,b,r,jet)=>{
     hit=Math.min(hit,localHit(kind,a,b,r,pos,pos,rot,rot));
   });
   // The drone already has its own glancing-strike and kill logic.
+  if(active.sandbox&&active.foes){
+    for(const enemy of active.foes){
+      inverse.copy(enemy.rot||active.rotation).invert();
+      hit=Math.min(hit,localHit('drone',a,b,r,enemy.pos,enemy.pos,inverse,inverse));
+    }
+    return hit;
+  }
   const drone=active.sandbox?active.foe?.pos:
     (active.id===3||active.id===5)&&!active.blast&&!active.hit?active.target:null;
   if(drone&&active.rotation){

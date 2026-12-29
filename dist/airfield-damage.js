@@ -98,11 +98,14 @@ export function airfieldDamage() {
 // Retain only contiguous instance ranges for intact scenery. Save the exact
 // original buffers on the first hit so seeking backwards restores all LODs.
 export function bindParts(mesh,items) {
+  // Spatial batches can reorder the small parts. Keep their original
+  // indices as the seeds for debris motion and the matching swept solids.
+  const seeds=items[0]?.[4]===undefined?null:Uint32Array.from(items,item=>item[4]);
   for(let start=0;start<items.length;) {
     const target=items[start][3];
     let end=start+1;
     while(end<items.length&&items[end][3]===target)end++;
-    target?.parts.push({mesh,start,end});
+    target?.parts.push({mesh,start,end,seeds});
     start=end;
   }
 }
@@ -130,7 +133,8 @@ function collapse(part,phase,impact) {
     const j=i-start,o=16*i,q=16*j,height=s[q+13];
     const dx=s[q+12]-impact.x,dz=s[q+14]-impact.z,dy=height-impact.y;
     const distance=Math.sqrt(dx*dx+dy*dy+dz*dz);
-    const wave=Math.sin(17*i+3),skew=Math.cos(23*i+1);
+    const seed=part.seeds?.[i]??i;
+    const wave=Math.sin(17*seed+3),skew=Math.cos(23*seed+1);
     // Propagate the failure across the footprint. Leave the apron and
     // floor markings in place even as their finish blackens.
     const delay=Math.min(.32,.004*distance);

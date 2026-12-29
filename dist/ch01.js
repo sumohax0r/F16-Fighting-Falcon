@@ -16,7 +16,7 @@ const spec={
   brief:'Stop two raiders and guide 100 patients over the North Coast ridges.',
   story:'Dawn. A hundred patients are crossing the sound in two planes. Captain June Vale has counted them twice. Now she has two more aircraft on her wing, and neither one has answered her call.',
   lesson:'Turn right toward Mercy. Aim for 400 kt (350 kt minimum) and close to 1.5 NM in 90 seconds.',
-  detail:'Center each raider until lock, then press Space or tap Fire. On a missile warning, bank and pull hard, then reacquire. Follow the cue above 12,000 ft, less than 3 NM ahead of Mercy. If the crews lose sight of you, they descend. For the next rescue, keep both transports unharmed and at least 350 m above terrain.',
+  detail:'Keep both raiders in sight. Press Space or tap Fire for each lock. The sight switches automatically. On a missile warning, bank and pull hard, then reacquire. Follow the cue above 12,000 ft, less than 3 NM ahead of Mercy. If the crews lose sight of you, they descend. For the next rescue, keep both transports unharmed and at least 350 m above terrain.',
   outcome:'Both crews make the crossing. Sato checks the plug on her headset.',
   facts:[['Patients','100'],['Missiles','6'],['Lead','3 NM']],
   steps:['Join Mercy over the sound','Shoot down both raiders','Lead over both ridges · Hold visual contact for the final 4 seconds'],
@@ -122,7 +122,10 @@ function tick(f,m,dt,play,toast,ground,s){
       if(late)m.warning=closure<=0?'Turn toward Mercy':'Accelerate · Join at risk';
       if(range<1.5*NM){
         s.phase='fight';s.beat=1;m.index=1;
-        startBattle(f,m,s,{count:2,escort:s.mercy,escortHP:3,limit:125,bearing:0,range:8100,firstShot:10.5});
+        // Put both threats in range during the first intercept. A delayed
+        // response still gives the pair a firing window on Mercy.
+        startBattle(f,m,s,{count:2,escort:s.mercy,escortHP:3,limit:125,bearing:0,range:8100,
+          spacing:1250,firstShot:10.5,followUp:8});
       }else if(s.d>13500)f.failure='Mercy was forced down. Turn toward the transports and close at 350 kt or faster.';
     }
     if(s.phase==='fight'){

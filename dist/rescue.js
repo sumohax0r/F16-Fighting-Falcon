@@ -1,5 +1,6 @@
 import {position,clamp,damp} from './flight.js';
 import {carrier,onDeck} from './airfields.js';
+import {carrierFixtures} from './carrier-solids.js';
 import {riverWater} from './terrain.js';
 import {traceScenery} from './ruins.js';
 import {traceWorld} from './worldDamage.js';
@@ -28,8 +29,11 @@ function obstruction(hit,y){
 }
 function groundHazard(x,z,ground,y){
   if(onDeck(x,z)){
-    const side=x-carrier.x,along=z-carrier.z;
-    return side>=27.5&&side<=42.5&&along>=-26&&along<=22?'structure':'';
+    // Check pilot clearance against the same intact fittings as the aircraft.
+    // A relocated tug or a wrecked island must not leave an invisible hazard.
+    from.set(x,y+2,z);to.set(x,y,z);
+    for(const fitting of carrierFixtures.values())if(fitting.query(from,to,.65)<=1)return 'structure';
+    return '';
   }
   if(y<=0||riverWater(x,z,y))return 'water';
   const dx=ground(x+2,z)-ground(x-2,z),dz=ground(x,z+2)-ground(x,z-2);

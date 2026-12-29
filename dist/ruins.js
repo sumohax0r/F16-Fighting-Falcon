@@ -1,7 +1,7 @@
 // Property damage operates on the existing district meshes. Keep only
 // index spans until impact, then save the affected triangles for replay.
 import * as T from './three.module.js';
-import {registerSolids} from './solids.js';
+import {boxHit,registerSolids} from './solids.js';
 import {districtGrid} from './district-solids.js';
 import {damageTrees,resetTrees,traceTrees} from './blowdown.js';
 import {collapse,fallProfile} from './collapse.js';
@@ -69,18 +69,21 @@ function affected(b,p,radius){
   return inBlast(b,p,radius);
 }
 function inBlast(b,p,radius){
+  return rangeSquared(b,p)<=radius*radius+1e-6;
+}
+function rangeSquared(b,p){
   const x=p.x-b.x,z=p.z-b.z;
   const u=abs(x*b.dx+z*b.dz),v=abs(z*b.dx-x*b.dz);
   const roof=b.eaves+b.rise*max(0,1-v/b.d);
   const h=max(b.bottom-p.y,p.y-roof,0);
-  return max(0,u-b.w)**2+max(0,v-b.d)**2+h*h<=radius*radius+1e-6;
+  return max(0,u-b.w)**2+max(0,v-b.d)**2+h*h;
 }
 
 function change(event,broken){
   if(event.applied===broken)return;
   const street=town.uniforms.street.value;
   const data=street.image.data;
-  let dirty=false;
+  let dirty=false,rows;
   for(const b of event.hits){
     b.destroyed=broken;
     b.onBreak?.(broken);
@@ -97,7 +100,12 @@ function change(event,broken){
         index.array.set(part.saved,start);
         part.saved=null;
       }
-      index.addUpdateRange(start,count);
+      // Hidden trim can miss many uploads during a wave or replay seek.
+      // Bound the list of deferred ranges until this batch is drawn again.
+      if(index.updateRanges.length>=128){
+        index.clearUpdateRanges();
+        index.addUpdateRange(0,index.count);
+      }else if(index.updateRanges[0]?.count!==index.count)index.addUpdateRange(start,count);
       index.needsUpdate=true;
     }
     // Erase projected roof shadows, retaining road paint in channel R.
@@ -107,20 +115,28 @@ function change(event,broken){
       for(let i=0;i<b.shadow.length;i++){
         const n=b.shadow[i];
         data[n]=broken?(b.kind==='tower'?100:0):b.shadowBefore[i];
-        if(town.uploaded)street.addUpdateRange((n-1)*2,4);
+        if(town.uploaded){
+          // Coalesce the many addresses on a street into one texture
+          // upload per touched scanline. Ranges may not span two rows.
+          const row=floor(n/(street.image.width*2)),pixel=(n-1)*2;
+          const span=(rows??=new Map()).get(row);
+          if(span){span[0]=min(span[0],pixel);span[1]=max(span[1],pixel)}
+          else rows.set(row,[pixel,pixel]);
+        }
       }
       dirty=true;
     }
   }
+  if(rows)for(const [lo,hi] of rows.values())street.addUpdateRange(lo,hi-lo+4);
   if(dirty)street.needsUpdate=true;
   event.applied=broken;
 }
 
-export function damageScenery(p,radius=35,time=0,report){
+export function damageScenery(p,radius=35,time=0,report,treesOnly=false){
   // Sample the undamaged street mask before erasing any roof shadows.
   const trees=damageTrees(p,radius,time,town?.ground);
   if(trees)report?.('tree',trees);
-  return trees+damageBuildings(p,radius,time,report);
+  return treesOnly?trees:trees+damageBuildings(p,radius,time,report);
 }
 function damageBuildings(p,radius,time,report){
   if(!town||p.y-radius>town.ceiling||!Number.isFinite(p.x+p.y+p.z+radius)||radius<0)return 0;
@@ -131,22 +147,76 @@ function damageBuildings(p,radius,time,report){
       if(cell)for(const b of cell)if(affected(b,p,radius))targets.add(b);
     }
   if(!targets.size)return 0;
-  const hits=[...targets],batch=town.batch(),chunks=[];
+  return breakLots([...targets],p,time,report);
+}
+
+// Visit occupied lots once. Band by the first wall or crown touched, using
+// exactly the same oriented footprints as a small strike. A lot can belong
+// to several cells and may be struck separately before the wave arrives.
+export function planDistrictWave(p,radius,width){
+  if(!town||p.y-radius>town.ceiling)return;
+  const district=town,bands=[],seen=new Set();
+  for(let i=floor((p.x-radius)/64);i<=floor((p.x+radius)/64);i++){
+    const x=max(0,abs((i+.5)*64-p.x)-32);
+    const span=Math.sqrt(max(0,radius*radius-x*x));
+    for(let j=floor((p.z-span)/64);j<=floor((p.z+span)/64);j++){
+      const cell=town.cells.get(i*65536+j);
+      if(!cell)continue;
+      for(const b of cell){
+        if(!b.parts?.length||b.destroyed||seen.has(b))continue;
+        seen.add(b);
+        let d=rangeSquared(b,p);
+        if(b.crown)for(const cap of b.crown)d=min(d,rangeSquared(cap,p));
+        // Vary the outer edge by address. A repeated pass over the same
+        // point leaves exactly the same surviving outlying properties.
+        const seed=(Math.imul(Math.round(b.x*4),73856093)^Math.imul(Math.round(b.z*4),19349663))>>>0;
+        const reach=radius*(.4+.6*seed/4294967296);
+        if(d<=reach*reach)(bands[Math.ceil(Math.sqrt(d)/width)]??=[]).push(b);
+      }
+    }
+  }
+  const budget={indices:540000,plumes:24};
+  return (ring,time,report)=>{
+    if(town!==district||!bands[ring])return 0;
+    const hits=bands[ring].filter(b=>!b.destroyed);
+    bands[ring]=null;
+    return hits.length?breakLots(hits,p,time,report,budget):0;
+  };
+}
+
+function breakLots(hits,p,time,report,budget){
+  const batch=town.batch(),chunks=[];
   const targetsInBlast=hits.map(b=>{
-    const fall=b.kind==='car'||b.kind==='ship'||b.kind==='viaduct'||b.wreck?null:fallProfile(b,p,town.ground);
-    wreck(batch,b,town.ground,p,chunks,fall);
+    let fall=b.kind==='car'||b.kind==='ship'||b.kind==='viaduct'||b.wreck?null:fallProfile(b,p,town.ground);
+    if(budget){
+      // Keep the real outer shell moving. Copying every window fitting
+      // and garden prop would dwarf the distant skyline many times over.
+      if(fall&&b.parts[0].count<=budget.indices){
+        budget.indices-=b.parts[0].count;
+        fall.delay=.08+.07*sin(b.x+b.z);
+        fall.nx*=-1;fall.nz*=-1;
+      }else fall=null;
+      leveledLot(batch,b);
+    }else wreck(batch,b,town.ground,p,chunks,fall);
     return {b,fall};
   });
   const rubble=new T.Mesh(batch.geometry(),town.mat);
   rubble.name='Scorched lots';
-  const ash=smoke(targetsInBlast,time);
-  town.parent.add(rubble,ash);
-  airborne(ash);
-  const event={hits,time,rubble,ash,applied:false,tumble:tumblingSlabs(rubble.geometry,chunks)};
-  event.collapse=collapse(rubble,targetsInBlast,town.mat);
+  const plumes=budget?targetsInBlast.filter(t=>t.fall?.height>40).slice(0,budget.plumes):targetsInBlast;
+  if(budget)budget.plumes-=plumes.length;
+  const ash=plumes.length?smoke(plumes,time):null;
+  town.parent.add(rubble);
+  if(ash){town.parent.add(ash);airborne(ash)}
+  const event={hits,time,rubble,ash,applied:false,range:budget?12000:4200,tumble:tumblingSlabs(rubble.geometry,chunks)};
+  event.collapse=collapse(rubble,targetsInBlast,town.mat,!!budget);
   const debris=districtGrid();
   debris.add(rubble.geometry,chunks);
-  event.removeSolid=registerSolids('wreck',(a,b,r)=>event.applied?debris.hit(a,b,r):Infinity);
+  const {min:lo,max:hi}=rubble.geometry.boundingBox;
+  event.removeSolid=registerSolids('wreck',(a,b,r)=>{
+    if(!event.applied)return Infinity;
+    if(!event.tumble&&boxHit(a,b,r,lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)===Infinity)return Infinity;
+    return debris.hit(a,b,r);
+  });
   town.history.push(event);
   change(event,true);
   if(report)for(const b of hits)report(b.kind);
@@ -158,12 +228,15 @@ export function resetScenery(){
   if(!town)return;
   for(const event of town.history){
     change(event,false);
-    town.parent.remove(event.rubble,event.ash);
+    town.parent.remove(event.rubble);
     event.removeSolid();
     event.collapse?.release();
     event.rubble.geometry.dispose();
-    event.ash.geometry.dispose();
-    event.ash.material.dispose();
+    if(event.ash){
+      town.parent.remove(event.ash);
+      event.ash.geometry.dispose();
+      event.ash.material.dispose();
+    }
   }
   town.history.length=0;
 }
@@ -182,13 +255,41 @@ export function connectDamage(cells,parent,ground,uniforms,common,batch,mat){
       const age=time-event.time;
       change(event,age>=-1e-4);
       const d=event.rubble.geometry.boundingBox.distanceToPoint(camera.position);
-      event.rubble.visible=event.applied&&d<4200;
+      event.rubble.visible=event.applied&&d<event.range;
       event.collapse?.update(event.rubble.visible?age:-1);
       if(event.rubble.visible&&event.tumble)event.tumble(max(0,age));
-      event.ash.visible=event.applied&&age<65&&d<7400;
-      event.ash.material.uniforms.age.value=max(0,age);
+      if(event.ash){
+        event.ash.visible=event.applied&&age<65&&d<7400;
+        event.ash.material.uniforms.age.value=max(0,age);
+      }
     }
   };
+}
+
+// One dark foundation and two folded slabs replace a shower of individual
+// fragments. Their triangles share the normal rubble collision grid.
+function leveledLot(batch,b){
+  const {x,z,w,d,dx,dz}=b;
+  const car=b.kind==='car',deck=b.kind==='viaduct',ship=b.kind==='ship';
+  const floor=ship||deck?0:b.bottom;
+  const peak=car?.49:min(5.6,.55+.11*(b.eaves-b.bottom));
+  const phase=sin(x*12.35+z*4.79);
+  const P=(u,h,v)=>{
+    const a=x+dx*u*w-dz*v*d,c=z+dz*u*w+dx*v*d;
+    const base=ship||b.facade?floor:max(floor,town.ground(a,c));
+    return [a,base+h,c];
+  };
+  batch.face(0x272423,[P(-1.14,.1,-1.04),P(1.05,.1,-1.13),P(1.11,.1,1.06),P(-1.08,.1,1.12)]);
+  const ridge=P(.34*phase,peak,-.2),lip=P(-.7,.64*peak,.11);
+  const a=P(-1,.13,-.82),c=P(.88,.16,-.94),e=P(1,.12,.87),g=P(-.83,.12,.96);
+  batch.face(0x393430,[a,c,ridge,lip]);
+  batch.face(0x473f39,[ridge,c,e]);
+  batch.face(phase>0?0x615850:0x514c49,[lip,ridge,e,g]);
+  batch.face(0x322e2d,[a,lip,g]);
+  if(car||ship)return;
+  const split=.41*phase;
+  batch.face(0x6e655c,[P(-.81,.8*peak,split-.09),P(.94,.42*peak,split+.19),
+    P(.85,.59*peak,split+.38),P(-.75,peak,split+.14)]);
 }
 
 // Orient broken slabs and blackened structural members in the original

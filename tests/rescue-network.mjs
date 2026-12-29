@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {Match} from '../server/simulation.mjs';
 import {frameLine} from '../server/frames.mjs';
 import {createMultiplayer,unpackFrame} from '../dist/multiplayer-client.js';
-import {airport,carrier,serviceAt} from '../dist/airfields.js';
+import {airport,carrier,serviceAt,catapults} from '../dist/airfields.js';
 import {Flight} from '../dist/flight.js';
 import {beginRescue,stepRescue} from '../dist/rescue.js';
 import {deploySeconds,cutHoldSeconds,maxDescentSeconds} from '../dist/rescue-limits.js';
@@ -416,6 +416,7 @@ test('simultaneous grounded respawns have unique positions and adequate takeoff 
       const base=team==='blue'?airport:carrier;
       assert.ok(actor.relaunch&&actor.gear===1&&actor.speed===0);
       assert.equal(serviceAt(actor),team==='blue'?'airport':'carrier');
+      if(team==='red')assert.ok(catapults.some(rail=>Math.abs(actor.pos[0]-carrier.x-rail.x)<=.05),'on a launch rail');
       const f=new Flight({pos:actor.pos,gear:1,grounded:true,speed:0,throttle:0},game.ground,noop);
       for(let i=0;i<12*120&&f.grounded;i++)f.step(1/120,{burner:1,pitch:f.ias>145?1:0},false);
       assert.ok(!f.crashed&&!f.grounded&&f.pos.z>base.z-(base.halfLength??1600));

@@ -321,9 +321,9 @@ float depth(float x,float zz,float old,float distance){
  sea=lerp(206,sea,ss(.08f,4.72f,fade));
  return clamp(sea,1.f,219.f);
 }
-void distances(const int16_t terrain[B][B],bool offshore){
+void distances(const int16_t terrain[B][B],bool offshore,int datum=0){
  for(int j=0;j<B;j++){
-  for(int i=0;i<B;i++)f[i]=((terrain[j][i]<0)==offshore)?4.e7f:0;
+  for(int i=0;i<B;i++)f[i]=((terrain[j][i]<datum)==offshore)?4.e7f:0;
   edt();
   for(int i=0;i<B;i++)d[j][i]=g[i];
  }
@@ -725,8 +725,12 @@ float narrowPass(float s){
 // Keep these offsets continuous along the survey so the current can turn
 // with them. u is distance along the course in km, the result is in metres.
 float meander(float u){
-  return 30.f*n2(2.35f*u,31.48f)+17.f*n2(5.16f*u,38.16f)
-        +8.f*n2(9.83f*u,63.21f);
+  // Long pools collect gravel along one margin. Let the quick riffles
+  // wander at shorter, irregular intervals without moving the flight path.
+  float pool=n2(1.25f*u,22.39f);
+  float v=u+.074f*pool+.026f*n2(3.4f*u,9.8f);
+  return 29.f*n2(2.35f*v,31.48f)+17.f*n2(5.16f*v,38.16f)
+        +8.f*n2(9.83f*u,63.21f)+6.f*pool;
 }
 
 void incision(const vector<Pt>& course){
@@ -990,6 +994,8 @@ void save(const char *path){
 }
 
 #include "fjord-water.h"
+#include "alder-uplands.h"
+#include "fjord-inlets.h"
 
 // Elevation patches in game kilometres. Feather each survey into the eroded
 // island ridges, breaking up its footprint with several scales of weathering.
@@ -1054,6 +1060,8 @@ int main(int argc,char** argv){
   incision(course);
   ranges(argv[3]);
   waterways();
+  alderUplands();
+  coastWaterways();
   save(argv[1]);
   FILE* fp=fopen(argv[1],"rb");
   if(!fp)return 1;

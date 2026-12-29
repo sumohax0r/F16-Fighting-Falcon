@@ -11,6 +11,7 @@ const roof=lathe([[.19,.03],[.86,.03],[.89,.06],[.88,.12],[.31,.26],[.19,.26]]);
 const lens=lathe([[.59,0],[.65,.058],[.65,.09],[.59,.105]]);
 const cap=lathe([[.001,0],[.1,0],[.1,.02],[.079,.055],[.038,.072],[.001,.075]],12);
 const tilt=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),halfPi);
+const flat=tilt.clone().invert(),plate=new T.PlaneGeometry();
 const gateAngle=Math.PI/8;
 // Cut the ladder well through all three deck courses. The inner cylinder
 // overlaps the sector, leaving a curved sill under the lantern base.
@@ -41,6 +42,7 @@ function panelShape(w,h,d,c){
 
 export function beacon(){
   const kit=assembly('Radio beacon'),{box,drum,bar,part,finish}=kit;
+  const detail=assembly('Weather instruments, radio feeds and service gear');
   const panel=(t,x,y,z,w,h,d,c)=>part(panelShape(w,h,d,c),t,x,y,z,1,1,1);
   const bolt=(x,y,z,r=.035,q)=>part(hex,zinc,x,y,z,r,.031,r,q);
   function cable(t,width,...points){
@@ -220,6 +222,17 @@ export function beacon(){
     dish(kit,1.25*s,h,0,.8,axis);
     const q=new T.Quaternion().setFromUnitVectors(up,normal);
     const point=(x,y,z)=>new T.Vector3(x,y,z).applyQuaternion(q).add(new T.Vector3(1.25*s,h,0)).toArray();
+    // Petal joints follow the reflector's curve out to the rim bolts.
+    for(let i=0;i<12;i++){
+      const a=i*Math.PI/6,x=Math.sin(a),z=Math.cos(a);
+      const at=(r,y)=>point(r*x,y,r*z);
+      detail.bar(zinc,at(.069,.012),at(.27,.027),.011);
+      detail.bar(zinc,at(.27,.027),at(.535,.083),.011);
+      detail.bar(zinc,at(.535,.083),at(.767,.181),.011);
+      detail.part(hex,slate,...at(.762,.18),.024,.022,.024,q);
+    }
+    detail.part(ring,zinc,...point(0,.692,0),.108,.108,.108,q.clone().multiply(tilt));
+    for(let j=0;j<4;j++)detail.part(hex,j%2?brass:iron,...point(0,.601+j*.034,0),.092,.019,.092,q);
     part(ring,slate,...point(0,.139,0),.796,.796,.796,q.clone().multiply(tilt));
     part(hex,alloy,...point(0,.548,0),.119,.06,.119,q);
     part(hex,rubber,...point(0,.749,0),.072,.033,.072,q);
@@ -332,5 +345,123 @@ export function beacon(){
     const stain=.055*Math.sin(x*15+z*18+y*.91)*Math.cos(z*24-x*11);
     color.setXYZ(i,color.getX(i)*(exposure+stain),color.getY(i)*exposure,color.getZ(i)*(exposure-stain*.35));
   }
+  instruments(detail,polar);
+  serviceGear(detail);
+  const gear=detail.finish().children[0];
+  gear.name=gear.parent.name;
+  gear.userData.closeFittings=true;
+  result.add(gear);
   return result;
+}
+
+function instruments({part,box,drum,bar},polar){
+  // Radial grate, lens cage, drip lip and the folded joints in the
+  // lantern roof. The same open sector as the platform admits the ladder.
+  for(let i=0;i<64;i++){
+    const a=(i+.5)*Math.PI/32;
+    if(a<gateAngle||a>2*Math.PI-gateAngle)continue;
+    const q=new T.Quaternion().setFromAxisAngle(up,a).multiply(flat);
+    part(plate,iron,...polar(a,12.039,.928),.049,.363,1,q);
+    if(i%4===0)part(hex,zinc,...polar(a,12.05,1.05),.029,.021,.029);
+  }
+  for(let i=0;i<8;i++){
+    const a=i*Math.PI/4;
+    box(alloy,...polar(a,12.36,.715),.035,.547,.036,0,a);
+    for(const h of [12.147,12.558]){
+      box(iron,...polar(a,h,.716),.085,.07,.051,0,a);
+      box(zinc,...polar(a,h,.747),.036,.038,.015,0,a);
+    }
+    const b=a+Math.PI/8;
+    bar(primer,polar(b,12.766,.88),polar(b,12.903,.312),.026);
+    box(zinc,...polar(b,12.732,.889),.098,.047,.073,0,b);
+  }
+  for(const y of [12.223,12.484])part(ring,slate,0,y,0,.683,.683,.683,tilt);
+  // Cantilever the weather head at right angles to the aerial booms.
+  const mast=1.094;
+  for(const d of sides){
+    const z=d*mast;
+    bar(alloy,[0,13.568,0],[0,13.568,z],.056);
+    bar(slate,[0,12.984,0],[0,13.568,z],.046);
+    drum(iron,0,13.575,z,.089,.133);
+    drum(zinc,0,13.813,z,.044,.406);
+    bar(rubber,[.05,13.66,z],[.061,13.462,.938*d],.022);
+    bar(rubber,[.061,13.462,.938*d],[.109,13.488,0],.022);
+  }
+  drum(iron,0,13.573,0,.168,.077);
+  drum(ochre,0,14.03,mast,.11,.129);
+  drum(slate,0,14.152,mast,.068,.117);
+  // Open cups face along the tangent of the rotor, with a rolled rim.
+  const cup=lathe([[.001,-.107],[.074,-.081],[.113,-.029],[.117,.014],
+    [.129,.026],[.102,.031],[.098,-.022],[.055,-.075],[.001,-.09]],12);
+  for(let i=0;i<3;i++){
+    const a=.26+i*2*Math.PI/3,p=polar(a,14.144,.36);
+    p[2]+=mast;
+    bar(iron,[0,14.144,mast],p,.027);
+    const q=new T.Quaternion().setFromUnitVectors(up,new T.Vector3(Math.cos(a),0,-Math.sin(a)));
+    part(cup,ochre,...p,1,1,1,q);
+  }
+  // A louvred radiation shield protects the thermometer from direct sun.
+  const shade=lathe([[.038,0],[.157,-.023],[.16,-.011],[.083,.021],[.038,.021]],14);
+  for(let i=0;i<6;i++)part(shade,i%2?enamel:ivory,0,13.746+i*.052,-mast,1,1,1);
+  part(cap,ivory,0,14.02,-mast,1.59,1,1.59);
+  // Lightning tape wraps the top light. Leave the red lenses exposed.
+  for(let i=0;i<4;i++){
+    const a=i*halfPi;
+    bar(iron,polar(a,15.068,.147),polar(a,15.267,.147),.021);
+    bar(iron,polar(a,15.267,.147),[0,15.343,0],.021);
+  }
+}
+
+function serviceGear({part,box,drum,bar}){
+  // Galvanised hanger bars and individually colour-coded feeder sleeves.
+  for(let i=0;i<8;i++){
+    const y=2.79+i*1.2;
+    box(slate,0,y,-.476,.412,.047,.051);
+    for(let j=-1;j<=1;j++){
+      const x=.103*j;
+      drum([vermilion,ochre,ceramic][j+1],x,y,-.41,.047,.091);
+      drum(zinc,x,y+.052,-.41,.049,.029);
+    }
+    for(const s of sides)bar(iron,[s*.19,y,-.476],[s*.611,y+.058,-.611],.037);
+  }
+  // A loop at each branch provides strain relief for the radio feed.
+  for(let i=0;i<4;i++){
+    const y=3.4+2.4*i;
+    part(ring,rubber,.202,y-.13,-.814,.189,.189,.189);
+    part(ring,rubber,.202,y-.13,-.834,.167,.167,.167);
+    box(slate,.358,y-.04,-.784,.05,.141,.164);
+    box(ochre,.358,y-.077,-.857,.062,.039,.033);
+    for(const s of sides){
+      box(ceramic,s*.103,y+.051,-1.374,.072,.066,.073);
+      box(iron,s*.541,y+.052,-1.374,.044,.041,.045);
+    }
+  }
+  for(const s of sides){
+    for(let i=0;i<7;i++){
+      const y=4.887+i*1.1;
+      for(const a of [.785,halfPi]){
+        const x=.43*s*Math.sin(a),z=.774+.43*Math.cos(a);
+        box(i%3===0?ochre:zinc,x,y,z,.067,.116,.073,0,a*s);
+        box(slate,x+s*.032,y,z+.032,.031,.043,.029);
+      }
+    }
+    // Weather-sealed intake filters with slat stays and removable clips.
+    for(const d of sides){
+      box(slate,s*1.393,1.149,d*.438,.046,.923,.045);
+      for(const y of [.75,1.556]){
+        box(iron,s*1.412,y,d*.438,.044,.104,.099);
+        box(zinc,s*1.442,y,d*.438,.029,.049,.051);
+      }
+    }
+    // Recessed cable trench. Use top faces only for the flush grid.
+    part(plate,iron,1.838*s,.424,0,.438,1.925,1,flat);
+    for(let j=-9;j<=9;j++)part(plate,alloy,1.838*s,.429,j*.1,.394,.053,1,flat);
+    for(const d of sides)part(plate,zinc,1.838*s+d*.15,.432,0,.03,1.876,1,flat);
+    // Label plates and a split hazard stripe at the foot of the ladder.
+    for(let j=0;j<5;j++)box(j%2?iron:ochre,s*.26,2.384+.073*j,.821,.061,.07,.062);
+    for(const d of sides)for(const y of [1.231,1.625])
+      part(hex,iron,.45*s+d*.299,y,1.237,.017,.014,.017,tilt);
+    box(iron,.45*s,1.012,1.232,.292,.113,.018);
+    for(let i=0;i<3;i++)box(i?ivory:ochre,.394*s+i*.059*s,1.012,1.246,.035,.071,.012);
+  }
 }

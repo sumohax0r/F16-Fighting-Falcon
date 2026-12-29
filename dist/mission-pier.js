@@ -18,10 +18,11 @@ function buildPier(broken=false){
   }
   const fittings=yard('Quay fittings');
   // Local Z runs from the compression seal at the nose to the shore.
-  const stripe=(c,x,z,w,d,y=3.532,skew=0,end=c)=>{
+  const strip=draw=>(c,x,z,w,d,y=3.532,skew=0,end=c)=>{
     const l=x-w/2,r=x+w/2,a=z-d/2,b=z+d/2;
-    panel(c,[l,y,a-skew],[l,y,b-skew],[r,y,b+skew],[r,y,a+skew],end);
+    draw(c,[l,y,a-skew],[l,y,b-skew],[r,y,b+skew],[r,y,a+skew],end);
   };
+  const stripe=strip(panel),tread=strip(fittings.panel);
   box(iron,0,2.95,30,11.84,.88,59.95);
   box(shadow,0,1.01,30,9.9,3,59.92);
   box(rubber,0,1.007,.064,10.18,3.014,.074);
@@ -42,6 +43,14 @@ function buildPier(broken=false){
       stripe(0xb3ad93,s*3.54,z,.06,4.92,3.51);
       box(iron,5.77*s,3.508,z,.4,.066,4.966);
       box(i%4===1?0xe6a437:yellow,5.77*s,3.559,z,.33,.058,4.91);
+      // Segment the curb and recess the reflectors into the lane paint.
+      for(let j=-2;j<=2;j++){
+        tread(iron,5.77*s,z+j*.968,.326,.331,3.595,s*.123);
+        tread(0x725324,5.77*s,z+j*.968+.151,.326,.03,3.596,s*.123);
+      }
+      fittings.box(iron,s*3.052,3.544,z,.142,.048,.178);
+      tread(0xfdd27b,s*3.052,z,.103,.125,3.573);
+      for(const t of sides)tread(zinc,s*3.052,z+t*.059,.118,.018,3.576);
       for(const t of sides){
         box(iron,s*5.77,3.592,z+2.26*t,.085,.014,.085);
         box(zinc,s*5.77,3.599,z+2.26*t,.044,.012,.044);
@@ -65,7 +74,14 @@ function buildPier(broken=false){
     for(let j=0;j<4;j++)stripe(0xd4d5cb,s*(.39+.77*j),32.44,.43,2.38);
     for(const z of [5,25,50]){
       box(steel,s*1.6,3.526,z,3.11,.022,.31);
-      for(let j=0;j<9;j++)stripe(shadow,s*(.21+.35*j),z,.15,.27,3.54,.03);
+      for(let j=0;j<9;j++){
+        const x=s*(.21+.35*j);
+        stripe(shadow,x,z,.15,.27,3.54,.03);
+        for(const t of sides){
+          tread(iron,x+s*.161,z+t*.084,.078,.082,3.544);
+          tread(zinc,x+s*.161,z+t*.084,.049,.049,3.548);
+        }
+      }
     }
     for(const z of s===1?[6,20,34,49.2,54]:[10,21,31,45,59]){
       const x=s*4.57;
@@ -84,6 +100,10 @@ function buildPier(broken=false){
         fittings.box(iron,x-.52,3.591,z+t*.43,.067,.064,.415);
         fittings.box(yellow,x+.14,3.567,z+t*.627,.26,.026,.077);
         fittings.box(iron,x+.14,3.586,z+t*.627,.063,.021,.063);
+        for(const d of sides){
+          tread(iron,x+d*.463,z+t*.649,.088,.075,3.565);
+          tread(zinc,x+d*.463,z+t*.649,.044,.043,3.568);
+        }
       }
     }
   }
@@ -115,6 +135,11 @@ function buildPier(broken=false){
       for(const y of [.52,1.64,2.86]){
         box(iron,6.04*s,y,z+t*.57,.18,.19,.1);
         box(zinc,6.138*s,y,z+t*.57,.052,.08,.077);
+        // Countersunk sockets on the face of each replaceable rub strip.
+        for(const [x,r,c] of [[6.403,.075,shadow],[6.407,.043,steel]]){
+          const p=(v,w)=>[s*x,y+v,z+t*.29+w*s];
+          fittings.panel(c,p(-r,-r),p(r,-r),p(r,r),p(-r,r));
+        }
       }
     }
     box(iron,6.15*s,3.404,z,.48,.149,1.24);
@@ -139,6 +164,7 @@ function buildPier(broken=false){
       for(let j=0;j<4;j++)post(0x978469,x,3.938+.08*j,z,.314,.066);
       post(yellow,x,4.29,z,.399,.092);
       post(iron,x,4.363,z,.175,.054);
+      mooringLine(s,z);
     }else{
       // A transverse horn keeps mooring loops from riding off.
       fittings.box(iron,x,4.193,z,.163,.128,.951);
@@ -149,6 +175,30 @@ function buildPier(broken=false){
       post(iron,x,4.048,z,.254,.122);
       post(c,x,4.27,z,.37,.103);
       post(0xffcf62,x,4.334,z,.329,.04);
+    }
+  }
+
+  function mooringLine(s,z){
+    // Lead a hawser off the drum, then flake it flat beside the switch.
+    // A pair of strips forms the crown and the shaded edge of the rope.
+    const path=[];
+    for(let j=0;j<=36;j++){
+      const a=j*Math.PI/9;
+      path.push([s*(5-.347*Math.sin(a)),4.18-j*.004,.347*Math.cos(a)+z]);
+    }
+    path.push([4.64*s,3.715,z+.396]);
+    for(let j=0;j<=54;j++){
+      const a=j*Math.PI/9,r=.414-j*.0046;
+      path.push([s*(4.22+r*Math.cos(a)),3.548,z+.877+r*Math.sin(a)]);
+    }
+    let last;
+    for(let j=0;j<path.length;j++){
+      const [x,y,k]=path[j],a=path[Math.max(0,j-1)],b=path[Math.min(path.length-1,j+1)];
+      const dx=b[0]-a[0],dz=b[2]-a[2],n=.039/Math.hypot(dx,dz);
+      const p=[[x+dz*n,y,k-dx*n],[x,y+.034,k],[x-dz*n,y,k+dx*n]];
+      if(last)for(let i=0;i<2;i++)
+        fittings.panel(i?0x927554:0xc4ad83,last[i+1],p[i+1],p[i],last[i],j%2?0xb1976e:0xd2b588);
+      last=p;
     }
   }
 
@@ -171,6 +221,17 @@ function buildPier(broken=false){
     box(steel,s*3.65,10.352,z,.85,.066,.493);
     box(ivory,s*3.65,10.117,z,.823,.052,.451);
     for(let j=-2;j<=2;j++)box(zinc,s*3.65+j*.138,10.067,z,.036,.083,.463);
+    // Finned heat sink, split yoke and the cable gland behind the lamp.
+    for(let j=-4;j<=4;j++)
+      fittings.box(iron,s*3.65+j*.084,10.426,z,.028,.086,.435);
+    for(const t of sides){
+      fittings.box(steel,s*3.996,10.242,z+t*.298,.339,.141,.067);
+      fittings.box(zinc,s*3.881,10.241,z+t*.343,.083,.084,.047);
+      fittings.line(iron,.054,[s*4.25,10.234,z],[s*4.098,10.245,z+t*.293]);
+    }
+    fittings.line(rubber,.039,[x,9.96,z+.116],[s*4.71,10.177,z+.13]);
+    fittings.line(rubber,.039,[s*4.71,10.177,z+.13],[s*4.108,10.185,z+.129]);
+    for(const y of [5.53,7.87,9.72])fittings.box(iron,x,y,z+.115,.129,.07,.129);
   }
   function rescueStation(s,z){
     // Recessed retrieval ladder and a ring in a wall cradle.
@@ -276,7 +337,12 @@ function buildPier(broken=false){
     for(const z of [12,40])tower(s,z);
   }
   const model=finish();
-  model.add(fittings.finish().children[0]);
+  const hardware=fittings.finish().children[0];
+  hardware.name='Quay fittings';
+  hardware.userData.closeFittings=true;
+  // The body gates the entire leaf on impact, even when zoom changes
+  // independently toggle the fine equipment underneath it.
+  model.children[0].add(hardware);
   return model;
 }
 
@@ -285,7 +351,8 @@ function buildPier(broken=false){
 let original;
 function crushedLeaf(side){
   const wreck=buildPier(true);
-  for(const mesh of wreck.children){
+  wreck.traverse(mesh=>{
+    if(!mesh.isMesh)return;
     const g=mesh.geometry;
     const {position:p,color:c}=g.attributes;
     for(let i=0;i<p.count;i++){
@@ -300,7 +367,7 @@ function crushedLeaf(side){
     }
     g.computeVertexNormals();
     g.computeBoundingSphere();
-  }
+  });
   return wreck;
 }
 
@@ -314,6 +381,7 @@ export function pier(){
       g.open<.2&&g.leaves.includes(actor)&&Math.abs(story.ferry.pos.z-g.p.z)<=30);
     const side=struck?Math.sign(actor.hdg):0;
     if(side===(damage?.side??0))return;
+    model.userData.pose=side;
     if(damage)model.remove(damage.mesh);
     for(const mesh of model.children)mesh.visible=!side;
     damage=null;

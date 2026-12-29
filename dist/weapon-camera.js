@@ -6,7 +6,8 @@ const {abs,atan2,cos,exp,max,min,sin,sqrt}=Math;
 const up=new Vector3(0,1,0);
 const ease=t=>{t=min(1,max(0,t));return t*t*(3-2*t)};
 const holdTime=.16,returnTime=.74;
-const radialSamples=[3,8,16,29,47,72,108,154,214,288,385,510,680,930];
+const radialSamples=[3,8,16,29,47,72,108,154,214,288,385,510,680,930,
+  1220,1550,1960,2470,3040,3700,4480,5400,6500,7800,9400,11500];
 
 // Sample the actual round before and after the mission tick. Never put
 // camera state on a projectile, the replay tape or a network snapshot.
@@ -15,7 +16,7 @@ export function createWeaponCamera(ground,settings={}){
   const bearing=new Vector3();
   let phase='idle',held=false,elapsed=0,age=0;
   let shot=null,serial=0,manual=false,online=false,baseRound=false,bomb=false,side=1;
-  let oldBlast,oldBurst,oldShots,started,gap=0,impact=false,scale=1,duration=5;
+  let oldBlast,oldBurst,oldShots,designation,started,lastEvent,gap=0,impact=false,nova=false,scale=1,duration=5;
   const point=new Vector3(),direction=new Vector3(),right=new Vector3(),lift=new Vector3();
   const rotation=new Quaternion(),aim=new Vector3(),offset=new Vector3();
   const eye=new Vector3(),orientation=new Quaternion();
@@ -24,8 +25,8 @@ export function createWeaponCamera(ground,settings={}){
   const active=()=>phase==='flight'||phase==='impact'||phase==='return';
   function clear(){
     phase='idle';age=elapsed=gap=approach=0;
-    shot=oldShots=oldBlast=oldBurst=null;
-    impact=painted=baseRound=manual=false;
+    shot=oldShots=oldBlast=oldBurst=designation=null;
+    impact=nova=painted=baseRound=manual=false;
   }
   function reset(){clear();held=false}
   function cancel(){
@@ -44,6 +45,8 @@ export function createWeaponCamera(ground,settings={}){
       oldBlast=m.blast;oldBurst=m.burst;
       online=m.playerId!=null;
       if(online){
+        designation=m.targetId;
+        lastEvent=m.networkFrame?.events?.at(-1)?.id??0;
         oldShots=new Set(m.networkFrame?.shots?.map(s=>s.id));
         for(const round of m.networkFrame?.battle?.rounds||[])oldShots.add(round.id);
         started=m.networkFrame?.time??-Infinity;
@@ -68,9 +71,17 @@ export function createWeaponCamera(ground,settings={}){
   function anticipate(m,dt){
     const range=.36*(shot.speed||shot.velocity?.length()||(bomb?175:730));
     let near=0;
-    if(!manual&&m.target){
-      offset.subVectors(m.target,point);
-      if(offset.dot(direction)>0)near=ease(1-offset.length()/range);
+    if(!manual){
+      // The sight is free to move to a second fighter before the first
+      // round arrives. Anticipate only the contact this missile follows.
+      const target=online&&!baseRound
+        ?m.networkFrame?.actors?.find(a=>a.id===shot.to)?.pos
+        :shot.track?.pos??m.target;
+      if(target){
+        if(target.isVector3)offset.subVectors(target,point);
+        else offset.fromArray(target).sub(point);
+        if(offset.dot(direction)>0)near=ease(1-offset.length()/range);
+      }
     }
     let clearance=max(0,point.y-max(0,ground(point.x,point.z)));
     for(let i=1;i<=6;i++){
@@ -98,30 +109,32 @@ export function createWeaponCamera(ground,settings={}){
     return Math.atan(slope);
   }
   function planArc(){
-    const reach=firstRange+82+325*scale;
-    const limit=1.03;
+    const reach=nova?11500:firstRange+82+325*scale;
+    const limit=1.03,tilt=nova?.30:.49;
     let best=-Infinity;
     // Prefer a shallow sweep. A wall can shorten the orbit or reverse
     // it altogether, so a mountain strike never circles behind the rock.
     for(const sign of [side,-side]){
       let peak=0;
       for(let i=0;i<=12;i++){
-        const angle=sign*.16*i;
+        const angle=sign*(nova?.065:.16)*i;
         peak=max(peak,skyline(azimuth+angle,reach));
-        const score=abs(angle)-2.3*max(0,peak-.48);
-        if(score>best){best=score;arcAngle=angle;arcTilt=max(.49,peak+.09)}
+        const score=abs(angle)-2.3*max(0,peak-(tilt-.01));
+        if(score>best){best=score;arcAngle=angle;arcTilt=max(tilt,peak+.09)}
         if(peak>limit)break;
       }
     }
   }
-  function detonate(at,size,seconds=5){
+  function detonate(at,size,seconds=5,store){
     if(at?.isVector3)point.copy(at);
     else if(at)point.fromArray(at);
     // A delayed network pose can report a round just below the waterline
     // or rock face. Treat the exposed surface as the origin of the shot.
     point.y=max(point.y,0,ground(point.x,point.z));
     impact=true;detonationTime=elapsed;
-    scale=size;duration=seconds;
+    nova=!online&&(shot?.store??store)==='bombNova';
+    scale=nova?damageScale('bombNova'):size;
+    duration=nova?5:seconds;
     // Begin on the same side of the plume as the last trailing shot.
     if(painted)offset.subVectors(eye,point);
     else offset.copy(direction).negate();
@@ -135,7 +148,7 @@ export function createWeaponCamera(ground,settings={}){
   function followSplash(m,id){
     const hit=id!=null&&m.impacts?.findLast(h=>h.serial===id&&h.kind==='water');
     if(!hit)return false;
-    detonate(hit.pos,hit.scale);
+    detonate(hit.pos,hit.scale,5,hit.store);
     return true;
   }
   function local(m){
@@ -145,11 +158,13 @@ export function createWeaponCamera(ground,settings={}){
       if(!(m.shots>serial)){clear();return}
       const free=m.manualShots?.find(b=>b.serial===m.shots);
       manual=!!free;
-      shot=free||m.bomb||m.rockets?.find(b=>b.serial===m.shots);
+      shot=free||m.rockets?.find(b=>b.serial===m.shots)||
+        (m.bomb?.serial==null||m.bomb.serial===m.shots?m.bomb:null);
       if(!shot){
         // A point-blank guided hit can resolve on the launch tick.
-        if(followSplash(m,m.shots))return;
-        if(m.blast&&m.blast!==oldBlast)detonate(m.blast,1);
+        const hit=m.impacts?.findLast(h=>!h.hostile&&h.serial===m.shots);
+        if(hit)detonate(hit.pos,hit.scale??1,5,hit.store);
+        else if(m.blast&&m.blast!==oldBlast)detonate(m.blast,1,5,m.blastStore);
         else clear();
         return;
       }
@@ -162,24 +177,50 @@ export function createWeaponCamera(ground,settings={}){
       // A free round's final, swept contact position is copied into the
       // matching impact record. Other rounds may land in the same frame.
       const hit=m.impacts?.findLast(h=>h.serial!=null?h.serial===shot.serial:h.pos.equals(point));
-      if(hit)detonate(hit.pos,hit.scale??(bomb?1:.5));
+      if(hit)detonate(hit.pos,hit.scale??(bomb?1:.5),5,hit.store);
       else cancel(); // motor timeout in open air
-    }else if(shot.result==='hit'&&m.blast&&m.blast!==oldBlast){
-      detonate(m.blast,bomb?damageScale(shot.store):1);
-    }else if(shot.result==='miss'&&m.burst&&m.burst!==oldBurst){
+    }else if(shot.result==='hit'){
+      // The shared blast and burst fields hold only the final explosion
+      // in a frame. A salvo can resolve two different shots in that frame.
+      const hit=m.impacts?.findLast(h=>!h.hostile&&h.serial===shot.serial);
+      const at=shot.impactPos??hit?.pos??shot.track?.pos??(m.blast!==oldBlast?m.blast:null);
+      if(at)detonate(at,hit?.scale??(bomb?damageScale(shot.store):1),5,shot.store);
+      else cancel();
+    }else if(shot.result==='miss'){
       if(followSplash(m,shot.serial))return;
       const surface=bomb||shot.groundHit;
-      detonate(m.burst,bomb?.49*damageScale(shot.store):surface?.46:.29,surface?3:1.15);
+      const at=shot.impactPos??(shot.track?shot.pos:m.burst!==oldBurst?m.burst:null);
+      if(at)detonate(at,bomb?.49*damageScale(shot.store):surface?.46:.29,surface?3:1.15,shot.store);
+      else cancel();
     }else if(m.bomb!==shot&&!m.rockets?.includes(shot))cancel();
+  }
+  function airImpact(m,id,to,legacy){
+    // Older room snapshots lack a round ID. Keep the sequence check as
+    // a fallback, but never accept a different identified missile.
+    const event=m.networkFrame?.events?.find(e=>e.id>id&&e.time>=started&&
+      e.from===m.playerId&&e.to===to&&(e.roundId===id||legacy&&e.roundId==null)&&
+      (e.type==='kill'||e.type==='miss'));
+    if(!event)return false;
+    if(!followSplash(m,event.roundId??event.id))
+      detonate(event.pos,event.type==='kill'?1:.32,event.type==='kill'?5:1.15);
+    return true;
   }
   function network(m,dt){
     const frame=m.networkFrame;
     if(!shot){
       const fresh=s=>s.from===m.playerId&&!oldShots.has(s.id);
-      shot=frame?.battle?.rounds?.find(fresh);
+      shot=designation==null&&frame?.battle?.rounds?.find(fresh);
       baseRound=!!shot;
-      if(!shot)shot=frame?.shots?.find(fresh);
-      if(!shot){if(elapsed>2.25)clear();return}
+      if(!shot)shot=frame?.shots?.find(s=>fresh(s)&&(designation==null||s.to===designation));
+      if(!shot){
+        // A short flight can begin and end between two network samples.
+        // Only a new launch acknowledgement for this contact qualifies.
+        const launch=frame?.events?.findLast(e=>e.id>lastEvent&&e.type==='fire'&&
+          e.roundId!=null&&e.from===m.playerId&&e.to===designation);
+        if(launch&&airImpact(m,launch.roundId,launch.to,false))return;
+        if(elapsed>2.25)clear();
+        return;
+      }
       bomb=baseRound&&shot.kind==='bomb';side=1;
     }
     const rounds=baseRound?frame?.battle?.rounds:frame?.shots;
@@ -201,12 +242,7 @@ export function createWeaponCamera(ground,settings={}){
       else if((gap+=dt)>.36)cancel();
       return;
     }
-    // Events and projectiles use a shared, increasing server sequence.
-    const event=frame?.events?.find(e=>e.id>shot.id&&e.time>=started&&
-      e.from===shot.from&&e.to===shot.to&&(e.type==='kill'||e.type==='miss'));
-    if(event&&followSplash(m,event.id))return;
-    if(event)detonate(event.pos,event.type==='kill'?1:.32,event.type==='kill'?5:1.15);
-    else if((gap+=dt)>.36)cancel();
+    if(!airImpact(m,shot.id,shot.to,true)&&(gap+=dt)>.36)cancel();
   }
   function after(f,m,dt){
     if(f.crashed||f.failure){reset();return}
@@ -216,7 +252,7 @@ export function createWeaponCamera(ground,settings={}){
       else local(m);
     }
     if(phase==='arming'&&(shot||impact)&&elapsed>=holdTime){
-      phase=impact?'impact':'flight';age=0;
+      phase=impact?'impact':'flight';age=nova?elapsed-detonationTime:0;
       bearing.copy(direction);
     }
     if(phase==='flight'){
@@ -231,10 +267,12 @@ export function createWeaponCamera(ground,settings={}){
   // preserves the projectile's screen position against a steep valley wall.
   function clearSight(camera,steps){
     const p=camera.position;
+    // On the long pullback, leave room for crests between distant samples.
+    const padding=nova?max(1.45,.008*p.distanceTo(point)):1.45;
     for(let i=1;i<=steps;i++){
-      const t=i/steps;
+      const t=nova?(i/steps)**1.5:i/steps;
       const x=point.x+(p.x-point.x)*t,z=point.z+(p.z-point.z)*t;
-      const floor=max(0,ground(x,z))+1.45*t;
+      const floor=max(0,ground(x,z))+padding*t;
       p.y=max(p.y,point.y+(floor-point.y)/t);
     }
   }
@@ -303,6 +341,18 @@ export function createWeaponCamera(ground,settings={}){
         camera.fov=(bomb?41:43)+4*approach;
         bank=buffet(p,k);
         clearSight(camera,3+Math.ceil(approach*6));
+      }else if(nova){
+        // Open the lens during the flash, then follow the rising crown.
+        // A narrower sweep keeps distant ridges from racing past the shot.
+        const flash=1-exp(-age*28),rise=1-exp(-age);
+        const span=flash*(235+1660*rise+355*age);
+        const radius=firstRange+span*1.8*portrait;
+        const angle=azimuth+arcAngle*ease(age/duration);
+        const tilt=elevation+(arcTilt-elevation)*ease(age/.4);
+        p.set(sin(angle)*cos(tilt),sin(tilt),cos(angle)*cos(tilt)).multiplyScalar(radius).add(point);
+        clearSight(camera,min(120,max(8,Math.ceil(radius/35))));
+        aim.copy(point);aim.y+=span*.47;
+        camera.fov=firstLens+(60+38*(portrait-1)-firstLens)*flash;
       }else{
         // Start from the actual trailing eye, peel backward, then pan
         // across the debris. Keep the impact and plume inside the lens.
@@ -329,5 +379,5 @@ export function createWeaponCamera(ground,settings={}){
   }
   return {before,after,apply,reset,cancel,get active(){return active()},get phase(){return phase},
     get impactPoint(){return impact?point:null},get impactAge(){return impact?elapsed-detonationTime:null},
-    get impactScale(){return impact?scale:0}};
+    get impactScale(){return impact?scale:0},get nova(){return nova}};
 }

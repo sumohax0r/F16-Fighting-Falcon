@@ -22,7 +22,7 @@ Below is an awe-inspiring, very deep blue cold ocean fjord on the mountainous No
 
 ## Terrain sources
 
-The relief grid uses a 25 m game spacing. [Survey samples](tools/fjord-dem.py) cover the Olympic Mountains, Mount Rainier, the Teton Range, Grand Canyon and the coast of Kauai. The generator blends selected sections into the original synthetic island. [Western waterways](tools/fjord-water.h) use reshaped parts of the Mississippi and the Suez and Panama canals. The [data credits](THIRD_PARTY_NOTICES.md#project-assets-and-external-resources) identify both sources.
+The relief grid uses a 25 m game spacing. [Survey samples](tools/fjord-dem.py) cover the Olympic Mountains, Mount Rainier, the Teton Range, Grand Canyon and the coast of Kauai. The generator blends selected sections into the original synthetic island. [Western waterways](tools/fjord-water.h) retain an adapted Mississippi reach. Port Alder’s floodplain uses hand-shaped meanders, chutes, gravel shelves and cutoff lakes. Planforms were informed by Sentinel-2 views of the Mississippi, Connecticut and Brahmaputra and [NASA imagery of the Paraná](https://science.nasa.gov/earth/earth-observatory/the-braided-parana-149225/). The [western uplands](tools/alder-uplands.h) reuse the Teton relief. [Other inlets](tools/fjord-inlets.h) follow the coast and tributary gullies. The [data credits](THIRD_PARTY_NOTICES.md#project-assets-and-external-resources) identify both sources.
 
 To rebuild from the repository root, install NumPy and Pillow for Python 3 and use a C++17 compiler with zlib. The first command downloads and checks pinned survey files. Players only download the processed height grid.
 
@@ -30,6 +30,7 @@ To rebuild from the repository root, install NumPy and Pillow for Python 3 and u
 python3 tools/fjord-dem.py /tmp/fjord-dem
 c++ -O3 -ffast-math -std=c++17 tools/fjord.cpp -lz -o /tmp/build-fjord
 /tmp/build-fjord dist/fjord.bin tools/pass.csv /tmp/fjord-dem/ranges.bin
+node tools/urban-relief.mjs
 ```
 
 Check the byte count in `dist/assets.js` after regeneration and run `npm run build` to refresh the loading screens. Compiler math and random distributions can affect the exact output.
@@ -71,3 +72,26 @@ Story Mode uses the flight renderer. The shot list in [story-shots.js](tools/sto
 - Run `node tools/story-frames.mjs --review convoy launcher buoy cutter tug station gate rescue airlift kite interceptor` to inspect the model finishes. Also check the actual story shots and a distance transition. Check for missing wheels, glass, contact shadows, hulls, wakes and aircraft markings. Both review modes accept a chapter number such as `10` and `10-end`.
 - Run `node tools/story-frames.mjs` for all 32 campaign shots, or add just the shot names that changed. Production captures use the flight camera at 3840 × 2160 before reduction to 2560 × 1440. Check the frames in the story menu and after-flight archive. Use `node tools/story-frames.mjs --check` to validate dimensions and WebP containers.
 - To regenerate the offline campaign brief, use `node tools/story-reader.mjs "The Ninth Channel.html"` with your preferred output path. The standalone reader does not ship in the game.
+
+## Glacier Pass and Port Alder
+
+The flight map remains fictional. Alpine colour variation comes from a 28.672 km square east of Mount Rainier. Port Alder uses a 10.24 km square of the Willamette Valley. Both use 2021 Sentinel-2 median composites and ESA WorldCover land classes. Canopy heights come from WRI and Meta CHMv2. See the [source credits and CC BY 4.0 license](dist/scenery/NOTICE.txt).
+
+Beyond the two local surveys, four 22 m samples provide regional land colours. Olympic forest, Hilo, Red Rock Canyon and Glacier National Park contribute the temperate, tropical, dry and alpine quadrants of the two atlas sizes. Water, buildings and snow are excluded before grading. The same ESA WorldCover and Sentinel-2 credits apply. The terrain shader blends the atlas with higher resolution pages as they arrive.
+
+The city survey records the slope, water and difference from the town elevation in each hectare of the ungraded map. The common street plan reads these values before placing homes and grading roads so server, clients and chart agree on parcel locations. Rebuild the survey after changing the map and run `node tools/urban-relief.mjs --check` to verify it.
+
+These are material inputs. Sunlight, cloud shadows, road surfaces, snow, rivers and destruction still follow the flight map. The 256 × 256 canopy grids share each site's coordinates with ground shading and tree placement. The shader and placement code restore moisture-loving trees in sheltered river valleys. Species and leaf colour are artistic interpretations.
+
+Rebuild from the repository root with Python, NumPy, Pillow with WebP support, and Rasterio. The imagery, forest and regional extractors read open GeoTIFF windows over the network. Store intermediates in an empty directory outside the release.
+
+```sh
+python3 tools/scenery/imagery.py --output /tmp/falcon-surveys
+python3 tools/scenery/forest.py /tmp/falcon-surveys
+python3 tools/scenery/compile.py /tmp/falcon-surveys
+python3 tools/scenery/regional.py --output /tmp/falcon-regions
+python3 tools/scenery/regions.py /tmp/falcon-regions
+npm run build
+```
+
+For a subsequent change to the raster data, give the output directory and the streaming URLs a new revision together. Preserve attribution with standalone builds.

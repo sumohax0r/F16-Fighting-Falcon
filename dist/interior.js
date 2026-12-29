@@ -91,14 +91,24 @@ function surfaces(atlas){
     const c=Math.min(255,grain+(i%8===0||j%8===0?9:0));
     weave.set([c,c,c,255],4*k);
   }
-  const fabric=new T.DataTexture(weave,N,N);
-  fabric.wrapS=fabric.wrapT=T.RepeatWrapping;
-  fabric.minFilter=T.LinearMipMapLinearFilter;fabric.magFilter=T.LinearFilter;
-  fabric.generateMipmaps=true;fabric.needsUpdate=true;
-  const grit=new T.DataTexture(noise,N,N);
-  grit.wrapS=grit.wrapT=T.RepeatWrapping;
-  grit.minFilter=T.LinearMipMapLinearFilter;grit.magFilter=T.LinearFilter;
-  grit.generateMipmaps=true;grit.needsUpdate=true;
+  function tile(data,size){
+    const tex=new T.DataTexture(data,size,size);
+    tex.wrapS=tex.wrapT=T.RepeatWrapping;
+    tex.minFilter=T.LinearMipMapLinearFilter;tex.magFilter=T.LinearFilter;
+    tex.generateMipmaps=true;tex.needsUpdate=true;
+    return tex;
+  }
+  const fabric=tile(weave,N),grit=tile(noise,N);
+  // Soft hide has shallow pores and small polished ridges, independent
+  // of the suit's diagonal twill. Store height and roughness together.
+  const grain=new Uint8ClampedArray(128*128*4);
+  for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+    const i=y*128+x,r=randomValue(),valley=r<.085?1-r/.085:0;
+    const relief=1.4*dye[2*(x+N*y)]+28*r-79*valley;
+    grain.set([144+relief,243-.65*relief,255,255],i*4);
+  }
+  const hide=tile(new Uint8Array(grain.buffer),128);
+  hide.repeat.setScalar(2.7);
   const finish=(roughness,metalness,extra={})=>new T.MeshStandardMaterial({
     roughness,metalness,vertexColors:true,envMapIntensity:.8,...extra
   });
@@ -108,7 +118,7 @@ function surfaces(atlas){
     // Opaque fabric casts shadows into the cockpit. The same woven thread
     // controls the roughness and the height of the surface.
     seat:finish(.97,.006,{map,color:new T.Color(0xf2f2f2).multiplyScalar(scale),aoMap:fabric,aoMapIntensity:1.32,roughnessMap:fabric,bumpMap:fabric,bumpScale:.00039}),
-    leather:finish(.76,.008,{map,color:new T.Color(0xffffff).multiplyScalar(scale),aoMap:grit,aoMapIntensity:.82,roughnessMap:grit,bumpMap:fabric,bumpScale:.00026}),
+    leather:finish(.81,.008,{map,color:new T.Color(0xffffff).multiplyScalar(scale),aoMap:hide,aoMapIntensity:.82,roughnessMap:hide,bumpMap:hide,bumpScale:.00022}),
     steel:finish(.35,.71,{roughnessMap:grit}),
     alloy:finish(.19,.78,{envMapIntensity:1.18}),
     stencil:finish(.63,.22,{map:atlas.tex}),
@@ -155,7 +165,7 @@ function factory(atlas,materials,shadowDetails){
       model.compose(at?P(...at):zero,rotation(angle),scale).premultiply(frame);
       normalMatrix.getNormalMatrix(model);
       tint.setHex(col);
-      const {position:p,normal:n,uv,uv1}=geom.attributes;
+      const {position:p,normal:n,uv,uv1,color}=geom.attributes;
       for(let i=0;i<p.count;i++){
         point.fromBufferAttribute(p,i).applyMatrix4(model);
         normal.fromBufferAttribute(n,i).applyNormalMatrix(normalMatrix);
@@ -164,7 +174,8 @@ function factory(atlas,materials,shadowDetails){
         // Contact shading in deep areas of the tub and on downward faces.
         const fold=geom.attributes.foldShade?.getX(i)??1;
         const shade=kind==='glow'?1:fold*(.84+.16*normal.y)*max(.46,min(1,1+(point.y+500)*.00102));
-        dst.rgb.push(tint.r*shade,tint.g*shade,tint.b*shade);
+        if(color)dst.rgb.push(tint.r*shade*color.getX(i),tint.g*shade*color.getY(i),tint.b*shade*color.getZ(i));
+        else dst.rgb.push(tint.r*shade,tint.g*shade,tint.b*shade);
         if(uvBox)dst.uv.push(uvBox[0]+uvBox[2]*uv.getX(i),uvBox[1]+uvBox[3]*uv.getY(i));
         else if(kind==='seat'||kind==='leather'){
           dst.uv.push((point.x+.62*point.y)/115,(point.z-.41*point.y)/115);
@@ -1022,6 +1033,9 @@ function tailored(b,nodes,c,kind='seat',opts={}){
   }
   function section(t){
     const center=path.getPoint(t),dir=path.getTangent(t);
+    // A millimetre of radial gathering on the short cuff sections must
+    // not tip a whole 90 mm ring past its neighbour.
+    if(opts.axial)dir.set(0,0,-1);
     // Carry the upper sleeve's frame around the elbow, through the point
     // where its original axis would be parallel to the forearm.
     if(opts.elbow===1&&t>=8/17){
@@ -1045,7 +1059,7 @@ function tailored(b,nodes,c,kind='seat',opts={}){
       const relief=crease?crease(t,a):0;
       const d=1+amount*(1-bend*.46)*(wrinkle*(.028*sag+.037*gather)-compression*.017*cos(3*a)+relief);
       const point=center.clone().addScaledVector(u,(d*r.x+offset)*cos(a)).addScaledVector(v,(d*r.y+offset)*sin(a));
-      point.addScaledVector(dir,amount*(1-bend*.75)*wrinkle*(1.4*sin(4*a+.37*A)+2.2*cos(2*a-.6*A)));
+      point.addScaledVector(dir,amount*(opts.axial?.24:1-bend*.75)*wrinkle*(1.4*sin(4*a+.37*A)+2.2*cos(2*a-.6*A)));
       return [point.x,point.y,point.z,max(.47,1+amount*(wrinkle*(.031*sag+.099*gather)+relief*3.3))];
     };
   }
@@ -1125,7 +1139,7 @@ function tailored(b,nodes,c,kind='seat',opts={}){
   }
   return {seam,hem,rib,at,chart,arc};
 }
-const gloveShell=0x585e4b,pad=0x464b40;
+const gloveShell=0x666e5e,pad=0x535a50;
 const fatigue=0x5d644e,seamDark=0x3e4335,webbing=0x444a3b;
 
 // A cut panel follows its parent surface, including every local crease.
@@ -1135,9 +1149,9 @@ function applique(b,surface,outline,color,kind='leather',rows=15,cols=8,stitch=t
   for(let i=0;i<=rows;i++){
     const [t,a,r]=outline(i/rows);
     for(let j=0;j<=cols;j++){
-      const u=2*j/cols-1,margin=1-abs(u);
-      p.push(...surface.at(t,a+r*u,.74+.25*margin));
-      shade.push(.71+.34*Math.min(1,margin*2.4));
+      const u=2*j/cols-1,margin=min(1-abs(u),i/rows*4,(1-i/rows)*4);
+      p.push(...surface.at(t,a+r*u,.64+.39*min(1,margin*4)));
+      shade.push(.58+.48*min(1,margin*4));
       if(i&&j){
         const q=i*(cols+1)+j;
         ix.push(q-cols-2,q-1,q-cols-1,q-cols-1,q-1,q);
@@ -1149,7 +1163,10 @@ function applique(b,surface,outline,color,kind='leather',rows=15,cols=8,stitch=t
   g.setAttribute('foldShade',new T.Float32BufferAttribute(shade,1));
   g.setIndex(ix);g.computeVertexNormals();
   const chart=b.chart(29,rows*2.58,2.5);
-  if(stitch)for(const u of [.096,.904])chart.stroke([[u,.055],[u,.945]],.41,true);
+  if(stitch)for(const u of [.11,.89]){
+    chart.stroke([[u,.059],[u,.941]],.86);
+    chart.stroke([[u,.059],[u,.941]],.51,true);
+  }
   printSkin(g,[{rows:panelRows(rows+1,cols+1),chart,closed:false}]);
   b.add(g,null,color,kind);
 }
@@ -1164,10 +1181,13 @@ function knuckle(t,a,p){
 // The finger webs share their vertices with the palm and the adjacent finger.
 // This keeps the silhouette and normals continuous all the way to the tips.
 function flightGlove(b,side,palm,fingers){
-  const pos=[],ix=[],shade=[],panels=[],left=side<0;
-  const vertex=(u,v,z,d)=>{
+  const pos=[],ix=[],shade=[],color=[],panels=[],left=side<0;
+  // Sage stretch fabric on the back and grey hide on the grip surfaces.
+  // Keep them in one draw, including the turned edges of the leather.
+  const vertex=(u,v,z,d,hide=0)=>{
     const id=shade.length;
     if(left)pos.push(u,v,z);else pos.push(v,u,z);
+    color.push(1-.46*hide,1-.48*hide,1-.27*hide);
     shade.push(d);return id;
   };
   const tri=(a,b,c)=>left?ix.push(a,b,c):ix.push(a,c,b);
@@ -1179,27 +1199,37 @@ function flightGlove(b,side,palm,fingers){
       tri(row[j],next[j],row[k]);tri(row[k],next[j],next[k]);
     }
   }
+  const base=palm.length-8,tip=palm.length-2;
+  const bell=x=>Math.exp(-x*x);
   for(const [k,[u,v,z,w,h]] of palm.entries()){
-    const row=[],t=k/(palm.length-1);
+    const row=[],t=(palm[0][2]-z)/(palm[0][2]-palm.at(-1)[2]);
     for(let j=0;j<N;j++){
       // Round at the wrist, with a broader, flatter arch across the knuckles.
       const a=tau*j/N,y=sin(a),l=cos(a)*(1-t)+(abs(2-j/13)-1)*t;
       const crown=Math.sign(y)*abs(y)**(1-.57*t);
-      const tendon=cos((j-4)*Math.PI/3)*max(y,0)*t*t;
-      const fold=sin(3*a+1.5*k)+.6*sin(6*a-k*.63);
-      const gather=Math.exp(-((t-.33)**2)*26)*fold*1.4;
+      // Four tendons fan out over the back. The bony arches sit at
+      // different heights and the little finger falls away at the edge.
+      const backFace=T.MathUtils.smoothstep(y,0,.48);
+      const ridge=cos((j-4)*Math.PI/3+.4*(1-t)*cos(a));
+      const tendon=backFace*ridge*(1.36*bell((z-30)/17)+2.45*bell((z-8)/11));
+      const arch=backFace*(2.4-5.3*bell((j-22)/4.6))*bell((z-9)/15);
+      // A pinched elastic band with compressed fabric on the heel side.
+      const fold=sin(8*a+.13*z)+.62*sin(13*a-.16*z)+.48*cos(4*a+.46*z);
+      const gather=bell((z-61)/11)*fold*1.5;
+      const cuff=bell((z-63)/6);
       // Build the fleshy pad under the thumb out of the side of the palm.
-      const root=Math.exp(4*(cos(a+.14)-1)-15*(t-.52)**2);
-      const x=u+w*l+7*root,depth=z+1.46*sin(2*a+.49*k)+3*root;
-      let height=v+h*crown+1.25*tendon+gather+(left?5:-5)*root;
+      const root=Math.exp(4*(cos(a+.14)-1))*bell((z-41)/21)*(1-T.MathUtils.smoothstep(z,49,64));
+      const x=u+(w+gather)*l+7*root,depth=z+1.6*sin(2*a-.066*z)+3*root+cuff*cos(5*a);
+      let height=v+(h+gather)*crown+tendon+arch+(left?5:-5)*root;
       if(left&&y<0&&depth<46){
         // The heel of the palm beds into the radiused shoulder of the barrel.
         const dz=max(0,depth-18);
         height=max(height,14+Math.sqrt(max(0,14**2-dz**2))-max(0,depth-32));
       }
-      row.push(vertex(x,height,depth,(k<4?.81:1)*(.78+.27*y+.13*tendon+.086*gather)));
+      const d=.78+.24*y+.084*tendon+.072*gather-.29*cuff;
+      row.push(vertex(x,height,depth,d,max(cuff,1-backFace)));
     }
-    if(k)join(back[k-1],row,k>4&&k<=10);
+    if(k)join(back[k-1],row,k>base&&k<=tip);
     back.push(row);
   }
   const knuckles=back.at(-1),dorsal=[];
@@ -1220,51 +1250,58 @@ function flightGlove(b,side,palm,fingers){
       // against the grip while the outside stretches over each knuckle.
       const t=k/n,{x:u,y:v,z}=line.getPoint(t),p=path[Math.floor(k/3)],q=path[Math.ceil(k/3)],mix=k%3/3;
       const angle=(p[3]+mix*(q[3]-p[3]))*Math.PI/180,size=r*(p[4]+mix*(q[4]-p[4]));
+      // Keep the inner pad planted. The outside is fuller over the two
+      // joints, narrowing over the straight bones and again at the nail.
+      const pip=.28+i*.012,dip=.61-i*.009;
+      const joint=.124*bell((t-pip)/.084)+.084*bell((t-dip)/.069);
+      const taper=.072*bell((t-.47)/.103)+.092*bell((t-.84)/.1);
       const row=[];
       for(let j=0;j<16;j++){
         const a=j*tau/16,out=sin(a),across=cos(a);
-        const crease=knuckle(t,a,.30+i*.014)+knuckle(t,a,.63-i*.011);
+        const crease=knuckle(t,a,pip+.041)+knuckle(t,a,dip+.028);
         const bulge=.063*cos(2*a+3*t+i)+.029*sin(5*a-7*t);
-        const width=size*(1+.41*crease-.36*bulge);
-        const depth=size*(1.08-.19*max(0,-out)**3+crease+bulge);
+        const width=size*(.98+.41*crease-.36*bulge+.37*joint-.65*taper);
+        const depth=size*(1.08-.19*max(0,-out)**3+crease+bulge+max(0,out)*(joint-taper));
         const radial=out*depth,offset=.42*sin(2*a+10*t)*size/r;
         const inner=across>0?i>0:i<3;
         const occlusion=inner?1-.48*across**6:1;
+        const hide=max(1-T.MathUtils.smoothstep(out,.16,.64),T.MathUtils.smoothstep(t,.77,.83));
         row.push(vertex(u+across*width,v+radial*cos(angle)+offset*sin(angle),
-          z-radial*sin(angle)+offset*cos(angle),(.67+.32*out+3.1*crease+.31*bulge)*occlusion));
+          z-radial*sin(angle)+offset*cos(angle),(.67+.32*out+3.1*crease+.31*bulge)*occlusion,hide));
       }
       join(rows.at(-1),row);rows.push(row);
     }
-    const cap=vertex(...path.at(-1).slice(0,3),.58);
+    const cap=vertex(...path.at(-1).slice(0,3),.58,1);
     for(let j=0;j<16;j++)tri(rows[n][j],cap,rows[n][(j+1)%16]);
     // Continue each metacarpal into its knuckle, preserving the deeper
     // folds at the three webs where the adjacent fingers part.
     for(let j=i===0?0:2;j<=(i===3?8:6);j++)
-      dorsal.push([back[10][i*6+j],...rows.slice(0,5).map(row=>row[j])]);
+      dorsal.push([back[tip][i*6+j],...rows.slice(0,5).map(row=>row[j])]);
     // Keep the stitch pitch independent of the number of knuckle rings.
     const chart=b.chart(tau*r,line.getLength(),2.3);
     panels.push({rows:rows.slice(1),chart});
-    chart.stroke([[.063,.01],[.063,.94],[.105,.982],[.395,.982],[.437,.94],[.437,.01]],.91);
-    const u=i<2?.1:.4;
-    chart.stroke([[u,.022],[u,.916]],.42,true);
+    chart.stroke([[.063,.01],[.063,.77],[.115,.805],[.385,.805],[.437,.77],[.437,.01]],.97);
+    chart.stroke([[.1,.02],[.1,.758],[.14,.782],[.36,.782],[.4,.758],[.4,.02]],.47,true);
   }
   const palmInk=b.chart(222,91,2.1);
   panels.push({rows:back,chart:palmInk});
   for(const j of [7,13,19]){
     const u=j/N;
-    palmInk.stroke([[u,.46],[u,1]],.92);
-    palmInk.stroke([[u+.012,.48],[u+.012,.98]],.44,true);
+    const root=.25+(u-.25)*.63;
+    palmInk.stroke([[root,.58],[u,.86],[u,1]],1.23);
+    palmInk.stroke([[root+.009,.61],[u+.009,.86],[u+.009,.98]],.48,true);
   }
-  for(const v of [.19,.366])palmInk.stroke([[0,v],[1,v]],1.17);
-  palmInk.stroke([[start/N,.407],[(N+end)/N,.407]],.48,true);
+  for(const v of [.176,.275,.35,.44])palmInk.stroke([[0,v],[1,v]],1.23);
+  for(const v of [.205,.41])palmInk.stroke([[0,v],[1,v]],.55,true);
+  palmInk.stroke([[start/N,.58],[(N+end)/N,.58]],.48,true);
   // Walk the boundary in the same direction as the thumb's first ring.
   const rim=[];
   const collect=(k,j)=>rim.push(back[k][(j+N)%N]);
-  for(let k=7;k<10;k++)collect(k,start);
-  for(let j=start;j>end;j--)collect(10,j);
-  for(let k=10;k>4;k--)collect(k,end);
-  for(let j=end;j<start;j++)collect(4,j);
-  for(let k=4;k<7;k++)collect(k,start);
+  for(let k=base+3;k<tip;k++)collect(k,start);
+  for(let j=start;j>end;j--)collect(tip,j);
+  for(let k=tip;k>base;k--)collect(k,end);
+  for(let j=end;j<start;j++)collect(base,j);
+  for(let k=base;k<base+3;k++)collect(k,start);
   // Ease each corner of the thumb gusset into a round cut.
   const position=new T.Float32BufferAttribute(pos,3);
   function ease(ids){
@@ -1281,6 +1318,7 @@ function flightGlove(b,side,palm,fingers){
   const g=new T.BufferGeometry();
   g.setAttribute('position',position);
   g.setAttribute('foldShade',new T.Float32BufferAttribute(shade,1));
+  g.setAttribute('color',new T.Float32BufferAttribute(color,3));
   g.setIndex(ix);g.computeVertexNormals();printSkin(g,panels);b.add(g,null,gloveShell,'leather');
   if(!left)rim.push(...rim.splice(1).reverse());
   return rim.map(i=>({point:P().fromBufferAttribute(position,i),
@@ -1296,47 +1334,50 @@ function thumb(b,s,socket,raised=false){
   ]:s>0?[
     [34,88,34,12,11],[28,95,33,18,17],[21,103,32,21,20],[12,111,34,20,18],
     [3,117,36,18,16],[-6,122,36,15,14],[-15,128,33,14,13],[-23,134,29,14,12.5],
-    [-30,139,24,13,12],[-35,143,18,12.5,11],[-37,145,11,11.5,10],[-35,143,6,8,7.5],[-33,138.4,1.6,.5,.5]
+    [-30,139,24,13,12],[-35,143,18,12.5,11],[-37,145,11,11.5,10],[-35,143,6,8,7.5],[-33,138.6,1.7,.5,.5]
   ]:[
     [4,24,38,15,12],[13,30,39,18,17],[23,34,40,20,18],[32,38,40,18,16],
     [40,42,38,16,14],[46,46,32,15,14],[50,47,24,14,13],[51,47,15,13,12],
-    [51,47,6,13,12],[48,47,-2,12.5,11.5],[44,46,-10,12,10.5],[42,42,-15,8,7.5],[39,38,-18,.5,.5]
+    [51,47,6,13,12],[48,47,-2,12.5,11.5],[44,46,-10,12,10.5],[42,42.3,-15,8,7.5],[39,38.3,-18,.5,.5]
   ];
   const outer=half*s;
-  const shell=tailored(b,nodes,0x515749,'leather',{
-    axis:Y,n:socket.length,m:42,wrinkle:.175,bias:s*3,socket,
-    crease:(t,a)=>.8*knuckle(t,a,.366)+.93*knuckle(t,a,.675)
+  const shell=tailored(b,nodes,0x5b6256,'leather',{
+    axis:Y,n:socket.length,m:42,wrinkle:.19,bias:s*3,socket,
+    crease:(t,a)=>.98*knuckle(t,a,.385)+1.04*knuckle(t,a,.64)
+      +.086*Math.exp(-((t-.572)**2)*153)-.061*Math.exp(-((t-.482)**2)*212)
       -.105*max(0,-cos(a-outer))**4+.04*cos(2*a)*sin(Math.PI*t)
   });
   // A saddle-shaped reinforcement across the web of the thumb, then a
   // separately sewn wrap around the fleshy pad which touches the switch.
-  applique(b,shell,t=>[.048+.55*t,outer+s*(.64*t-.24),.065+1.16*sin(Math.PI*t)**.52],pad,'leather',23,12);
-  applique(b,shell,t=>[.581+.33*t,outer+s*.43,.069+1.32*sin(Math.PI*t)**.65],0x383e36,'leather',21,16);
-  shell.seam(outer-s*.96,.245,.77,.85);
-  shell.seam(outer-s*1.056,.26,.765,.42,true);
+  applique(b,shell,t=>[.04+.439*t,outer+s*(.79*t+.05),.15+1.07*sin(Math.PI*t)**.53],pad,'leather',17,11);
+  applique(b,shell,t=>[.655+.267*t,outer+s*(.65+.34*t),.18+1.34*sin(Math.PI*t)**.44],0x464f48,'leather',15,13);
+  shell.seam(outer-s*.96,.12,.88,1.12);
+  shell.seam(outer-s*1.086,.14,.86,.51,true);
 }
 function stickHand(b){
   // The trigger stands proud of the grip. The index rides higher and farther
   // forward while the bent middle and ring fingers draw in under the switch.
   return flightGlove(b,1,[
-    [64,37,92,16,17],[65,36,76,32,32],[67,35,64,35,34],[69,34,56,35,33],
+    [64,37,92,16,17],[65,36,76,32,32],[66,36,71,35,34],[66,36,68,35,34],
+    [67,35,65,33,31],[67,35,62,33,31],[68,35,60,34,32],[68,34,58,36,34],
+    [69,34,56,37,35],[70,34,53,37,34],
     [72,33,49,37,33],[73,33,45,38,32],[74,33,39,39,31],[76,33,32,41,29],
     [77,33,24,42,26],[78,34,16,43,24],[78,35,9,44,21],[78,36,2,44,18]
   ],[
     {r:11.8,path:[[110,36,-4,0,1],[111,36,-16,7,1.06],[111,34,-28,14,1],
-      [112,30,-39,34,1.05],[112,23,-48,49,.98],[111,14,-54,65,.94],[110,4,-58,82,.92],
-      [108,-6,-58,100,.97],[107,-14,-55,123,.9],[106,-20,-49,138,.85],
+      [112,30,-39,34,1.05],[112,23,-48,49,.98],[111,14,-54,65,.94],[110,4,-58.6,82,.92],
+      [108,-6,-58.6,100,.97],[107,-14,-55,123,.9],[106,-20,-49,138,.85],
       [105,-24,-42,151,.81],[104,-26,-37,158,.62],[103,-27,-34,162,.08]]},
     {r:11.65,path:[[88,39,-6,0,1],[89,39,-16,12,1.08],[90,36,-27,24,1.02],
-      [90,30,-36,43,1.07],[89,21,-42,61,1],[88,10,-45,79,.93],[87,-1,-46,94,.91],
+      [90,30,-36,43,1.07],[89,21,-42,61,1],[88,10,-45,79,.93],[87,-1,-46.2,94,.91],
       [85,-12,-44,109,.98],[84,-21,-39,131,.91],[83,-27,-31,151,.89],
       [82,-30,-21,170,.85],[81,-30,-14,182,.66],[81,-29,-10,189,.08]]},
     {r:10.85,path:[[66,39,-5,0,1],[67,39,-15,14,1.07],[68,34,-25,29,1.01],
-      [68,27,-34,49,1.04],[67,18,-40,65,.98],[66,8,-43,80,.94],[65,-2,-43,95,.91],
+      [68,27,-34,49,1.04],[67,18,-40,65,.98],[66,8,-43.2,80,.94],[65,-2,-43.2,95,.91],
       [64,-13,-41,113,.98],[63,-21,-36,132,.92],[62,-27,-28,152,.88],
       [61,-29,-19,171,.85],[61,-29,-12,183,.64],[61,-28,-8,192,.08]]},
     {r:9.65,path:[[46,35,-3,0,1],[46,34,-11,17,1.06],[47,30,-20,29,1.01],
-      [47,24,-28,47,1.04],[47,17,-34,59,.96],[46,8,-38,72,.94],[46,0,-39,91,.93],
+      [47,24,-28,47,1.04],[47,17,-34,59,.96],[46,8,-38,72,.94],[46,0,-39.35,91,.93],
       [45,-9,-38,106,.99],[45,-17,-34,131,.93],[45,-22,-28,151,.89],
       [45,-25,-21,163,.83],[45,-26,-16,171,.65],[45,-26,-12,176,.08]]}
   ]);
@@ -1380,7 +1421,7 @@ function throttleHand(b){
   // The four fingers span the barrel at slightly different angles. Staggering
   // the first knuckles and distal joints produces a relaxed, cupped grip.
   const fingers=[14,-8.7,-30.7,-51].map((x,i)=>{
-    const arc=[0,3,1,-4][i],reach=[0,4,1,-3][i],curl=[0,.42,-.32,-2.2][i];
+    const arc=[0,3,1,-4][i],reach=[0,4,1,-3][i],curl=[.45,.7,-.47,-2.8][i];
     return {r:[11.6,11.45,10.84,9.65][i],path:[
       [x,39+arc,-5-arc,2,1],[x,40+arc,-13-arc,7,1.09],[x-.3,39+arc,-21-arc,17,1],
       [x-1,36+arc,-29-arc,35,1.06],[x-1.5,30+arc,-36-arc*.42,51,.99],
@@ -1391,7 +1432,9 @@ function throttleHand(b){
     ]};
   });
   const socket=flightGlove(b,-1,[
-    [-13,8,92,16,15],[-14,11,76,33,32],[-15,13,65,35,32],[-15,16,56,37,31],
+    [-13,8,92,16,15],[-14,11,76,32,30],[-14,12,71,33,31],[-14,12,68,33,31],
+    [-15,13,65,32,29],[-15,14,62,32,29],[-15,15,60,33,30],[-15,15,58,35,31],
+    [-15,16,56,38,33],[-16,18,53,39,32],
     [-16,20,49,39,30],[-16,22,45,40,29],[-16,25,39,41,28],[-17,29,32,43,26],
     [-17,32,24,44,24],[-18,35,16,45,21],[-18,37,9,45,19],[-18,38,2,45,17]
   ],fingers);
@@ -1523,8 +1566,10 @@ function throttle(b){
 function fieldWatch(b,cuff){
   const {box,cyl,ring,label,rod}=b;
   const p=[],idx=[];
-  for(let j=0;j<=6;j++)for(let i=0;i<36;i++){
-    p.push(...cuff.at(.316+.043*j,i*tau/36,2.85));
+  const binding=[[.309,-1.4],[.31,1.39],[.317,2.2],[.378,2.28],[.442,2.35],[.51,2.28],
+    [.574,2.2],[.581,1.39],[.582,-1.4]];
+  for(const [j,[t,d]] of binding.entries())for(let i=0;i<36;i++){
+    p.push(...cuff.at(t,i*tau/36,d));
     if(j){
       const q=36*(j-1)+i,r=36*(j-1)+(i+1)%36;
       idx.push(q,q+36,r,r,q+36,r+36);
@@ -1533,8 +1578,8 @@ function fieldWatch(b,cuff){
   const band=new T.BufferGeometry();
   band.setAttribute('position',new T.Float32BufferAttribute(p,3));band.setIndex(idx);
   const chart=b.chart(257,22);
-  for(const t of [.09,.91])chart.stroke([[0,t],[1,t]],.49,true);
-  band.computeVertexNormals();printSkin(band,[{rows:panelRows(7,36),chart}]);
+  for(const t of [.284,.716])chart.stroke([[0,t],[1,t]],.49,true);
+  band.computeVertexNormals();printSkin(band,[{rows:panelRows(binding.length,36),chart}]);
   b.add(band,null,0x252d29,'seat');
   const center=[16.9,36.5,-187],tilt=[.124,0,-.421];
   b.pose(center,tilt,()=>{
@@ -1617,30 +1662,39 @@ function gathered(t,a,s){
 // Both forearms run along local -Z. There is no stretching at full power,
 // so the diameter of the cuff, strap and watch stays constant in flight.
 function forearm(b,s){
-  const {box,rod,cyl,pose,ring}=b;
+  const {box,cyl,pose,ring}=b;
+  // The muscle on the thumb side rotates over the ulna when the palm
+  // turns down on the throttle. Loose material pinches into the cuff.
+  function crease(t,a){
+    const angle=a-(s<0?.19:half)+s*.86*t;
+    const radius=.11*Math.exp(2.4*(cos(angle)-1)-((t-.28)**2)*19);
+    const fold=.06*sin(27*t-3*s*sin(a))*Math.exp(-((t-.7)**2)*64);
+    return radius+fold+gathered(t,a-half,s)*.69;
+  }
   const sleeve=tailored(b,[
-    [0,0,-80,52,49],[0,0,-86,52,49],[0,0,-93,51,48],[-s,1,-101,50,46],
-    [-s*2,2,-111,48,45],[-s*3,3,-122,46,44],[-s*3,3,-132,46,43],
-    [-s*2,2,-141,43,42],[-s,1,-149,44,43],[0,1,-156,40,39],
+    [0,0,-80,52,49],[0,0,-86,52,49],[0,0,-94,53,49],[-s,1,-102,53,48],
+    [-s*2,2,-111,52,47],[-s*3,3,-122,49,45],[-s*3,3,-132,47,45],
+    [-s*2,2,-141,46,44],[-s,1,-149,46,44],[0,1,-156,40,39],
     [0,1,-166,35,33],[0,0,-178,30,28]
-  ],fatigue,'seat',{elbow:0,n:28,m:39,wrinkle:.84,tension:.7,bias:6.7*s,
-    crease:(t,a)=>gathered(t,a-half,s)*.73});
+  ],fatigue,'seat',{axial:true,elbow:0,n:28,m:39,wrinkle:.63,tension:.7,bias:6.7*s,crease});
   const line=t=>half+s*(.63-.28*t+.05*sin(7*t));
   sleeve.seam(line,.11,.84);
   sleeve.seam(t=>line(t)-s*.073,.12,.83,.53,true);
   sleeve.seam(half-s*.84,.22,.85,1.04);
   sleeve.hem(.785,1.1);
+  // Rolled knit opening at the wrist. The turned edge overlaps the
+  // elasticated glove even at full burner, where the hand angles down.
   const cuff=tailored(b,[
-    [0,1,-146,42,41],[0,1,-152,46,45],[0,1,-161,46,45],[0,0,-173,42,40],
-    [0,0,-187,40,40],[0,0,-198,36,36],[0,0,-208,35,34],[0,0,-213,29,28],
-    [0,0,-218,23,23],[0,0,-224,18,16]
-  ],0x4c513f,'seat',{wrinkle:.6,bias:7*s,n:24,
-    crease:(t,a)=>.037*cos(8*a+2*sin(a)+7*t)*Math.exp(-((t-.51)**2)*24)});
-  for(const t of [.12,.46,.62])cuff.hem(t,1.27);
-  cuff.hem(.175,.52,true);
-  for(let i=0;i<4;i++)cuff.hem(.51+i*.03,1.1);
-  cuff.seam(half+.76*s,.19,.64,.92);
-  cuff.seam(half+.68*s,.19,.64,.48,true);
+    [0,1,-146,42,40],[0,1,-153,48,46],[0,1,-161,46,45],[0,0,-173,42,40],
+    [0,0,-187,40,40],[0,0,-198,38,38],[0,0,-204,40,39],[0,0,-212,40,39],
+    [0,0,-216,41,40],[0,0,-219,29,28]
+  ],0x4c513f,'seat',{axial:true,wrinkle:.29,bias:7*s,n:28,
+    crease:(t,a)=>.055*cos(9*a+2*sin(a)+7*t)*Math.exp(-((t-.26)**2)*25)
+      +.033*cos(12*a-3*t)*Math.exp(-((t-.77)**2)*82)});
+  for(const t of [.11,.34,.59,.82,.92])cuff.hem(t,1.04);
+  for(const t of [.151,.568,.785])cuff.hem(t,.52,true);
+  cuff.seam(half+.76*s,.15,.81,.92);
+  cuff.seam(half+.68*s,.15,.81,.48,true);
   const watch=s<0?fieldWatch(b,cuff):null;
   // Hook-and-loop tab with a stitched perimeter and a blackened press stud.
   if(!watch)pose([-s*12,37,-193],[.145,0,.33*s],()=>{
@@ -1663,7 +1717,7 @@ function upperSleeve(b,s){
     [0,-184,0,52,55],[0,-202,-8,51,54],[0,-218,-18,49,53],
     [0,-231,-31,48,52],[0,-240,-46,48,52],[0,-245,-60,49,52],
     [0,-246,-69,49,52],[0,-246,-75,49,52],[0,-246,-80,49,52]
-  ],fatigue,'seat',{elbow:1,axis:Z,wrinkle:.92,bias:4.1*s,n:28,m:68,
+  ],fatigue,'seat',{elbow:1,axis:Z,wrinkle:.92,bias:4.1*s,n:28,m:51,
     crease:(t,a)=>gathered(1.62*(1-t),a-Math.PI,-s)
       +.054*sin(73*t+2.2*cos(a)+s)*Math.exp(-((t-.681)**2)*45)});
   for(const a of [Math.PI-.76,Math.PI+.76]){
@@ -1689,6 +1743,14 @@ function elbowFlex(upper,arm){
   }
   position.setUsage(T.DynamicDrawUsage);normal.setUsage(T.DynamicDrawUsage);
   g.computeBoundingSphere();g.boundingSphere.radius+=55;
+  // The shoulder and upper arm move with their parent. Only upload the
+  // rows bending around the elbow, including the final UV duplicates.
+  const start=3*points[0].i,count=3*(points.at(-1).i+1)-start;
+  function upload(attr){
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(start,count);
+    attr.needsUpdate=true;
+  }
   return ()=>{
     q.copy(upper.quaternion).invert().multiply(arm.quaternion);
     if(abs(q.dot(last))>1-1e-9)return;
@@ -1699,7 +1761,7 @@ function elbowFlex(upper,arm){
       position.setXYZ(point.i,p.x,p.y,p.z);
       normal.setXYZ(point.i,n.x,n.y,n.z);
     }
-    position.needsUpdate=normal.needsUpdate=true;
+    upload(position);upload(normal);
   };
 }
 

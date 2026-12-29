@@ -3,9 +3,16 @@ import assert from 'node:assert/strict';
 import * as T from '../dist/three.module.js';
 import {createJet,nozzlePosition} from '../dist/airframe.js';
 import {stores} from '../dist/stores.js';
+import {freeBomb,freeStore} from '../dist/drops.js';
+import {createWeaponCamera} from '../dist/weapon-camera.js';
 import {pursuit} from '../dist/pursuit.js';
 import {attach,catalog,configure,presets,rails} from '../dist/payload.js';
 import {portrait,titleShot,previewMission} from '../dist/portrait.js';
+import {Flight} from '../dist/flight.js';
+import {sortie} from '../dist/missions.js';
+import {weather} from '../dist/atmosphere.js';
+import {recorder} from '../dist/recorder.js';
+import {updateFree} from '../dist/practice.js';
 
 function aircraft(t){
   const previous=globalThis.document;
@@ -149,7 +156,7 @@ test('all symmetric loadouts fit without duplicate stores, leaving parked jets u
     return found;
   };
   const bombName=id=>id==='bomb'?'T-47 range store':catalog[id].name;
-  const bombNames=new Set(rails.outer.filter(id=>catalog[id].type==='bomb').map(bombName));
+  const bombNames=new Set(Object.keys(catalog).filter(id=>catalog[id].type==='bomb').map(bombName));
   for(const tip of rails.tip)for(const outer of rails.outer)for(const inner of rails.inner){
     const loadout=configure({tip,outer,inner});
     const m={loadout};
@@ -316,6 +323,55 @@ test('the compact tank and survey pod share their pylons but only the tank drops
   assert.deepEqual(jet.parts[0].children,standard);
 });
 
+test('NOVA keeps its marked shell and open tail from the hangar to the follow camera',t=>{
+  const jet=aircraft(t),land=new T.Scene(),plane=new T.Scene(),mounts=stores(land,plane,jet);
+  const cam=new T.PerspectiveCamera(60,16/9,.55,70000),sea=()=>-160,follow=createWeaponCamera(sea);
+  const loadout=configure({tip:'empty',outer:'empty',inner:'bombNova'});
+  const f={time:0,losses:0,loadout,pos:vec(0,500,0),rot:new T.Quaternion(),forward:vec(0,0,-1),speed:170};
+  const m={id:0,shots:0,loadout,manualShots:[]};
+  jet.group.position.copy(f.pos);
+  mounts.fit(f,m);
+  const [left,right]=jet.parts.slice(0,2).map(o=>o.getObjectByName('NOVA nuclear bomb'));
+  const shell=left.getObjectByName('NOVA body');
+  assert.ok(shell.material.map?.isCanvasTexture);
+  assert.equal(shell.geometry,right.getObjectByName('NOVA body').geometry);
+  for(const side of [1,-1]){
+    follow.reset();follow.before(f,m,{fireHeld:true},.2);
+    const shot={...freeStore(f,side),kind:'bomb',serial:++m.shots};
+    near(shot.pos,(side>0?right:left).getWorldPosition(vec()));
+    loadout.bombs--;m.manualShots.push(shot);
+    for(const b of m.manualShots)freeBomb(f,b,.8,sea);
+    follow.after(f,m,.2);
+    assert.ok(follow.apply(cam));
+    mounts(f,m,0,cam);
+    const flying=plane.getObjectByName('Released NOVA');
+    near(flying.position,shot.pos);
+    assert.equal(flying.getObjectByName('NOVA body').geometry,shell.geometry);
+    const body=flying.levels[0].object;
+    flying.updateMatrixWorld(true);flying.update(cam);
+    assert.ok(body.visible);
+    // The sightline to the aft emblem clears the ring and its four vanes.
+    const target=flying.localToWorld(vec(0,0,2.068));
+    const ray=new T.Raycaster(cam.position,target.clone().sub(cam.position).normalize());
+    const [hit]=ray.intersectObject(body);
+    near(hit.point,target);
+    assert.ok(Math.abs(hit.uv.x-.875)<.001&&Math.abs(hit.uv.y-.25)<.001);
+    assert.equal(jet.parts[0].visible,side>0);
+    assert.equal(jet.parts[1].visible,false);
+  }
+  cam.position.copy(f.pos);cam.updateMatrixWorld();
+  mounts(f,m,0,cam);
+  assert.equal(land.children.length,2);
+  for(const bomb of land.children){
+    bomb.updateMatrixWorld(true);bomb.update(cam);
+    assert.ok(bomb.getObjectByName('NOVA silhouette').visible);
+    assert.ok(!bomb.getObjectByName('NOVA body').visible);
+  }
+  mounts.fit(f,{loadout:configure(presets.Ultralight)});
+  assert.equal(land.children.length+plane.children.length,0);
+  assert.ok(!jet.group.getObjectByName('NOVA nuclear bomb'));
+});
+
 test('released G-8 wings open independently, rewind, and leave the captive pair folded',t=>{
   const jet=aircraft(t),land=new T.Scene(),plane=new T.Scene(),cam=new T.PerspectiveCamera();
   const mounts=stores(land,plane,jet),f={time:1,losses:0};
@@ -365,6 +421,61 @@ test('short missile launches preserve their airframe mesh and never swap the two
   const rocket=plane.getObjectByName('P-6 rocket');
   assert.ok(rocket.visible&&!heavy.visible);
   assert.ok(new T.Box3().setFromObject(rocket).getSize(vec()).z<1.7);
+});
+
+test('Q can empty an inner store before the others and replay the exact mounted and flying models',t=>{
+  const jet=aircraft(t),land=new T.Scene(),plane=new T.Scene(),cam=new T.PerspectiveCamera();
+  const mounts=stores(land,plane,jet),draw=pursuit(land,plane),sky=weather(0);
+  const sea=()=>-80,silent=()=>{};
+  for(const [tip,outer,inner] of [['missileLite','missileHeavy','missileSprint'],['empty','bombLite','bombGlide']]){
+    const tape=recorder(),m=sortie(0),f=new Flight({pos:[0,1800,0],hdg:0,speed:220,throttle:.6},sea,silent);
+    attach(f,m,{tip,outer,inner});
+    jet.group.position.copy(f.pos);cam.position.copy(f.pos);f.aoa=0;
+    const show=(pilot,op)=>{
+      mounts(pilot,op,0,cam);draw(pilot,op,0,cam,sky);
+      const xs=[];
+      jet.group.traverseVisible(o=>{
+        if(!o.isMesh&&[tip,outer,inner].some(id=>id!=='empty'&&o.name.endsWith(catalog[id].name)))
+          xs.push(+o.getWorldPosition(vec()).x.toFixed(3));
+      });
+      return xs.sort((a,b)=>a-b);
+    };
+    const flying=id=>plane.children.find(o=>o.visible&&o.name===(catalog[id].type==='bomb'?'Released '+catalog[id].code:catalog[id].name));
+    const frame=()=>{
+      f.time+=.01;
+      updateFree(f,m,0,silent,silent,sea);
+      tape.record(f,m,sky,0);
+      return f.time;
+    };
+    const select=id=>{
+      for(let i=0;i<5&&m.loadout.selectedStore!==id;i++){m.chooseWeapon=true;frame()}
+      assert.equal(m.loadout.selectedStore,id);
+      assert.equal(tape.end,f.time,'selections between normal replay frames are retained');
+      return f.time;
+    };
+    const all=show(f,m);
+    frame();
+    const selected=select(inner);
+    assert.deepEqual(show(f,m),all);
+    m.action=true;const first=frame();
+    const oneOff=all.filter(x=>x!==2.158);
+    assert.deepEqual(show(f,m),oneOff);
+    near(flying(inner).position,m.manualShots[0].origin);
+    select(outer);m.action=true;const second=frame();
+    const twoOff=oneOff.filter(x=>x!==3.51);
+    assert.deepEqual(show(f,m),twoOff);
+    const survivor=flying(outer);
+    near(survivor.position,m.manualShots[1].origin);
+    m.manualShots.shift();frame();show(f,m);
+    assert.ok(flying(outer)===survivor&&!flying(inner));
+    for(const [time,expected,types] of [[second,twoOff,[inner,outer]],[first,oneOff,[inner]],[selected,all,[]]]){
+      const {jet:pilot,op}=tape.sample(time);
+      assert.equal(op.loadout.selectedStore,time===second?outer:inner);
+      assert.deepEqual(show(pilot,op),expected);
+      assert.deepEqual((op.manualShots||[]).map(s=>[s.store,s.side]),types.map(id=>[id,1]));
+      for(const id of [inner,outer])assert.equal(!!flying(id),types.includes(id));
+    }
+  }
 });
 
 test('oleo travel keeps three tires grounded and a burst carcass stays flat through wheel rotation',t=>{

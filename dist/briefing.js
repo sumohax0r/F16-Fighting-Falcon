@@ -74,28 +74,60 @@ function plan(id,loadout){
   const [first,...rest]=plans[id];
   return [[first[0],first[1].replace('0.8',photoRange(loadout))],...rest];
 }
-export function missionSteps(id,spec,loadout){
+export function missionSteps(id,spec,loadout,format=text=>text){
   // Mercy moves while the pilot closes. The join starts the fight anywhere
   // on the approach, so these numbers describe the route, not trigger gates.
   const phases=id===26?['Sound · 1–2','On join','Ridges · 3–9']:['Start','Objective','Finish'];
   const steps=spec?.steps?.map((action,i)=>[phases[i],action])??plan(id,loadout);
-  const tips=spec?.steps&&spec.detail?'<details><summary>Flight tips</summary><p>'+spec.detail+'</p></details>':'';
+  const tips=spec?.steps&&spec.detail?'<details><summary>Flight tips</summary><p>'+format(spec.detail)+'</p></details>':'';
   return '<ol id="routeSteps" class="briefInstructions missionPlan">'+steps.map(([title,action])=>
-    '<li><strong>'+title+'</strong><span>'+action+'</span></li>').join('')+'</ol>'+tips;
+    '<li><strong>'+title+'</strong><span>'+format(action)+'</span></li>').join('')+'</ol>'+tips;
 }
 
-export function firstMove(id,spec,settings,gamepad=false){
-  const climb=settings.invert?'↓':'↑';
-  const controls=settings.touch?
-    ['','Hold A/B  ·  Stick '+(settings.invert?'down':'up')+' at 145 kt','Stick to steer  ·  Level to recover','A/B to close  ·  Brake to slow',
-      'Steer right  ·  Brake on the ground','Bank left  ·  Fire on lock','Level for a steady shot  ·  Tap Record','Tap Arm  ·  Release on green','Bank left  ·  Brake for bends']:
-    ['','Shift for afterburner  ·  '+climb+' to climb  ·  G for gear','← → bank  ·  ↑ ↓ pitch  ·  M for map','Shift to close  ·  B to slow',
-      'A / D align  ·  W / S throttle  ·  B to brake','← bank left  ·  B brake  ·  Space fire','Ctrl to level  ·  Space to record','Space to arm  ·  Space to release','← bank left  ·  B to brake'];
-  const lead=spec.lesson||controls[id]||(settings.touch?'Fly the markers  ·  Stick to aim on autopilot':'Fly the markers  ·  Arrows to aim on autopilot');
-  const steering=id===26&&settings.hints?(gamepad?'Left stick right to bank · Pull back to climb':
-    settings.touch?'Stick right to bank · Stick '+(settings.invert?'down':'up')+' to climb':
-    '→ to bank right · '+climb+' to climb'):'';
-  return lead+(steering?'<br>'+steering:'');
+// The written missions also serve as a plain-text reference. In the cockpit
+// briefing, show just the pilot's active control and the verb it performs.
+const keycap=value=>'<kbd>'+value+'</kbd>';
+export function briefingActions(text,touch,gamepad){
+  const key=keycap(gamepad?'View':'Space');
+  const clause=/\b(?:press(?:ing)? Space or (?:tap(?:ping)? )?|use Space or |tap |press )(Arm|Boost|Cover|Decoy|Fire|Mark|Photo|Read|Record|Release|Scan|Send|Tag)\b(?: or press Space)?/gi;
+  return text.replace('the arrow keys, stick or drag',gamepad?'the left stick':touch?'the stick':'the arrow keys or drag')
+    .replace(clause,(phrase,action)=>{
+      const tapping=touch&&!gamepad,gerund=/^pressing/i.test(phrase);
+      const verb=tapping?(gerund?'tapping':'tap'):gerund?'pressing':/^use/i.test(phrase)?'use':'press';
+      const prefix=/^[A-Z]/.test(phrase)?verb[0].toUpperCase()+verb.slice(1):verb;
+      const label=action==='Photo'?'take a photo':action==='Decoy'?'deploy a decoy':action.toLowerCase();
+      return prefix+' '+(tapping?keycap(action):key+' to '+label);
+    });
+}
+
+export function firstMove(id,spec,settings,gamepad=false,formatted=false){
+  const key=formatted?keycap:value=>value;
+  const touch=settings.touch&&!gamepad;
+  const climb=gamepad?'Pull back':touch?key('Stick')+(settings.invert?' down':' up'):key(settings.invert?'↓':'↑');
+  if(spec.lesson){
+    const lead=formatted?briefingActions(spec.lesson,touch,gamepad):spec.lesson;
+    if(id!==26||!settings.hints)return lead;
+    const bank=gamepad?key('Left stick')+' right':touch?key('Stick')+' right':key('→');
+    return lead+'<br>'+bank+' to bank · '+climb+' to climb';
+  }
+  const burner=key(gamepad?'RT':touch?'A/B':'Shift'),brake=key(gamepad?'LT':touch?'Brake':'B');
+  const gear=key(gamepad?'B':touch?'Gear':settings.bindings?.G??'G');
+  const stick=key(gamepad?'Left stick':touch?'Stick':'Arrows');
+  const action=key(gamepad?'View':'Space'),level=key(gamepad?'A':touch?'Level':'Ctrl');
+  const bank=gamepad||touch?'Bank left':key('←')+' bank left';
+  switch(id){
+    case 1:return 'Hold '+burner+' · '+climb+' to climb at 145 kt · '+gear+' for gear';
+    case 2:return touch?stick+' to steer · '+level+' to recover':gamepad?stick+' to steer · '+key('X')+' for map':
+      key('←')+' '+key('→')+' bank · '+key('↑')+' '+key('↓')+' pitch · '+key('M')+' for map';
+    case 3:return burner+' to close · '+brake+' to slow';
+    case 4:return touch?'Steer right · '+brake+' on the ground':
+      (gamepad?key('LB')+' '+key('RB')+' to align':key('A')+' '+key('D')+' align · '+key('W')+' '+key('S')+' throttle')+' · '+brake+' to brake';
+    case 5:return bank+' · '+(touch?key('Fire'):action+' to fire')+' on lock';
+    case 6:return level+' to level · '+(touch?'Tap '+key('Record'):action+' to record');
+    case 7:return touch?'Tap '+key('Arm')+' · '+key('Release')+' on green':action+' to arm · Press again on green to release';
+    case 8:return bank+' · '+brake+' to brake';
+    default:return 'Fly the markers · '+stick+' to aim on autopilot';
+  }
 }
 
 // Flight is already staged at time zero. This clock runs over that view

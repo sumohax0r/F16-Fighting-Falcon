@@ -3,7 +3,7 @@ import {clamp,position,NM,headingText} from './flight.js';
 import {actor,burst,clock,nm} from './story-tools.js';
 import {startBattle,tickBattle,tickSite} from './story-battle.js';
 
-const deck=[carrier.x,carrier.y+2,carrier.z+100];
+const deck=[carrier.x,carrier.y+2,carrier.z+carrier.touchdown];
 const hold=[7900,420,35300];
 const west=[-34400,125,38800];
 const spec={

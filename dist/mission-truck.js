@@ -203,6 +203,14 @@ export function truck(){
   equipment(kit);
   serviceFittings(kit);
   const model=kit.finish();
+  const workshop=assembly('Relay wiring and service hardware');
+  terminal(workshop);
+  compartments(workshop);
+  roadGear(workshop);
+  const detail=workshop.finish().children[0];
+  detail.name=detail.parent.name;
+  detail.userData.closeFittings=true;
+  model.add(detail);
   // Fade the cab glazing from reflected sky to the dark dashboard.
   const {position,color}=model.children[0].geometry.attributes;
   const glass=new T.Color(0x315569),top=new T.Color(0x608399),bottom=new T.Color(0x182f3c);
@@ -418,5 +426,171 @@ function serviceFittings({box,bar,drum}){
     const z=2.632+j*.342;
     box(rubber,-.969,6.328,z,.116,.067,.089);
     box(alloy,-.969,6.377,z,.651+.138*j,.035,.044);
+  }
+}
+
+function terminal({box,bar,part,drum}){
+  // The feed and panel seams follow the tilted dish, including its curved lip.
+  const tilt=Math.atan2(.68,.73),c=Math.cos(tilt),s=Math.sin(tilt);
+  const axis=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),tilt);
+  function point(r,h,a){
+    const z=r*Math.cos(a);
+    return [.89*r*Math.sin(a),4.52+.89*(h*c-z*s),1.4+.89*(h*s+z*c)];
+  }
+  const lip=spin([[.964,.212],[.978,.229],[1,.224],[1.004,.185]],24);
+  part(lip,amber,0,4.52,1.4,.89,.89,.89,axis);
+  for(let j=0;j<12;j++){
+    const a=j*Math.PI/6;
+    bar(alloy,point(.085,.005,a),point(.34,.03,a),.012);
+    bar(alloy,point(.34,.03,a),point(.67,.1,a),.012);
+    bar(alloy,point(.67,.1,a),point(.96,.226,a),.012);
+    part(nut,steel,...point(.951,.223,a),.021,.025,.021,axis);
+  }
+  drum(steel,...point(0,.932,0),.077,.035,tilt);
+  drum(charcoal,...point(0,.955,0),.059,.024,tilt);
+  for(let j=0;j<8;j++){
+    const a=j*Math.PI/4;
+    part(nut,bright,.397*Math.cos(a),3.88,1.4+.397*Math.sin(a),.033,.046,.033);
+  }
+  // Flexible jumper clears the rotating pedestal before entering the feed arm.
+  const cable=new T.CatmullRomCurve3([
+    [-.76,3.935,2.62],[-.76,4.11,2.36],[-.66,4.06,1.67],
+    [-.49,3.98,1.27],[-.36,4.18,1.1],[-.32,4.38,1.286]
+  ].map(p=>new T.Vector3(...p)));
+  part(new T.TubeGeometry(cable,22,.023,6),charcoal,0,0,0,1,1,1);
+  drum(amber,-.76,3.951,2.62,.054,.063);
+  for(let j=0;j<3;j++){
+    const y=4.292+.807*j;
+    box(steel,-.881,y,3.35,.102,.073,.11);
+    box(edge,-.832,y,3.35,.048,.061,.21);
+    drum(amber,-.969,y+.11,3.35,.076-.013*j,.079);
+  }
+  // Stowed reel, hand crank and a loose return to the mast junction box.
+  const coil=new T.TorusGeometry(.197,.028,6,20);
+  const across=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),halfPi);
+  for(let i=-2;i<=2;i++)part(coil,i===0?amber:vermilion,-.345+i*.056,4.006,2.658,1,1,1,across);
+  drum(iron,-.345,4.006,2.658,.145,.337,0,halfPi);
+  for(const d of sides){
+    const x=-.345+d*.165;
+    drum(alloy,x,4.006,2.658,.256,.037,0,halfPi);
+    drum(steel,x+d*.023,4.006,2.658,.197,.018,0,halfPi);
+    for(const a of sides)
+      bar(iron,[x+d*.048,3.723,2.658+a*.213],[x+d*.048,4.006,2.658],.048);
+    drum(amber,x+d*.075,4.006,2.658,.068,.079,0,halfPi);
+  }
+  bar(steel,[-.086,4.006,2.658],[-.086,4.125,2.767],.038);
+  drum(rubber,-.037,4.125,2.767,.027,.134,0,halfPi);
+  bar(vermilion,[-.434,3.896,2.498],[-.617,3.934,2.513],.043);
+  // Cross wires protect each cooling fan. A wire hoop leaves the hub visible.
+  const ring=new T.TorusGeometry(.244,.009,4,20);
+  const flat=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),halfPi);
+  for(const d of sides){
+    part(ring,alloy,d*.443,4.063,-.508,1,1,1,flat);
+    for(const z of [-.261,0,.261])
+      box(steel,d*.443,4.069,z-.508,2*Math.sqrt(.394**2-z*z),.013,.019);
+    for(let j=0;j<4;j++)part(nut,bright,.443*d+.31*Math.cos(j*halfPi+.785),
+      3.989,-.508+.31*Math.sin(j*halfPi+.785),.026,.046,.026);
+    box(iron,.394+d*.129,3.867,3.489,.038,.102,.043);
+    box(amber,.394+d*.489,3.839,3.36,.044,.029,.443);
+  }
+  box(alloy,.394,3.917,3.489,.297,.037,.04);
+}
+
+function compartments({box,part,bar}){
+  for(const s of sides){
+    const q=axle(s);
+    for(const [i,z] of [-.437,1.214,2.865].entries()){
+      // Hood over each roller, recessed number plate and return tracks.
+      box(iron,1.312*s,3.438,z,.121,.065,1.587);
+      box(bright,1.374*s,3.432,z,.023,.056,1.532);
+      box(iron,1.339*s,3.158,z,.048,.338,.337);
+      box(0x245165,1.366*s,3.158,z,.018,.295,.294);
+      if(i===0)box(ivory,1.381*s,3.158,z,.012,.22,.043);
+      else{
+        for(const y of [3.059,3.158,3.257])box(ivory,1.381*s,y,z,.012,.032,.15);
+        box(ivory,1.381*s,3.207,z-.058*s,.012,.071,.034);
+        box(ivory,1.381*s,3.109,z+(i===1?.058:-.058)*s,.012,.071,.034);
+      }
+      for(const d of sides){
+        const track=z+d*.679;
+        box(iron,1.333*s,2.802,track,.03,1.127,.046);
+        for(const y of [2.267,2.8,3.334])
+          part(nut,bright,1.354*s,y,track,.019,.023,.019,q);
+        box(alloy,1.355*s,2.358,z+d*.135,.047,.095,.033);
+        box(steel,1.287*s,1.652,z+d*.435,.034,.149,.199);
+        part(vent,charcoal,1.316*s,1.652,z+d*.435,.055,.037,.055,q);
+        part(nut,d<0?vermilion:bright,1.347*s,1.652,z+d*.435,.038,.03,.038,q);
+        bar(iron,[1.347*s,1.65,z+d*.435],[1.347*s,1.58,z+d*.372],.016);
+      }
+      // Separate grip and knuckles across the lower pull-out drawer.
+      box(iron,1.322*s,1.655,z,.036,.041,.187);
+      for(let j=-3;j<=3;j++)
+        box(j%2?amber:iron,1.368*s,1.388,z+j*.196,.027,.087,.142,.35);
+    }
+    // Ribbed rear access rungs with high-visibility ends and hinge pins.
+    for(let j=0;j<8;j++){
+      const y=1.602+j*.295;
+      box(amber,.411*s,y,4.104,.094,.061,.078);
+      box(rubber,.176*s,y,4.104,.264,.059,.073);
+    }
+    for(let j=0;j<3;j++){
+      const y=1.882+j*.666;
+      part(vent,steel,1.153*s,y,4.003,.035,.141,.035);
+      box(bright,1.089*s,y,4.002,.046,.036,.022);
+    }
+    box(charcoal,.994*s,1.219,3.985,.543,.083,.098);
+    for(let j=0;j<4;j++)box(j%2?ivory:vermilion,(.812+j*.118)*s,1.219,4.041,.113,.061,.02);
+    box(iron,.84*s,3.34,4.013,.55,.039,.133,-.15);
+    for(let j=-1;j<=1;j++)box(alloy,(.84+.117*j)*s,3.045,4.011,.017,.514,.026);
+  }
+}
+
+function roadGear({box,drum,part,bar}){
+  const eye=new T.TorusGeometry(.076,.019,6,14);
+  const cage=new T.TorusGeometry(.181,.012,5,18);
+  const flat=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),halfPi);
+  for(const s of sides){
+    // Highway beacon cage, lamp grilles and a split windshield visor.
+    const x=.862*s;
+    part(cage,steel,x,3.49,-2.832,1,1,1,flat);
+    for(let j=0;j<4;j++){
+      const a=j*halfPi+.785;
+      bar(steel,[x+.18*Math.cos(a),3.215,-2.832+.18*Math.sin(a)],
+        [x+.18*Math.cos(a),3.496,-2.832+.18*Math.sin(a)],.021);
+    }
+    box(iron,x,3.504,-2.832,.375,.021,.027);
+    for(let j=-2;j<=2;j++)box(alloy,s*.677+j*.067,3.261,-3.517,.012,.116,.016);
+    box(amber,.579*s,2.971,-3.992,1.103,.049,.276,.177);
+    box(iron,.579*s,2.946,-4.128,1.094,.035,.027);
+    for(const a of [.193,.982]){
+      bar(steel,[s*a,2.876,-3.775],[s*a,2.944,-4.086],.021);
+      box(iron,s*a,2.869,-3.781,.069,.068,.054,.203);
+    }
+    bar(iron,[1.248*s,2.073,-3.431],[1.198*s,2.971,-3.309],.038);
+    box(iron,s*1.274,2.091,-2.85,.116,.039,1.671);
+    box(amber,s*1.208,2.956,-2.84,.157,.04,1.67);
+    for(const y of [1.832,2.253])box(iron,s*1.31,y,-1.888,.17,.053,.067);
+    box(alloy,s*1.389,2.043,-1.888,.037,.463,.042);
+    // Suspended tow rings, reflective bumper tapes and stepped tread plates.
+    box(iron,s*.526,.792,-4.16,.17,.148,.12);
+    part(eye,amber,s*.526,.715,-4.206,1,1,1);
+    for(let j=-2;j<=2;j++)box(j%2?ivory:vermilion,s*(.991+j*.102),1.055,-4.142,.09,.062,.019,0,0,s*.31);
+    for(const y of [.59,.884,1.178])for(let j=-2;j<=2;j++)
+      box(charcoal,s*1.342,y+.048,-1.851+j*.079,.062,.008,.017);
+    for(const z of tireStations){
+      for(let j=-3;j<=3;j++){
+        const a=j*.275;
+        part(nut,bright,s*1.421,.6+.68*Math.cos(a),z+.68*Math.sin(a),.016,.023,.016,axle(s));
+      }
+      for(let j=-2;j<=2;j++)box(iron,1.14*s+j*.077,.539,z+.669,.029,.435,.023);
+      box(alloy,s*1.14,.372,z+.681,.392,.077,.019);
+      box(vermilion,s*1.14,.372,z+.694,.319,.047,.012);
+    }
+    // Battery locker vents and removable tank straps.
+    for(let j=0;j<6;j++)box(iron,1.36*s,.623+j*.051,.461,.034,.023,.637,0,0,.28*s);
+    for(const z of [-1.26,-.34])for(const y of [.593,.955])
+      part(nut,bright,1.319*s,y,z,.025,.06,.025,axle(s));
+    drum(rubber,1.349*s,.962,-.79,.062,.036,0,halfPi);
+    box(amber,1.373*s,.962,-.79,.026,.026,.098,.64);
   }
 }

@@ -2,10 +2,10 @@
 // Node 24 + local Chromium. Never launch a browser for a current build.
 import {spawn} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
-import {existsSync,mkdtempSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdtempSync,readdirSync,readFileSync,renameSync,rmSync,writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {join,resolve,posix} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
@@ -27,12 +27,21 @@ export function inputs(){
     files.set(path,data);
     if(!/\.(?:js|html)$/.test(path))return;
     const code=data.toString('utf8');
-    const dependencies=/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|new\s+URL\s*\(\s*)['"](?:\.\/|\.\.\/dist\/)([\w.-]+\.js)['"]/g;
-    for(const [,module] of code.matchAll(dependencies))add('dist/'+module);
+    const dependencies=/(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|new\s+URL\s*\(\s*)['"](\.{1,2}\/[\w.\/-]+\.js)['"]/g;
+    for(const [,module] of code.matchAll(dependencies)){
+      const src=posix.join(posix.dirname(path),module);
+      if(src.startsWith('dist/'))add(src);
+    }
   }
   add('tests/cover.html');
   add('dist/fjord.bin');
   add('dist/granite.png');
+  // Campaign and loading-frame captures share this local HTTP origin.
+  // Include the pages referenced dynamically by the streaming cache.
+  const survey='dist/scenery';
+  for(const file of readdirSync(join(root,survey),{recursive:true})){
+    if(file.endsWith('.webp'))add(survey+'/'+file.replaceAll('\\','/'));
+  }
   return files;
 }
 
@@ -92,7 +101,7 @@ export async function capture(files,dimensions=frames,entry='tests/cover.html?ex
     const path=req.url.slice(1).split('?')[0];
     if(req.method==='GET'&&files.has(path)){
       const type=path.endsWith('.js')?'text/javascript':path.endsWith('.html')?'text/html; charset=utf-8':
-        path.endsWith('.png')?'image/png':'application/octet-stream';
+        path.endsWith('.png')?'image/png':path.endsWith('.webp')?'image/webp':'application/octet-stream';
       return finish(200,files.get(path),type);
     }
     if(req.method!=='POST'||!path.startsWith('capture/'))return finish(404);

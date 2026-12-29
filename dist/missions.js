@@ -1,9 +1,10 @@
 import {difficultyTier,pilotSkill} from './difficulty.js';
 import {contact} from './contact.js';
-import {carrier,gearY} from './airfields.js';
+import {carrier,catapults,gearY} from './airfields.js';
 import {serviceFreeFlight} from './service.js';
 import {survey} from './payload.js';
 import {updateFree} from './practice.js';
+import {updateNova} from './nova-game.js';
 import {pressure} from './pressure.js';
 import {crossingImpact,crossingSpecs} from './crossings.js';
 import {canyon,insert,timedPass,nearest} from './pass.js';
@@ -74,6 +75,8 @@ function departure(heading){
   return {...missions[1].start,pos:[crosswind.x+x,36.92,z],hdg:heading};
 }
 import {regionStarts} from './region-starts.js';
+const launchRail=catapults[0],approachDistance=2950;
+const approachHeight=(approachDistance-carrier.touchdown)*Math.tan(Math.PI/60);
 export const locations=[
   {name:'North Coast',brief:'3,445 ft · Fly past the airfield',start:missions[0].start},
   {name:'Runway 36',brief:'Parked · Take off from the runway',start:missions[1].start},
@@ -86,10 +89,10 @@ export const locations=[
   {name:'High altitude',brief:'48,550 ft · Supersonic at Mach 1.5',start:{pos:[840,14800,18400],pitch:-3,speed:443,throttle:1}},
   {name:'Runway 11',brief:'Mountain departure · Turn after liftoff',start:departure(110)},
   {name:'Runway 29',brief:'Bay departure',start:departure(290)},
-  {name:'Carrier deck',brief:'Parked · Launch north on afterburner',
-    start:{...missions[1].start,pos:[carrier.x,carrier.y+gearY,carrier.z+123],hdg:0}},
-  {name:'Carrier approach',brief:'Gear down · Catch a wire and stop',
-    start:{pos:[carrier.x,carrier.y+gearY+2840*Math.tan(Math.PI/60),carrier.z+2950],hdg:0,pitch:-3,speed:82,gear:1,throttle:.275}},
+  {name:'Carrier deck',brief:'On catapult · Launch north',
+    start:{...missions[1].start,pos:[carrier.x+launchRail.x,carrier.y+gearY,carrier.z+launchRail.z],hdg:0}},
+  {name:'Carrier approach',brief:'Gear down · Automatic tailhook',
+    start:{pos:[carrier.x,carrier.y+gearY+approachHeight,carrier.z+approachDistance],hdg:0,pitch:-3,speed:82,gear:1,throttle:.275}},
   ...regionStarts,
   {name:'Tanker rendezvous',brief:'24,970 ft · Match Atlas 1 to refuel',tanker:true,
     start:{pos:[0,7610.25,8780],hdg:0,speed:246,throttle:.63}}
@@ -155,6 +158,7 @@ export function tick(f,m,dt,play,toast,ground){
     m.heard=true;
   }
   if(f.crashed&&m.blast)m.blastAge+=dt;
+  if(f.crashed&&m.novaBlasts?.length)updateNova(f,m,play);
   // Solid scenery can record a strike before the mission tick runs.
   // The relay has prescribed crossings even when two routes would fit.
   if(id===18&&f.failure&&f.crossingImpact){
@@ -176,12 +180,11 @@ export function tick(f,m,dt,play,toast,ground){
       }
     }
   }
-  if(id===0&&!m.online){
-    updateFree(f,m,dt,play,toast,ground);
-    serviceFreeFlight(f,m,dt,play,toast);
-  }
+  if(id===0&&!m.online)updateFree(f,m,dt,play,toast,ground);
+  if(!m.online&&(id===0||f.arrested))serviceFreeFlight(f,m,dt,play,toast);
   if(id===0&&m.sandbox){
     if(!m.online)sandbox(f,m,dt,play,toast,ground);
+    if(!m.online&&f.arrested)m.text=f.catReady?'Service complete':'Carrier recovery';
   }else if(id===1){
     const stage=f.grounded?0:f.gear>.05?1:f.alt*FT<10000?2:3;
     if(stage!==m.stage){
@@ -293,7 +296,7 @@ export function tick(f,m,dt,play,toast,ground){
   if(m.done||f.failure)return;
   // Leave terrain alerts enabled beyond the uphill end of the clearway.
   const station=alongCrosswind(f.pos.x,f.pos.z);
-  const carrierFinal=f.pos.z>carrier.z-1100&&f.pos.z<carrier.z+3300&&Math.abs(f.pos.x-carrier.x)<50&&
+  const carrierFinal=f.pos.z>carrier.z-1100&&f.pos.z<carrier.z+3300&&Math.abs(f.pos.x-carrier.x)<carrier.halfWidth*2&&
     f.forward.z<-.96&&f.alt>=carrier.y+gearY;
   const landing=carrierFinal||f.pos.z>-1900 && f.pos.z<6000 && Math.abs(f.pos.x-2000)<90 ||
     Math.abs(acrossCrosswind(f.pos.x,f.pos.z))<90&&station> -4000&&station<crosswind.clearLength;

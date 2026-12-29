@@ -1,4 +1,5 @@
 import {clamp,damp,FT} from './flight.js';
+import {drawControlHint} from './control-hint.js';
 
 const {abs,atan2,cos,hypot,max,min,sin,sqrt,round,PI}=Math;
 const signed=x=>clamp(x,-1,1);
@@ -115,6 +116,9 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
     launched?max(0,timer).toFixed(1)+' s':m.ready?quarry?'OPEN':'NOW':opens>0?opens.toFixed(1)+' s':
     timer< -(s.window||0)?'CLOSED':'OPEN';
   const bar=large+small+15*ui;
+  const row=large+8,footer=2*row+4*ui,cue=half-footer;
+  const countdown=!launched&&!review&&(m.ready||s.queued||opens>0&&opens<=4);
+  const inHeader=countdown&&cue-10*ui-large*1.85<size*.19+4;
   c.save();
   c.fillStyle='#031018a1';
   c.fillRect(0,0,W,y);c.fillRect(0,y+size,W,H-y-size);
@@ -137,14 +141,16 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
   // even on short landscape screens with a thumb control on each side.
   c.fillStyle=ink+'de';
   c.fillRect(-half,-half,size,bar);
-  c.fillRect(-half,half-bar,size,bar);
+  c.fillRect(-half,cue,size,footer);
   c.strokeStyle=(m.ready?mint:'#bad8d3a8');c.lineWidth=m.ready?2:1;
   c.strokeRect(-half,-half,size,size);
   text(quarry?'AUTO  '+s.clock:'AUTOPILOT',left,top,small,mint);
   text(round(f.alt*FT)+' FT',-left,top,small,white,'right');
   const second=top+large+ui;
-  text(String(s.weapon||'OPTICS').toUpperCase(),left,second,large,white,'left',half*.96);
-  text(status,-left,second,large,accent,'right',half*.89);
+  if(!inHeader){
+    text(String(s.weapon||'OPTICS').toUpperCase(),left,second,large,white,'left',half*.96);
+    text(status,-left,second,large,accent,'right',half*.89);
+  }
   if(!compact){
     text('EO  /  '+(shot.range/1000).toFixed(1)+' KM',0,top,small,white,'center');
     text(round(shot.span)+' M',0,second,small,'#acd5d7','center');
@@ -153,7 +159,7 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
   // Inside the search area, leave identification to the live image until
   // the pilot has actually brought the object into the acquisition gate.
   const tx=shot.point.x*half,ty=-shot.point.y*half;
-  const scale=max(1,abs(tx)/(half-pad*2),abs(ty)/(half-bar-pad*2));
+  const scale=max(1,abs(tx)/(half-pad*2),abs(ty)/((ty>0?cue:half-bar)-pad*2));
   if(!review&&scale>1&&!(quarry&&near)){
     const a=atan2(ty,tx);
     c.save();c.translate(tx/scale,ty/scale);c.rotate(a);
@@ -169,7 +175,7 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
   }
   // The hollow amber circle is the game's predicted impact, projected
   // with exactly the exposure matrix used for the current sensor image.
-  if(!launched&&!review&&shot.prediction&&abs(shot.impact.x)<.9&&abs(shot.impact.y)<1-(bar+13*ui)/half){
+  if(!launched&&!review&&shot.prediction&&abs(shot.impact.x)<.9&&abs(shot.impact.y)<1-((shot.impact.y<0?footer:bar)+13*ui)/half){
     const dx=shot.impact.x*half,dy=-shot.impact.y*half,r=9*ui;
     c.beginPath();c.arc(dx,dy,r,0,2*PI);
     tick(dx-r*1.6,dy,dx-r,dy);tick(dx+r*1.6,dy,dx+r,dy);
@@ -190,7 +196,6 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
     c.beginPath();c.arc(0,0,11*ui,-PI*.5,PI*(2*locked-.5));line(accent,2*ui);
   }
   // Release timing tape, independent of the frame rate of the video.
-  const cue=half-bar;
   c.fillStyle='#95b6b9';c.fillRect(-half,cue,size,1);
   if(!launched&&!review&&Number.isFinite(timer)){
     const marker=clamp(timer/6,-1,1)*half*.92;
@@ -201,27 +206,41 @@ export function drawStrikeOptics(c,W,H,f,m,input,touch){
     c.fillRect(marker-2*ui,cue-5*ui,4*ui,10*ui);
     c.fillStyle=white;c.fillRect(-ui,cue-7*ui,2*ui,12*ui);
   }
-  // Keep the countdown close to the crosshair, clear of the aim box.
+  // On short displays use the status row instead of covering the reticle.
   // Amber means prepare. Only a live firing solution gets a green cue.
-  if(!launched&&!review&&(m.ready||s.queued||opens>0&&opens<=4)){
+  if(countdown){
     const ready=m.ready&&!s.queued;
     const cueText=s.queued?'QUEUED  ·  KEEP CENTERED':ready?quarry?'WINDOW OPEN · CHECK PAINT':'RELEASE NOW':
-      s.override?'PRESS AGAIN TO DROP EARLY':s.canQueue?'QUEUE NOW  ·  '+opens.toFixed(1)+' s':
+      s.override?'WAIT FOR GREEN  ·  '+opens.toFixed(1)+' s':s.canQueue?'QUEUE NOW  ·  '+opens.toFixed(1)+' s':
       (!near?'CENTER '+label:locked<1?'HOLD STEADY':'GET READY')+'  ·  '+opens.toFixed(1)+' s';
-    const width=size*.78,height=large*1.85,cy=half-bar-10*ui-height*.5;
+    const width=inHeader?size-2*pad:size*.78,height=inHeader?large+4:large*1.85;
+    const cy=(inHeader?bar-half-1:cue-10*ui)-height*.5;
     c.fillStyle=ready?mint:amber;
     c.fillRect(-width*.5,cy-height*.5,width,height);
-    text(cueText,0,cy,round(large*1.28),ink,'center',width-14*ui);
+    text(cueText,0,cy,inHeader?large:round(large*1.28),ink,'center',width-14*ui);
   }
-  const steer=touch?'Drag to aim':input?.gamepad?'Stick to aim':'Arrows or drag to aim';
-  const hint=review?m.text:quarry&&recording&&s.evidence>=1?'KEEP GUIDING':m.button==='Override'?'Wait for green':s.queued?'Keep centered':s.canQueue||m.ready?
-    touch?'Tap Release':input?.gamepad?'Press Release':'Press Space':quarry&&launched?'Hold white cross':recording?'Keep hatch centered':launched&&m.id===10?'Follow the ship':
-    tracked?'Keep centered':steer;
-  text(hint,left,-second,large,white,'left',half*1.06);
-  if(quarry&&review)text(s.reviewStats,left,-top,small,white,'left',size*.71);
-  else text(touch?'Pilot view to exit':input?.gamepad?'Monitor':'X  Pilot view',left,-top,small,'#b0ccce');
-  text(review?'HANDOVER':launched?'IMPACT':'RELEASE',-left,-second,small,'#b0ccce','right');
-  text(time,-left,-top,large,m.ready?mint:timer<3&&!launched&&!review?amber:white,'right');
+  // Keep the two control slots in the instrument footer, separate from
+  // the timing tape and the right-aligned countdown at every HUD scale.
+  const padActive=input?.gamepad,first=half-row*1.5,last=half-row*.5;
+  const room=size-2*pad-small*(review?5.5:5);
+  const hint=(y,label,...keys)=>drawControlHint(c,left,y,room,large,label,...keys);
+  const action=!review&&!launched&&!s.queued&&(s.override||s.canQueue||m.ready);
+  const guide=review?m.text:quarry&&recording&&s.evidence>=1?'KEEP GUIDING':
+    s.queued?'Keep centered':action?'':
+    quarry&&launched?'Hold white cross':recording?'Keep hatch centered':
+    launched&&m.id===10?'Follow the ship':tracked?'Keep centered':'';
+  if(guide)text(guide,left,first,large,white,'left',room);
+  else if(action){
+    if(touch&&!padActive)hint(first,s.override?'Override to drop early':'Tap Release');
+    else hint(first,s.override?'Drop early':'Release',padActive?'View':'Space');
+  }else if(padActive)hint(first,'Aim','Left stick');
+  else if(touch)hint(first,'Drag to aim');
+  else hint(first,room<110?'Aim':'or drag to aim','Arrows');
+  if(quarry&&review)text(s.reviewStats,left,last,small,white,'left',room);
+  else if(!padActive&&touch)hint(last,'Tap Pilot view');
+  else hint(last,'Pilot view',padActive?'D-pad ←':'X');
+  text(review?'HANDOVER':launched?'IMPACT':'RELEASE',-left,first,small,'#b0ccce','right');
+  text(time,-left,last,large,m.ready?mint:timer<3&&!launched&&!review?amber:white,'right');
   c.restore();
   return true;
 }

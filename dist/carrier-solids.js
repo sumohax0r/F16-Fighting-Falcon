@@ -2,6 +2,7 @@ import {carrier} from './airfields.js';
 import {tractorPositions} from './carrier-tractors.js';
 import {registerSolids,boxHit} from './solids.js';
 
+const {scale}=carrier;
 // Model-space bounds of the bridge galleries, stacks, directors and yardarms.
 // Keep the launch lanes open even with both wingtips swept along the deck.
 const island=[
@@ -29,13 +30,14 @@ for(const [y,w] of [[29,11],[34,8.8],[38.4,5]]){
 // Shared by weapon traces and the aircraft/camera sweeps. Deck and
 // hull remain permanent even after the entire topside is disabled.
 export const carrierFixtures=new Map();
-function fittings(key,name,boxes){
-  const bounds=boxes.map(([x,y,z,u,v,w])=>[x+carrier.x,y+carrier.y,z+carrier.z,u+carrier.x,v+carrier.y,w+carrier.z]);
+function fittings(key,name,boxes,offset={x:0,z:0}){
+  const cx=carrier.x+offset.x,cz=carrier.z+offset.z;
+  const bounds=boxes.map(([x,y,z,u,v,w])=>[x+cx,y+carrier.y,z+cz,u+cx,v+carrier.y,w+cz]);
+  const envelope=bounds.reduce((a,b)=>a.map((n,i)=>i<3?Math.min(n,b[i]):Math.max(n,b[i])));
   const part={bounds,broken:false};
   carrierFixtures.set(key,part);
   function query(a,b,r){
-    if(part.broken||Math.min(a.y,b.y)>carrier.y+46+r||boxHit(a,b,r,carrier.x-36,carrier.y,carrier.z-90,
-        carrier.x+42,carrier.y+46,carrier.z+122)>1)return Infinity;
+    if(part.broken||Math.min(a.y,b.y)>envelope[4]+r||boxHit(a,b,r,...envelope)>1)return Infinity;
     let best=Infinity;
     for(const box of bounds)best=Math.min(best,boxHit(a,b,r,...box));
     return best;
@@ -43,25 +45,30 @@ function fittings(key,name,boxes){
   part.query=query;
   registerSolids(name,query,'carrier');
 }
-fittings('island','carrier island',island);
+fittings('island','carrier island',island,carrier.islandShift);
 fittings('lights','landing lights',[[-31.55,2.15,119.67,-26.05,2.95,120.36],
-  [-29.24,0,119.6,-28.36,3.52,120.6],[-29.9,0,119.39,-27.7,.36,120.61]]);
+  [-29.24,0,119.6,-28.36,3.52,120.6],[-29.9,0,119.39,-27.7,.36,120.61]],carrier.lightsShift);
 tractorPositions.forEach(([x,z,d],i)=>fittings(i,'deck tug',[
   [x-1.3,0,z-2.36,x+1.3,1.01,z+2.36],
   [x-.48*d-.69,1,z-.85*d-.91,x-.48*d+.69,1.87,z-.85*d+.91]
 ]));
 
-const hull=[[-155,1],[-146,7],[-127,13],[-99,18],[-77,20],[96,20],[124,19],[152,16]];
+const hull=[[-155,1],[-146,7],[-127,13],[-99,18],[-77,20],[96,20],[124,19],[152,16]]
+  .map(([z,width])=>[z*scale,width*scale]);
 const galleries=[[-13,-12.93,151.2,13,-12.23,157.9],[-4,-12.23,153.91,4,-9.95,156.09],
   [-16,-5.2,150.8,16,-4.6,157.4],[-15,-4.7,153,15,-1.5,155.8]];
 for(const side of [-1,1]){
   galleries.push([12*side-1.1,-12.2,151.55,12*side+1.1,-5.2,157.45],
     [22.5*side-2.15,-8.38,-80,22.5*side+2.15,-3.75,100]);
 }
+const galleryBounds=galleries.map(([x,y,z,u,v,w])=>[carrier.x+x*scale,carrier.y+y,carrier.z+z*scale,
+  carrier.x+u*scale,carrier.y+v,carrier.z+w*scale]);
+const port=Math.max(...carrier.rim.map(row=>row[1])),starboard=Math.max(...carrier.rim.map(row=>row[2]));
 // Clip against the sloped sides of each deck strip. Flight handles the deck
 // itself, including arrested landings and the fall on leaving its edge.
 registerSolids('flight deck',(a,b,r,jet)=>{
-  if(jet||boxHit(a,b,r,carrier.x-35,-5,carrier.z-160,carrier.x+41,carrier.y,carrier.z+160)>1)return Infinity;
+  if(jet||boxHit(a,b,r,carrier.x-port,carrier.y-25,carrier.z-carrier.halfLength,
+      carrier.x+starboard,carrier.y,carrier.z+carrier.halfLength)>1)return Infinity;
   const x=a.x-carrier.x,y=a.y-carrier.y,z=a.z-carrier.z;
   const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
   let best=Infinity,near,far;
@@ -78,8 +85,7 @@ registerSolids('flight deck',(a,b,r,jet)=>{
     if(clip(left+port*(z-start)+x,port*dz+dx)&&clip(right+starboard*(z-start)-x,starboard*dz-dx))
       best=Math.min(best,near);
   }
-  for(const [x0,y0,z0,x1,y1,z1] of galleries)best=Math.min(best,boxHit(a,b,r,
-    carrier.x+x0,carrier.y+y0,carrier.z+z0,carrier.x+x1,carrier.y+y1,carrier.z+z1));
+  for(const box of galleryBounds)best=Math.min(best,boxHit(a,b,r,...box));
   for(let i=1;i<carrier.rim.length;i++)strip(carrier.rim[i-1],carrier.rim[i],-1.6,0);
   for(let i=1;i<hull.length;i++)strip(hull[i-1],hull[i],-25,-1.6);
   return best;

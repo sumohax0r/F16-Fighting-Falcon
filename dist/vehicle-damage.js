@@ -8,9 +8,81 @@ let unregister,detachTraffic;
 const {min}=Math;
 const V=(...p)=>new T.Vector3(...p);
 
+// The main camera can see a different set of cars from the targeting pod.
+// Pack the main-view instances first *before* Three uploads their matrices,
+// keeping the rest in the same buffer for the pod. Only shorten the draw
+// inside the render hooks. Replay and hit tests always see the full fleet.
+export function vehicleView(mesh,radius,distance){
+  const clip=new T.Matrix4(),primary=new T.Matrix4(),projection=new T.Matrix4(),view=new T.Frustum();
+  const sphere=new T.Sphere(V(),radius),g=mesh.geometry,far=g.drawRange.count;
+  const start=g.userData.closeStart??0;
+  let prepared=false,visible=0,close=false,total=0;
+  function swap(attribute,a,b){
+    const {array,itemSize:n}=attribute;
+    for(let i=a*n,j=b*n;i<(a+1)*n;i++,j++){
+      const t=array[i];array[i]=array[j];array[j]=t;
+    }
+  }
+  function scan(camera,pack){
+    clip.copy(camera.projectionMatrix);
+    // Temporal antialiasing shifts the main projection by a fraction of
+    // a pixel after preparation. Pad the four edges to include every tap.
+    if(pack){
+      clip.elements[0]*=.994;clip.elements[5]*=.994;
+    }
+    view.setFromProjectionMatrix(clip.multiply(camera.matrixWorldInverse));
+    const scale=camera.projectionMatrix.elements[5];
+    const limit=camera.isOrthographicCamera?
+      (distance*scale>1?Infinity:0):(distance*scale/Math.sqrt(3))**2;
+    let count=0,fine=false;
+    for(let i=0;i<mesh.count;i++){
+      sphere.center.fromArray(mesh.instanceMatrix.array,16*i+12);
+      if(!view.intersectsSphere(sphere))continue;
+      if(!fine&&sphere.center.distanceToSquared(camera.position)<limit)fine=true;
+      if(pack&&count!==i){
+        swap(mesh.instanceMatrix,count,i);
+        if(mesh.instanceColor)swap(mesh.instanceColor,count,i);
+      }
+      count++;
+      if(!pack&&fine)break;
+    }
+    if(pack){visible=count;close=fine}
+    else{mesh.count=count?total:0;range(fine)}
+  }
+  function range(fine){
+    g.setDrawRange(fine?start:0,fine?g.index.count-start:far);
+  }
+  function sameView(camera){
+    if(!prepared||!camera.matrixWorldInverse.equals(primary))return false;
+    const p=projection.elements,q=camera.projectionMatrix.elements;
+    for(let i=0;i<16;i++){
+      if(i===8||i===9){if(Math.abs(p[i]-q[i])>.005)return false}
+      else if(p[i]!==q[i])return false;
+    }
+    return true;
+  }
+  mesh.onBeforeRender=(_renderer,_scene,camera)=>{
+    total=mesh.count;
+    if(sameView(camera)){
+      mesh.count=visible;
+      range(close);
+    }else scan(camera,false);
+  };
+  mesh.onAfterRender=()=>{
+    mesh.count=total;
+    range(false);
+  };
+  return camera=>{
+    prepared=!!camera.projectionMatrix&&mesh.count>0;
+    if(!prepared)return;
+    primary.copy(camera.matrixWorldInverse);projection.copy(camera.projectionMatrix);
+    scan(camera,true);
+  };
+}
+
 export function vehicleDamage(scene,batch,material){
   const fleet=[],wrecks=[],bounds=new T.Box3();
-  let debris,clock=0;
+  let debris,prepare,clock=0;
   const inverse=new T.Matrix4(),ray=new T.Ray(),end=V(),point=V();
   const area=new T.Box3(),origin=V(),spin=new T.Matrix4(),matrix=new T.Matrix4();
   const tilt=new T.Matrix4();
@@ -68,6 +140,7 @@ export function vehicleDamage(scene,batch,material){
   function strike(p,radius,time=clock,store,report){
     if(radius<0||!Number.isFinite(p.x+p.y+p.z+radius+time))return 0;
     area.set(p,p).expandByScalar(radius+9);
+    if(store==='bombNova'&&!bounds.isEmpty()&&!bounds.intersectsBox(area))return 0;
     let count=0;
     for(const v of fleet){
       if(!nearby(v)||Number.isFinite(v.hit))continue;
@@ -97,6 +170,7 @@ export function vehicleDamage(scene,batch,material){
       debris=new T.InstancedMesh(wreckage(batch),material,fleet.length);
       debris.name='Burnt vehicles';debris.frustumCulled=false;
       debris.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      prepare=vehicleView(debris,8,195);
       scene.add(debris);
     }
     debris.count=0;
@@ -121,7 +195,10 @@ export function vehicleDamage(scene,batch,material){
       debris.setMatrixAt(debris.count++,matrix);
     }
     debris.visible=debris.count>0;
-    if(debris.visible)debris.instanceMatrix.needsUpdate=true;
+    if(debris.visible){
+      prepare(camera);
+      debris.instanceMatrix.needsUpdate=true;
+    }
   }
   detachTraffic?.();
   detachTraffic=registerSolids('vehicle',sweep);
@@ -133,13 +210,20 @@ export function vehicleDamage(scene,batch,material){
 // An open shell and a folded roof, all in the same instanced draw.
 function wreckage(batch){
   const g=batch(),P=(...p)=>p;
+  // Distant wheels share the same shell with the collapsed tyres below.
+  for(const s of [-1,1])for(const end of [-1,1]){
+    g.solid(P,s*.97,0,end*.64,.22,.23,.19,0x181716);
+    g.solid(P,s*1.09,.055,end*.64,.055,.12,.095,0x534e48,0,0x776958);
+  }
+  const closeStart=g.cursor;
   g.solid(P,0,.06,0,1.8,.16,1.9,0x211f1d,0,0x171616);
   const crush=(x,y,z)=>[x+.36*(y-.22),y-(y-.22)*(.31*x+.18*z),z+.16*(y-.22)];
   g.solid(crush,0,.45,.07,1.48,.045,.88,0x352d27,0,0x51453d);
   g.solid(crush,0,.22,.49,1.54,.14,.08,0x2c2724,0,0x65554b);
   // Exposed block, cylinder banks and a radiator tipped into the nose.
   g.solid(P,0,.21,-.68,.83,.11,.37,0x302e2b);
-  g.solid((x,y,z)=>[x,y,z+.48*(y-.22)],0,.21,-.92,1.37,.13,.065,0x3c3935,0,0x786957);
+  const radiator=(x,y,z)=>[x,y,z+.48*(y-.22)];
+  g.solid(radiator,0,.21,-.92,1.37,.13,.065,0x3c3935,0,0x786957);
   for(const s of [-1,1]){
     g.solid(P,s*.23,.31,-.68,.26,.055,.32,0x47423e,0,0x685f54);
     g.solid(P,0,.03,s*.64,2.1,.13,.12,0x151616);
@@ -149,9 +233,53 @@ function wreckage(batch){
       s*1.1,.25,s*.38,.48,.04,.26,0x332d29,0,0x58473c);
     for(const end of [-1,1]){
       g.solid(crush,s*.705,.21,.07+end*.38,.096,.25,.075,0x292523,0,0x746254);
-      g.solid(P,s*.97,0,end*.64,.22,.23,.19,0x181716);
-      g.solid(P,s*1.09,.055,end*.64,.055,.12,.095,0x534e48,0,0x776958);
     }
   }
-  return g.geometry();
+  const far=g.cursor;
+  // The exposed fins follow the tipped radiator, with several bent
+  // towards the engine. Roof seams and glass use the same crush field.
+  for(let i=-7;i<=7;i++){
+    const x=i*.085,k=x+.012*(i%4);
+    g.face(0x221f1e,[radiator(x,.22,-.956),radiator(x+.033,.22,-.956),
+      radiator(k+.033,.33,-.956),radiator(k,.33,-.956)]);
+  }
+  for(const s of [-1,1]){
+    g.solid(crush,s*.63,.494,.07,.054,.012,.87,0x292624,0,0x706256);
+    g.solid(crush,s*.72,.31,.07,.048,.16,.036,0x231f1c);
+    g.solid(crush,s*.37,.22,.016,.47,.18,.068,0x242021,0,0x3a3230);
+    g.solid(crush,s*.37,.396,.016,.268,.055,.079,0x191818);
+    // Crimped boot lid and the dull red remains of each tail cluster.
+    const fold=(x,y,z)=>[x,y+.085*Math.abs(x)-.18*(z-.56),z];
+    g.solid(fold,s*.37,.261,.727,.74,.036,.383,0x312a26,0,0x50453d);
+    g.solid(P,s*.59,.215,.933,.353,.062,.052,0x602b21,0,0x7c4934);
+    for(let j=0;j<4;j++){
+      const z=-.847+j*.089;
+      g.solid(P,s*.23,.364,z+.034,.226,.013,.05,0x3c3530,0,0x524b43);
+      const u=s*(.066+j*.138);
+      g.face(j%2?0x3f5256:0x617477,[
+        crush(u,.46,-.321),crush(u+s*.128,.46,-.321),crush(u+s*.099,.363+.019*j,-.321)
+      ]);
+    }
+    for(const end of [-1,1]){
+      // One axle has folded outwards. Flatten the tread at the contact
+      // patch and leave the exposed bead and five scorched spokes.
+      const lean=end===s?.49:.08;
+      const point=(u,r,i)=>{
+        const a=i*Math.PI/5,h=.133+r*.171*Math.sin(a);
+        return [s*(u+lean*(.17-h)),Math.max(.006,h),end*.64+r*.121*Math.cos(a)];
+      };
+      for(let i=0;i<10;i++){
+        const strip=(c,u,r,v,t)=>g.face(c,[point(u,r,i),point(u,r,i+1),point(v,t,i+1),point(v,t,i)]);
+        strip(0x181716,.855,1,1.056,1);
+        strip(0x252220,1.056,1,1.092,.81);
+        strip(0x151515,1.092,.81,1.093,.585);
+        strip(0x645a4c,1.093,.585,1.11,.492);
+        g.face(i%2?0x443e39:0x211f1d,[point(1.11,.492,i),point(1.11,.492,i+1),point(1.124,0,0)]);
+      }
+    }
+  }
+  const geometry=g.geometry();
+  geometry.userData.closeStart=closeStart;
+  geometry.setDrawRange(0,far);
+  return geometry;
 }

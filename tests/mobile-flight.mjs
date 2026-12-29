@@ -44,7 +44,7 @@ function handset(t,api={},bindings){
   };
   gear.getBoundingClientRect=()=>({top:272,left:625,width:54,height:96});
   throttle.getBoundingClientRect=()=>({top:221,left:743,width:54,height:45});
-  get('pause').parentElement={getBoundingClientRect:()=>({width:209,height:42})};
+  get('flightTools').getBoundingClientRect=()=>({width:42,height:42});
   const stick=get('stick');
   stick.getBoundingClientRect=()=>({left:70,top:200,width:120,height:120});
   const input=controls({toast:noop,...api},{touch:true,invert:true,bindings});
@@ -280,7 +280,7 @@ test('returning to joystick cancels pending tilt and unsupported phones retain s
 
 test('safe-area measurements are cached and gear and reheat indicate aircraft state',t=>{
   const {input,gear,throttle,reads}=handset(t);
-  assert.deepEqual(input.poll().bounds,{left:47,right:47,top:8,bottom:21,nav:209,bar:42,key:45,stack:118,columns:172});
+  assert.deepEqual(input.poll().bounds,{left:47,right:47,top:8,bottom:21,nav:42,bar:42,key:45,stack:118,columns:172});
   for(let i=0;i<120;i++)input.poll();
   assert.equal(reads(),1);
   window.dispatchEvent(new Event('resize'));
@@ -340,4 +340,20 @@ test('co-op and team scores clear Space / Fire on short keyboard and controller 
       assert.ok(gear.y+14<score.y);
     }
   }
+});
+
+test('dragging freelook outside the drawer releases only the active pointer and restores flight',t=>{
+  const {get,input,finger}=handset(t);
+  const look=get('look');
+  look.onpointerdown(finger(7,726,32));
+  look.onpointermove(finger(7,580,88));
+  assert.ok(input.poll().looking);
+  window.dispatchEvent(Object.assign(new Event('pointerup'),{pointerId:6}));
+  assert.ok(input.poll().looking);
+  window.dispatchEvent(Object.assign(new Event('pointerup'),{pointerId:7}));
+  assert.ok(!input.poll().looking&&!look.classList.contains('active'));
+  look.onpointerdown(finger(8,720,32));
+  window.dispatchEvent(Object.assign(new Event('pointercancel'),{pointerId:8}));
+  assert.equal(input.poll().orbitX,0);
+  assert.ok(!input.poll().looking);
 });

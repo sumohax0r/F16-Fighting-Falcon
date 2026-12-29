@@ -6,6 +6,7 @@ import {PerspectiveCamera} from '../dist/three.module.js';
 import {airport,carrier,gearY,onCarrier,onDeck,serviceAt} from '../dist/airfields.js';
 
 const height=carrier.y+gearY;
+const portEdge=.1-35*carrier.scale,starboardEdge=41*carrier.scale-.1;
 const brake={brake:1};
 function deckJet(x,z,hdg,speed=0,play=()=>{}){
   return new Flight({pos:[carrier.x+x,height,carrier.z+z],hdg,speed,throttle:0,gear:1,grounded:true},
@@ -13,7 +14,7 @@ function deckJet(x,z,hdg,speed=0,play=()=>{}){
 }
 
 test('a slow roll over the stern or port rim retains momentum and splashes only at sea level',()=>{
-  for(const hz of [30,120,240])for(const [x,z,heading] of [[0,carrier.halfLength-.1,180],[-34.9,-35,-90]]){
+  for(const hz of [30,120,240])for(const [x,z,heading] of [[0,carrier.halfLength-.1,180],[portEdge,-35,-90]]){
     const sounds=[];
     const f=deckJet(x,z,heading,2,name=>sounds.push(name));
     const start=f.pos.clone();
@@ -36,7 +37,8 @@ test('a slow roll over the stern or port rim retains momentum and splashes only 
 });
 
 test('slow departures keep the chase view outside the carrier through splashdown',()=>{
-  for(const [x,z,hdg] of [[0,-159.9,0],[0,159.9,180],[-34.9,-35,-90],[40.9,32,90]]){
+  const end=carrier.halfLength-.1;
+  for(const [x,z,hdg] of [[0,-end,0],[0,end,180],[portEdge,-35,-90],[starboardEdge,32,90]]){
     const f=deckJet(x,z,hdg,3);
     const cam=new PerspectiveCamera(48,16/9,.1,72000),track=createChase(cam,f.ground);
     const previous=cam.quaternion.clone();

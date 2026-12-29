@@ -32,22 +32,22 @@ export function battleCue(m,compact=false){
   return (label?label+(compact?' ':'  '):'')+m.prediction.time.toFixed(1)+' S';
 }
 
-export function battleBrief(show=true){
+export function battleBrief(show=true,weapon='Q'){
   return '<section id="battleRules" class="battleRules"'+(show?'':' hidden')+' aria-label="Base defense rules">'+
     '<h3>Base defense</h3><p>Destroy the other base or reach <strong>'+pointLimit+' points</strong> first.</p>'+
     '<div class="battleScoring"><span><b>+1</b> Enemy jet</span><span><b>+'+basePoints+'</b> Direct bomb hit</span>'+
     '<span><b>'+maxHp/bombDamage+'</b> Bombs destroy a base</span></div>'+
     '<p><strong>Red</strong> defends the carrier. <strong>Blue</strong> defends North Coast. '+
-    'Use Q or the weapon button to switch between dogfighting, bombing and base missiles. '+
+    'Use <kbd>'+weapon+'</kbd> to switch between dogfighting, bombing and base missiles. '+
     bombDamage/missileDamage+' missile hits do as much damage as one bomb. Stop at your own base for 5 seconds to rearm.</p></section>';
 }
 
-export function contestBrief(mode,show=true){
+export function contestBrief(mode,show=true,fire='Space'){
   const goal=mode==='hill'?'Hold the zone for <strong>'+limits.hill+' seconds</strong> in total.':
     'First team to shoot down <strong>'+limits.dogfight+' enemy jets</strong> wins.';
   const hint=mode==='hill'?'Fly within '+radius/1000+' km of the waypoint and at least '+minClearance+
     ' m above terrain. The clock stops while both teams are inside. Kills clear the zone but earn no time.':
-    'Center an enemy jet within 5.2 km and wait for lock. Use Space or Fire to launch. Crashes score nothing.';
+    'Center an enemy jet within 5.2 km and wait for lock. Use <kbd>'+fire+'</kbd> to launch. Crashes score nothing.';
   return '<section id="'+mode+'Rules" class="battleRules"'+(show?'':' hidden')+'><h3>'+modes[mode]+
     '</h3><p>'+goal+'</p><p>'+hint+' Pilots return airborne with '+returnGrace+' seconds of protection. '+
     'Choose Engage to end it early.'+(mode==='hill'?' Protected jets do not count in the zone.':'')+

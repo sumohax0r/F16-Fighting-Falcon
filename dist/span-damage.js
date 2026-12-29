@@ -1,10 +1,16 @@
 // Move the original surface, detail, obstruction lights and wire cores as
 // one section. Keep the initial coordinates only for bays that get struck.
-import * as T from './three.module.js';
 const {min,max,cos,sin,floor,exp}=Math;
 const density=96;
-export const spanShadow=new T.DataTexture(new Uint8Array(density*2).fill(255),density,2,T.RedFormat);
-spanShadow.needsUpdate=true;
+// Two bridges with 96 binary visibility samples each. Six words fit in
+// uniforms, leaving a texture unit available for regional land materials.
+export const spanShadow=new Int32Array(2*density/32).fill(-1);
+export const spanGLSL=`
+uniform int spanShadow[6];
+float bridgeShade(int row,float u){
+  int i=clamp(int(u*96.),0,95);
+  return float((spanShadow[row*3+(i>>5)]>>(i&31))&1);
+}`;
 
 function animate(piece,age,release,frame,level){
   const [x,z,c,s]=frame;
@@ -101,15 +107,33 @@ export function breakableSpan(start,end,count,level,row=-1,frame=[0,0,1,0]){
       piece.age=t;piece.release=release;
     }
     if(row>=0&&changed){
-      const data=spanShadow.image.data;
-      for(let i=0;i<density;i++)data[row*density+i]=pieces[floor((i+.5)*count/density)].down?0:255;
-      spanShadow.needsUpdate=true;
+      spanShadow.fill(0,row*3,row*3+3);
+      for(let i=0;i<density;i++)if(!pieces[floor((i+.5)*count/density)].down)
+        spanShadow[row*3+(i>>5)]|=1<<(i&31);
     }
   }
   function strike(u,radius,time=0,report,kind){
     if(!Number.isFinite(u+radius+time)||radius<0)return 0;
     const half=max(width*1.42,radius);
-    const a=index(u-half),b=index(u+half);
+    return damage(index(u-half),index(u+half),time,report,kind);
+  }
+  // A passing front reaches new bays after the nearest span is already
+  // gone. Check distance to the strip instead of striking a missing deck.
+  function wave(u,y,v,radius,time,report,kind){
+    if(radius<0||!Number.isFinite(u+y+v+radius+time))return 0;
+    const side=max(0,Math.abs(v)-(kind==='bridge'?13:7));
+    if(side>radius||u+radius<start||u-radius>end)return 0;
+    let first=count,last=-1;
+    for(const bay of pieces){
+      if(bay.at!==Infinity)continue;
+      const dx=max(0,Math.abs(u-bay.u)-width*.5);
+      const dy=max(0,Math.abs(y-level(bay.u))-5);
+      if(dx*dx+dy*dy+side*side>radius*radius)continue;
+      first=min(first,bay.i);last=bay.i;
+    }
+    return damage(first,last,time,report,kind);
+  }
+  function damage(a,b,time,report,kind){
     let hit=0;
     for(let i=a;i<=b;i++){
       const piece=pieces[i];
@@ -133,5 +157,5 @@ export function breakableSpan(start,end,count,level,row=-1,frame=[0,0,1,0]){
     }
     damaged.length=0;
   }
-  return {strike,update,reset,at,width,pieces};
+  return {strike,wave,update,reset,at,width,pieces};
 }

@@ -1,7 +1,8 @@
 import test,{before} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {Scene,Vector3} from '../dist/three.module.js';
+import {Raycaster,Scene,Vector3} from '../dist/three.module.js';
+import {solidHit} from '../dist/solids.js';
 import {createTerrain,ground} from '../dist/terrain.js';
 import {Flight,KTS,DEG} from '../dist/flight.js';
 import {crossingSpecs,crossingLayout,buildCrossings,crossingImpact} from '../dist/crossings.js';
@@ -82,6 +83,37 @@ test('both portal roofs reach solid rock and the entire footing is keyed into th
       assert.ok(bridge.heightAt(near(foot),foot.z0+t*(foot.z1-foot.z0))>foot.y0+1);
     }
   }
+});
+
+test('both tunnel mouths carry the deck and its paint under an unbroken vault',t=>{
+  update({position:bridge.origin},1);
+  const group=scene.getObjectByName('Glacier Pass bridge');
+  group.updateMatrixWorld(true);
+  const steel=group.children.find(m=>m.material.isMeshLambertMaterial);
+  const cast=(p,dir)=>new Raycaster(p,dir,0,10).intersectObject(steel,false)[0]?.distance;
+  const H=bridge.height;
+  for(const x of bridge.spans){
+    const d=Math.sign(x),wall=x-7*d;
+    const point=(u,z=0)=>group.localToWorld(new Vector3(wall+d*u,H+2,z));
+    const depth=cast(point(0),bridge.right.clone().multiplyScalar(d));
+    assert.ok(depth>4.5&&depth<7);
+    assert.ok(Math.abs(solidHit(point(0),point(7))*7-depth)<.001);
+    for(const u of [-.25,.25,depth-.1]){
+      for(const z of [-4.07,-2,-.14,0,.14,.35,2,4.07]){
+        assert.ok(bridge.heightAt(wall+d*u,z)<H);
+        const paint=Math.abs(z)===.14 ? .035 : Math.abs(z)>4 ? .038 : 0;
+        const hit=cast(point(u,z),new Vector3(0,-1,0));
+        assert.ok(Math.abs(2-hit-paint)<.001,'continuous pavement and stripes');
+        if(u<0)continue;
+        const vault=2+cast(point(u,z),new Vector3(0,1,0));
+        assert.ok(Math.abs(vault-3.17-Math.sqrt(5.24**2-z*z))<.05,'arched lining');
+      }
+    }
+    t.diagnostic('Tunnel depth '+depth.toFixed(2)+' m');
+  }
+  const triangles=group.children.reduce((n,m)=>n+(m.geometry.index?.count??0)/3,0);
+  const segments=group.children.find(m=>m.isLineSegments).geometry.attributes.position.count/2;
+  t.diagnostic(JSON.stringify({triangles,segments}));
 });
 
 test('all six conductors and the shield continue past each pylon with matching collision',()=>{

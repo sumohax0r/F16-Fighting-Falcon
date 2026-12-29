@@ -1,5 +1,6 @@
 import {cityPlan,gateways} from './skyline-plan.js';
-import {parkedCar} from './traffic.js';
+import {parkedCar,parkedTrim} from './traffic.js';
+import * as T from './three.module.js';
 import {track} from './ruins.js';
 
 // The low two paint bits select the parked body's roof and backlight.
@@ -7,6 +8,72 @@ const paint=[0xe5e4df,0x9fa6a9,0xc4c8ca,0x394556,0x29526d,0x323537,
   0x922b24,0x527265,0xb7a486,0x843a32,0x4b5050,0xdaae61];
 const parking=new WeakMap();
 const cell=x=>Math.floor(x/32);
+
+// A parking space may span multiple collision cells. Collect it once,
+// keeping the body in its destructible tile and the fittings in one draw.
+export function drivewayTrim(parent,buildings,batch,mat){
+  const cars=new Set();
+  for(const cell of buildings.values())for(const car of cell)if(car.parkingFrame)cars.add(car);
+  if(!cars.size)return ()=>{};
+  const layer=batch();
+  parkedTrim(layer);
+  const mesh=new T.InstancedMesh(layer.geometry(),mat,cars.size);
+  mesh.name='Driveway fittings';
+  mesh.frustumCulled=false;mesh.visible=false;mesh.count=0;
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  const colour=new T.Color(),matrix=new T.Matrix4();
+  mesh.setColorAt(0,colour);
+  mesh.instanceColor.setUsage(T.DynamicDrawUsage);
+  parent.add(mesh);
+
+  const cells=new Map(),tile=x=>Math.floor(x/192);
+  for(const car of cars){
+    const key=tile(car.x)*65536+tile(car.z);
+    if(!cells.has(key))cells.set(key,[]);
+    cells.get(key).push(car);
+  }
+  const visible=[],frustum=new T.Frustum(),bounds=new T.Sphere(new T.Vector3(),2.8);
+  return camera=>{
+    const pos=camera.position;
+    const zoom=camera.projectionMatrix?.elements[5]??1;
+    // Even a zoomed view cannot extend the fittings past the frontage.
+    const range=Math.min(mat.uniforms.quality.value===0?345:520,Math.max(170,zoom*115));
+    const left=tile(pos.x-range),right=tile(pos.x+range);
+    const back=tile(pos.z-range),front=tile(pos.z+range);
+    let count=0,changed=false,prepared=false;
+    for(let i=left;i<=right;i++)for(let j=back;j<=front;j++){
+      const cell=cells.get(i*65536+j);
+      if(!cell)continue;
+      for(const car of cell){
+        if(car.destroyed)continue;
+        bounds.center.setFromMatrixPosition(car.parkingFrame);
+        bounds.center.y+=.7;
+        if(bounds.center.distanceToSquared(pos)>range*range)continue;
+        if(camera.projectionMatrix){
+          if(!prepared){
+            frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+            prepared=true;
+          }
+          if(!frustum.intersectsSphere(bounds))continue;
+        }
+        if(visible[count]!==car){
+          visible[count]=car;changed=true;
+          mesh.setMatrixAt(count,car.parkingFrame);
+          mesh.setColorAt(count,colour.setHex(car.paint));
+        }
+        count++;
+      }
+    }
+    visible.length=count;mesh.count=count;mesh.visible=count>0;
+    if(changed){
+      for(const attribute of [mesh.instanceMatrix,mesh.instanceColor]){
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(0,attribute.itemSize*count);
+        attribute.needsUpdate=true;
+      }
+    }
+  };
+}
 
 // Reject drives along bends, at junctions and beside later infill. Keep
 // only the accepted addresses after the one-time clearance survey.
@@ -74,19 +141,9 @@ export function parkDriveway(layer,register,lot,city){
   const done=track(car,y,'car',[layer]);
   const P=(u,h,v)=>[x+dx*u-dz*v*length,y+h,z+dz*u+dx*v*length];
   // The frontage shader interprets street paint codes as glazed offices
-  // and beacons. Use plain faces, with real tyre and rim outlines instead.
+  // and beacons, so keep these faces plain.
   const face=(c,q)=>layer.face(c,q);
-  parkedCar({face},P,colour);
-  for(const side of [-1,1])for(const axle of [-1.39,1.38]){
-    const edge=(u,h,v)=>P(side*u,h,axle+v/length);
-    const row=(h,r)=>[edge(h===.66?.9:.926,h,-r),edge(h===.66?.9:.926,h,r)];
-    let prev=row(0,.14);
-    for(const [h,r] of [[.19,.33],[.47,.33],[.66,.14]]){
-      const next=row(h,r);
-      face(0x191b1c,[...prev,next[1],next[0]]);prev=next;
-    }
-    face(0x949ba0,[edge(.934,.16,0),edge(.934,.33,.17),edge(.934,.5,0),edge(.934,.33,-.17)]);
-  }
+  parkedCar({face},P,colour,car);
   done();
   return car;
 }

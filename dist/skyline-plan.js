@@ -1,3 +1,4 @@
+import {terraces} from './city-terraces.js';
 import {extendDistricts} from './outer-districts.js';
 import {alderPlan} from './alder-plan.js';
 import {summitPlan} from './summit-plan.js';
@@ -14,6 +15,37 @@ export const cities=[
   {name:'Solana',style:2,x:-8600,z:27800,y:57}
 ];
 
+// Include the entire slope back to the native terrain in the distance
+// field, even where the end of a farm road approaches the survey edge.
+export const districtRadius=2800,districtCell=20;
+export const districtWidth=2*districtRadius/districtCell+1;
+// Sample the ground before any street or foundation has changed it.
+// Several adjacent frontages share the same bench or valley opening.
+function suitability(style,x,z){
+  const grid=terraces[style],a=x*.01+23,b=z*.01+23;
+  const i=Math.floor(a),j=Math.floor(b);
+  if(i<0||j<0||i>=46||j>=46)return 0;
+  const sample=(r,c)=>parseInt(grid[r][c],16);
+  const u=sample(j,i)*(1-a+i)+sample(j,i+1)*(a-i);
+  const v=sample(j+1,i)*(1-a+i)+sample(j+1,i+1)*(a-i);
+  return 1-(u*(1-b+j)+v*(b-j))/15;
+}
+// Secondary centres on the wharf, at the highway approaches, along the
+// valley floor and around the seaside market. Their reach falls away
+// across steep terrain. Coordinates and catchments are in town metres.
+const centres=[
+  [[-1080,98,510,315],[1100,286,580,285],[-430,-825,381,364],[498,1040,300,201]],
+  [[-302,1130,334,720],[988,105,423,389],[189,-908,400,302]],
+  [[-889,488,478,329],[576,173,337,525],[369,-1034,305,473]]
+];
+function frontage(style,x,z,fit){
+  let demand=0;
+  for(const [a,b,w,d] of centres[style]){
+    const u=(x-a)/w,v=(z-b)/d;
+    demand=Math.max(demand,1.-u*u-v*v);
+  }
+  return demand*(.36+.64*fit);
+}
 function plan(city){
   const lots=[],roads=[],segments=[];
   const {style}=city;
@@ -98,7 +130,10 @@ function plan(city){
   }
   for(const {line,width,length,district} of roads){
     const rural=district==='rural',homes=district==='suburb';
-    const gap=()=>rural?74+rand()*87:homes?24+rand()*11:26+rand()*25;
+    // On a broad shelf, retain the smaller plots and deeper terraces.
+    // Hill roads get wider, more uneven lots with breaks for vegetation.
+    let fit=.5;
+    const gap=()=>rural?58+rand()*104+31*(1-fit):homes?18+rand()*13+7*(1-fit):24+rand()*24;
     for(const side of [-1,1]){
       let j=1;
       for(let dist=21+rand()*22;dist<length;dist+=gap()){
@@ -107,13 +142,16 @@ function plan(city){
         const dx=(bx-ax)/(t-s),dz=(bz-az)/(t-s);
         const px=ax+dx*(dist-s),pz=az+dz*(dist-s);
         const r=Math.hypot(px,pz);
-        if(rand()<(rural?.24:homes?.047:.09+Math.max(0,r-720)*.00031))continue;
-        const urban=!district&&r<526+rand()*280;
-        const terrace=homes&&width>=7&&rand()<.11;
-        const w=urban?18+rand()*24:terrace?20+rand()*7:rural?14+rand()*7:homes?10+rand()*7:10+rand()*13;
-        const depth=urban?17+rand()*18:rural?11+rand()*6:homes?9+rand()*6:9+rand()*11;
+        fit=suitability(style,px,pz);
+        const slope=1-fit,bluff=slope*slope*slope;
+        if(rand()<(rural?.135+.26*bluff:homes?.023+.49*bluff:.055+.23*bluff+Math.max(0,r-720)*.00028))continue;
+        const demand=rural?0:frontage(style,px,pz,fit);
+        const urban=!district&&r<465+rand()*239+fit*182;
+        const terrace=homes&&width>=7&&rand()<.065+.24*fit+.65*demand;
+        const w=urban?18+rand()*24:terrace?20+rand()*7:rural?14+rand()*7:homes?10+rand()*7+10*demand:11+rand()*13+10*demand;
+        const depth=urban?17+rand()*18:rural?11+rand()*6:homes?10+rand()*7+16*demand:11+rand()*13+15*demand;
         const size=Math.hypot(w,depth)*.5;
-        const reach=size+width+(rural?17+rand()*22:homes?6+rand()*5:7+rand()*9);
+        const reach=size+width+(rural?17+rand()*22:homes?5+rand()*6+9*slope:6+rand()*12);
         const x=px+side*dz*reach,z=pz-side*dx*reach;
         if(x>a*120-8&&x<b*120+8&&z>c*120-8&&z<d*120+8)continue;
         const wx=Math.abs(dx)*w+Math.abs(dz)*depth,wz=Math.abs(dz)*w+Math.abs(dx)*depth;
@@ -132,7 +170,9 @@ function plan(city){
           }
           if(obstructed)continue;
         }
-        const h=terrace?3.8*(3+Math.floor(rand()*3)):district?3.8*(1+Math.floor(rand()**1.28*(rural?2:3))):urban?3.8*(3+Math.floor(rand()**1.5*(r<575?21:10))):3.8*(1+Math.floor(rand()*3));
+        const floors=terrace?3+Math.floor(rand()*3):district?1+Math.floor(rand()**1.28*(rural?2:3)):
+          urban?3+Math.floor(rand()**1.5*(r<575?21:10)):1+Math.floor(rand()*3);
+        const h=3.8*(floors+Math.round(demand*(width>=7?10:6)));
         lots.push({x:X,z:Z,w,d:depth,h,wx,wz,dx:dx*side,dz:dz*side,design:Math.floor(4*rand()),entry:[px,pz],streetWidth:width,core:false,district});
         occupy(lots.at(-1));
       }
@@ -206,7 +246,7 @@ function plan(city){
 
   // Small distance field for tree placement and grading, computed once
   // in local coordinates. Include even the narrowest road and drive.
-  const step=20,n=241,mid=120,field=new Float32Array(n*n).fill(600);
+  const step=districtCell,n=districtWidth,mid=(n-1)/2,field=new Float32Array(n*n).fill(1020);
   function stamp(x,z,w,d){
     const i=Math.round(x/step)+mid,j=Math.round(z/step)+mid;
     const pad=Math.ceil((Math.max(w,d)+25)/step);
@@ -230,7 +270,7 @@ function plan(city){
   }
   function distance(x,z){
     const i=x/step+mid,j=z/step+mid,u=Math.floor(i),v=Math.floor(j);
-    if(u<0||v<0||u>=n-1||v>=n-1)return 600;
+    if(u<0||v<0||u>=n-1||v>=n-1)return 1020;
     const a=v*n+u,b=a+n,f=i-u;
     return (field[a]*(1-f)+field[a+1]*f)*(1-(j-v))+(field[b]*(1-f)+field[b+1]*f)*(j-v);
   }
@@ -263,13 +303,19 @@ export function trafficHeight(x,z,height){
 }
 
 export function gradeCities(heights,n,step,x0,z0){
-  const extent=Math.ceil(2370/step);
+  const extent=Math.floor(districtRadius/step);
   for(const c of cities){
     const {distance}=cityPlan(c);
     for(let j=-extent;j<=extent;j++)for(let i=-extent;i<=extent;i++){
-      const t=Math.min(1,Math.max(0,(distance(i*step,j*step)-Math.max(112,step*1.47))/275));
-      if(t>=1)continue;
+      // The town occupies terraces along the street network. Leave the
+      // spaces between roads to the original gullies, hillocks and coves.
+      const gap=distance(i*step,j*step);
+      if(gap>=510)continue;
       const k=x0+c.x/step+i+(z0+c.z/step+j)*n;
+      const rise=Math.abs(heights[k]-c.y);
+      const shoulder=110+Math.min(310,rise*1.48);
+      const t=Math.max(0,(gap-Math.max(69,step*1.47))/shoulder);
+      if(t>=1)continue;
       heights[k]=Math.round(c.y+(heights[k]-c.y)*t*t*(3-2*t));
     }
   }

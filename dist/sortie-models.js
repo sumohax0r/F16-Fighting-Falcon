@@ -1,5 +1,6 @@
 import * as T from './three.module.js';
-import {parkingReference,simplify} from './parking.js';
+import {parkingReference} from './parking.js';
+import {wingmate} from './formation-jet.js';
 import {mercy} from './mercy.js';
 import {missionDetail} from './mission-detail.js';
 import {surfaceHit,splitSurface,tumbleSurface} from './mission-breakup.js';
@@ -10,7 +11,7 @@ import {patrol} from './mission-patrol.js';
 import {ferry,boat,pier} from './harbor.js';
 import {truck,launcher,station,beacon} from './northstar-ground.js';
 import {bomber,interceptor} from './sortie-aircraft.js';
-import {metalwork,rocketModel} from './pursuit.js';
+import {metalwork,rocketModel,rocketGeometry} from './pursuit.js';
 
 // Keep the spun projectile at its physical size. Only its luminous wake
 // is widened for distant cameras.
@@ -29,7 +30,7 @@ function tracerRound(){
 // Actor shots can change slots while scrubbing the tape. Keep the streak
 // attached to the local +Z axis so it never joins two different rounds.
 function projectile(missile){
-  const model=missile?rocketModel():tracerRound();
+  const model=missile?rocketModel(Infinity):tracerRound();
   model.name=missile?'Intercept missile':'Tracer';
   const length=missile?32:19;
   const radius=missile?.45:.18;
@@ -144,119 +145,37 @@ function casingBurst(){
   return shards;
 }
 
-function wingmate(jet){
-  const source=parkingReference(jet);
-  if(!source)return interceptor();
-  const model=source.clone(),flight=new T.Group();
-  flight.name='Kite · F-16C';
-  model.traverse(o=>{
-    if(o.name.endsWith('drop tank'))o.visible=false;
-    if(o.name.startsWith('pilot '))o.visible=true;
-  });
-  model.updateMatrixWorld(true);
-
-  // Keep stock stencils, fasteners and instrument faces in one paint pass.
-  // Bake from the pristine ramp copy so repainting the player cannot alter Kite.
-  const tiles=new Map([
-    ['skin',[0,0,1280,384]],['fin',[1280,0,768,288]],
-    ['lifting surfaces',[0,384,1024,1024]],['radome and nose',[1024,384,1024,704]],
-    ['captive training store',[1024,1088,1024,256]],['tire and wheel',[0,1408,640,640]],
-    ['helmet composite',[640,1408,768,384]],['panel markings',[640,1792,384,256]],
-    ['heat-stained titanium',[1408,1408,512,512]]
-  ]);
-  const canvas=globalThis.document?.createElement('canvas'),size=2048;
-  const painted=[],copied=new Set();
-  if(canvas)canvas.width=canvas.height=size;
-  const ctx=canvas?.getContext('2d');
-  model.traverseVisible(o=>{
-    if(!o.isMesh)return;
-    const {name,map}=o.material;
-    if(name==='canopy coating'||name==='mirrored polycarbonate visor'){
-      // Retain the original glass normals and angle-dependent reflections.
-      const lens=new T.Mesh(o.geometry,o.material);
-      lens.applyMatrix4(o.matrixWorld);
-      lens.renderOrder=o.renderOrder;
-      flight.add(lens);
-      o.visible=false;
-    }else if(tiles.has(name)&&map){
-      painted.push(o);
-      if(ctx&&!copied.has(name)){
-        const [x,y,w,h]=tiles.get(name);
-        ctx.drawImage(map.image,x+4,y+4,w-8,h-8);
-        if(name==='fin'){
-          // Squadron flash across both halves of the fin map.
-          ctx.fillStyle='#24465c';ctx.fillRect(x+4,y+29,w-8,8);
-          ctx.fillStyle='#edb658';ctx.fillRect(x+4,y+35,w-8,2);
-        }
-        copied.add(name);
-      }
-    }
-  });
-  function configuration(){
-    const p=[],n=[],uv=[],colors=[],indices=[];
-    for(const part of painted){
-      if(!part.visible)continue;
-      let parent=part.parent;
-      while(parent?.visible)parent=parent.parent;
-      if(parent)continue;
-      const [x,y,w,h]=tiles.get(part.material.name);
-      const g=part.geometry.clone().applyMatrix4(part.matrixWorld),a=g.attributes;
-      const base=p.length/3;
-      for(let i=0;i<a.position.count;i++){
-        p.push(a.position.getX(i),a.position.getY(i),a.position.getZ(i));
-        n.push(a.normal.getX(i),a.normal.getY(i),a.normal.getZ(i));
-        colors.push(a.color.getX(i),a.color.getY(i),a.color.getZ(i));
-        uv.push((x+4+a.uv.getX(i)*(w-8))/size,1-(y+4+(1-a.uv.getY(i))*(h-8))/size);
-      }
-      for(const index of g.index.array)indices.push(index+base);
-      part.visible=false;
-    }
-    const skin=new T.BufferGeometry();
-    skin.setAttribute('position',new T.Float32BufferAttribute(p,3));
-    skin.setAttribute('normal',new T.Float32BufferAttribute(n,3));
-    skin.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-    skin.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
-    skin.setIndex(indices);
-    const hardware=simplify(model,.09);
-    for(const part of painted)part.visible=true;
-    return {skin,hardware};
-  }
-  const down=configuration();
-  model.traverse(o=>{
-    if(/^(landing gear wells|nose well door|nose gear|main gear |gear door )/.test(o.name))o.visible=false;
-    if(o.name.startsWith('flaperon '))o.quaternion.identity();
-  });
-  model.updateMatrixWorld(true);
-  const up=configuration();
-  const map=ctx?new T.CanvasTexture(canvas):null;
-  if(map){map.colorSpace=T.SRGBColorSpace;map.anisotropy=4}
-  const skin=new T.Mesh(up.skin,new T.MeshStandardMaterial({
-    map,bumpMap:map,bumpScale:.0018,vertexColors:true,roughness:.49,metalness:.27,side:T.DoubleSide
-  }));
-  const hardware=new T.Mesh(up.hardware,new T.MeshStandardMaterial({
-    vertexColors:true,roughness:.46,metalness:.34,side:T.DoubleSide
-  }));
-  flight.add(skin,hardware);
-  flight.userData.animate=(_,actor)=>{
-    const pose=actor.gear>.5?down:up;
-    skin.geometry=pose.skin;
-    hardware.geometry=pose.hardware;
-  };
-  return flight;
-}
+// Conservative distances from the actor pivot, including moving blades,
+// wing lights, projectile plumes and the entire sliding pier leaf.
+const radius={heli:16,fighter:14,kite:13,bomber:36,ferry:36,boat:9,patrol:9,
+  tug:9,buoy:7,pier:66,truck:10,launcher:8,station:44,beacon:18,missile:42,tracer:26,casing:34};
 
 // The same scene supplies both the pilot view and electro-optical sight.
 // Pool by type, not by actor identity, so seeking or retrying a sortie
 // cannot accumulate discarded models. Detach inactive models completely.
 export function createSortieLayer(scene,jet){
-  const factories={heli:mercy,fighter:interceptor,kite:()=>wingmate(jet),bomber,ferry,boat,patrol,tug,buoy,pier,truck,launcher,station,beacon,
+  const factories={heli:mercy,fighter:interceptor,kite:()=>parkingReference(jet)?wingmate(jet):interceptor(),bomber,ferry,boat,patrol,tug,buoy,pier,truck,launcher,station,beacon,
     missile:()=>projectile(true),tracer:()=>projectile(false),casing:casingBurst};
   const pools=new Map();
+  const frustum=new T.Frustum(),clip=new T.Matrix4(),bounds=new T.Sphere();
+  const sight=new T.Vector3(),offset=new T.Vector3();
   let active=false;
   return (f,m,camera,height)=>{
-    const footprint=camera&&height?2*Math.tan(camera.fov*Math.PI/360)/height:0;
     const actors=m?.storyFlight?.actors??m?.opposition?.actors;
     if(!active&&!actors?.length)return;
+    const footprint=camera&&height?2*Math.tan(camera.fov*Math.PI/360)/(height*(camera.zoom||1)):0;
+    const cull=footprint&&camera.isPerspectiveCamera;
+    if(cull)frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    // Keep the targeting display independent of the pilot's view. Enclose
+    // its entire diagonal, including the temporary zoom-out after a hit.
+    // Without a known sight direction retain the full-resolution scene.
+    let spread=Infinity;
+    if(m?.sensor?.isVector3&&f.pos){
+      const distance=sight.subVectors(m.sensor,f.pos).length();
+      const width=Math.max(400,m.strike?.optics?m.strike.span??560:0);
+      spread=Math.max(.008,width*(m.blastAge<2.8?3.5:1)/Math.max(1,distance));
+      sight.normalize();
+    }
     active=false;
     for(const pool of pools.values())pool.used=0;
     if(actors)for(const actor of actors){
@@ -279,6 +198,18 @@ export function createSortieLayer(scene,jet){
       if(!Object.hasOwn(factories,kind))continue;
       const hit=actor.hidden&&!burst&&surfaceHit(kind,actor,m,f.time);
       if(actor.hidden&&!burst&&!hit)continue;
+      const origin=hit?.pos??burst?.pos??actor.pos;
+      const reach=radius[kind]+(hit?24:0);
+      let scoped=!!m.sensor;
+      if(scoped&&Number.isFinite(spread)){
+        const along=offset.subVectors(origin,f.pos).dot(sight);
+        const margin=reach+3;
+        scoped=along>=-margin&&offset.addScaledVector(sight,-along).lengthSq()<=
+          (margin+spread*(along+margin))**2;
+      }
+      // Cull before allocating, deforming or simplifying a pooled model.
+      // The animated poses below are absolute and can resume on any frame.
+      if(cull&&!scoped&&!frustum.intersectsSphere(bounds.set(origin,reach)))continue;
       const key=hit?'wreck:'+kind:kind;
       let pool=pools.get(key);
       if(!pool)pools.set(key,pool={models:[],used:0});
@@ -292,7 +223,7 @@ export function createSortieLayer(scene,jet){
         pool.models.push(model);
       }
       if(!model.parent)scene.add(model);
-      model.position.copy(hit?.pos??burst?.pos??actor.pos);
+      model.position.copy(origin);
       model.rotation.set(actor.pitch||0,-(actor.hdg||0),-(actor.bank||0),'YXZ');
       if(hit){
         tumbleSurface(model,kind,f.time-hit.time);
@@ -307,14 +238,15 @@ export function createSortieLayer(scene,jet){
         continue;
       }
       if(kind==='missile'||kind==='tracer'){
+        if(kind==='missile')model.geometry=rocketGeometry(scoped?0:camera?.position.distanceTo(actor.pos)??0);
         const distance=f.pos?.distanceTo(actor.pos)??0;
         const width=1+Math.min(9,distance*.002);
         model.children[0].scale.set(width,width,1+.12*Math.sin(91*f.time+slot));
       }
       model.userData.animate?.(f.time,actor,f,m?.storyFlight,m);
       // A zoomed optical sight shares this scene. Keep its subjects sharp.
-      if(kind!=='kite'&&kind!=='missile'&&kind!=='tracer'){
-        const detail=footprint&&!m.sensor?footprint*camera.position.distanceTo(actor.pos):0;
+      if(kind!=='missile'&&kind!=='tracer'){
+        const detail=footprint&&!scoped?footprint*camera.position.distanceTo(actor.pos):0;
         shadeMission(model,kind);
         missionDetail(model,detail);
       }

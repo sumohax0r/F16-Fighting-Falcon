@@ -11,9 +11,11 @@ export function transform(source){
     if(!source.includes(expression))throw Error('Recheck cloud detail weights before enabling the skip test');
   }
   for(const name of ['curl','lace','inner']){
-    const load='vec4 '+name+'=rangeFade==0.?vec4(0.):textureLod(noiseTex,whorl';
+    // Undo only the range optimization, preserving the low-tier fallback.
+    const prefix='vec4 '+name+'='+(name==='lace'?'detailTier<1.?vec4(.5):':'');
+    const load=prefix+'rangeFade==0.?vec4(0.):textureLod(noiseTex,whorl';
     if(!source.includes(load))throw Error('Missing cloud sample '+name);
-    source=source.replace(load,'vec4 '+name+'=textureLod(noiseTex,whorl');
+    source=source.replace(load,prefix+'textureLod(noiseTex,whorl');
   }
   return source;
 }

@@ -18,7 +18,7 @@ function fly({speed=410,join=true,fire=()=>true,climb=true,drop=Infinity,recover
   const f=new Flight(mission.spec.start,ground,quiet);
   attach(f,m,{});
   mission.prepare(m,s);
-  let traveled=0,clearance=Infinity;
+  let traveled=0,clearance=Infinity,overlap=false;
   const beats=new Set(),notices=[];
   for(let i=0;i<500*hz&&!m.done&&!f.failure&&!f.crashed;i++){
     const bend=s.phase==='join'?speed:s.phase==='fight'?350:Number(m.text.match(/(\d+) kt/)?.[1])||370;
@@ -30,14 +30,15 @@ function fly({speed=410,join=true,fire=()=>true,climb=true,drop=Infinity,recover
     mission.tick(f,m,1/hz,quiet,text=>notices.push(text),ground,s);
     if(s.beat)beats.add(s.beat);
     if(m.rockets.length)traveled=Math.max(traveled,m.rockets[0].pos.distanceTo(m.rockets[0].origin));
+    if(m.rockets.length===2)overlap=m.rockets[0].track!==m.rockets[1].track;
     for(const {pos} of [s.mercy,s.two])clearance=Math.min(clearance,pos.y-ground(pos.x,pos.z));
   }
-  return {f,m,s,traveled,clearance,beats,notices};
+  return {f,m,s,traveled,clearance,beats,notices,overlap};
 }
 
 test('Open Frequency · join, intercept and lead both transports over the ridges',()=>{
   for(const [hz,speed] of [[30,350],[60,410],[120,410]]){
-    const {f,m,s,traveled,clearance,beats,notices}=fly({hz,speed});
+    const {f,m,s,traveled,clearance,beats,notices,overlap}=fly({hz,speed});
     assert.ok(m.done,f.failure||'Incomplete at '+f.time);
     assert.deepEqual([...beats],[1,2]);
     assert.ok(f.time>300&&f.time<600);
@@ -46,6 +47,7 @@ test('Open Frequency · join, intercept and lead both transports over the ridges
     assert.equal(notices.filter(text=>text.startsWith('West ridge clear')).length,1);
     assert.ok(clearance>350);
     assert.ok(traveled>1000);
+    assert.ok(overlap,'both raiders are engageable before the first impact');
     assert.equal(s.battle.kills,2);
     assert.ok(s.battle.launches>0);
   }

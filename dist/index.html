@@ -54,6 +54,8 @@
 <link rel="stylesheet" href="story.css">
 <link rel="stylesheet" href="liveries.css">
 <link rel="stylesheet" href="mission-card.css">
+<link rel="stylesheet" href="flight-tools.css">
+<link rel="stylesheet" href="controls.css">
 <link rel="icon" href="mark.svg" type="image/svg+xml">
 </head>
 <body>
@@ -78,28 +80,31 @@
 <aside id="telemetry" hidden aria-label="Stats for nerds"><pre id="perfData">Measuring performance…</pre><button id="statsClose" title="Hide stats (~)" aria-label="Hide stats" data-icon="close"></button></aside>
 <section id="flight" hidden aria-label="Flight">
   <button id="matchPaused" hidden>Match paused<span>Open match menu</span></button>
-  <nav class="flightbar">
-    <button id="pause" data-icon="pause" title="Pause (Esc)" aria-label="Pause"></button>
-    <button id="view" data-icon="camera" title="Change view (C)" aria-label="Change camera"></button>
-    <button id="look" data-icon="eye" title="Hold and drag to look around (L)" aria-label="Hold to look around"></button>
-    <button id="inMap" data-icon="map" title="Navigation map (M)" aria-label="Navigation map"></button>
-    <button id="info" data-icon="help" title="Controls" aria-label="Controls"></button>
+  <nav class="flightbar" aria-label="Flight tools">
+    <button id="flightTools" data-icon="matchMenu" aria-expanded="false" aria-controls="flightActions flightKit" title="Flight menu" aria-label="Flight menu"></button>
+    <div id="flightActions" inert>
+      <button id="pause" data-icon="pause" title="Pause (Esc)" aria-label="Pause"><span>Pause</span><kbd>Esc</kbd></button>
+      <button id="view" data-icon="camera" title="Change view (C)" aria-label="Change camera"><span>Camera</span><kbd>C</kbd></button>
+      <button id="look" data-icon="eye" title="Hold and drag to look around (L)" aria-label="Hold to look around"><span>Hold to look</span><kbd>L</kbd></button>
+      <button id="inMap" data-icon="map" title="Navigation map (M)" aria-label="Navigation map"><span>Map</span><kbd>M</kbd></button>
+      <button id="info" data-icon="help" title="Controls" aria-label="Controls"><span>Controls</span></button>
+    </div>
   </nav>
-  <div class="mission" id="task" hidden><div id="duel" aria-label="Team kills"><span class="red">RED <b id="redKills">0</b></span><i>VS</i><span class="blue"><b id="blueKills">0</b> BLUE</span></div><div id="taskName"></div><div id="taskText"></div><div id="progress"><div></div></div><div id="exposure" hidden></div></div>
+  <div class="mission" id="task" hidden><div id="duel" aria-label="Team kills"><span class="red">RED <b id="redKills">0</b></span><i>VS</i><span class="blue"><b id="blueKills">0</b> BLUE</span></div><div id="taskName"></div><div id="taskText"><kbd hidden></kbd><span></span></div><div id="progress"><div></div></div><div id="exposure" hidden></div></div>
   <div id="orders" hidden><b>Overwatch</b><span></span></div>
   <button id="trigger" hidden><kbd>Space</kbd><span>Arm</span></button>
   <div id="flightKit" role="group" aria-label="Aircraft stores" hidden>
-    <button id="fuelReadout" aria-keyshortcuts="N"><span></span><small hidden></small></button>
+    <button id="fuelReadout" aria-keyshortcuts="N"><span></span><small hidden><kbd>N</kbd><span></span></small></button>
     <button id="dropTanks" data-icon="tankDrop" hidden><kbd>J</kbd><span>Drop tanks</span></button>
     <button id="weapon" data-icon="weaponSelect" title="Select weapon" hidden><kbd>Q</kbd><span>Weapon</span></button>
     <button id="nextTarget" data-icon="target" aria-label="Switch target" hidden><kbd>T</kbd><span><span>Switch </span>target</span></button>
     <button id="reload" data-icon="restart" hidden><kbd>R</kbd><span>Reload</span></button>
   </div>
   <div id="notice" role="status"></div>
-  <div id="deckGuide" hidden><span></span><progress max="1" value="0" aria-label="Align with catapult"></progress></div>
-  <div id="coach"></div>
+  <div id="deckGuide" hidden><span><kbd></kbd><span></span></span><progress max="1" value="0" aria-label="Align with catapult"></progress></div>
+  <div id="coach" role="note" aria-label="Flight controls" hidden></div>
   <div id="ejectHold" hidden>
-    <strong>Hold E to eject</strong><span>Release to cancel</span>
+    <strong><kbd>E</kbd><span>Hold to eject</span></strong><span>Release to cancel</span>
     <progress aria-label="Ejection hold" max="1" value="0"></progress>
   </div>
   <div id="canopyControls" role="group" aria-label="Parachute controls" hidden>
@@ -160,7 +165,7 @@
       <div id="population" hidden><span><b id="liveTotal"></b> online</span><span><b id="liveSolo"></b> solo</span><span><b id="liveMulti"></b> multiplayer</span></div>
       <div class="community">
         <button id="releaseMenu" type="button" aria-controls="releaseHistory" aria-expanded="false" title="Release notes">
-          <span class="version">0.1.5 <b>Alpha</b></span><span class="releaseLabel"> release notes</span>
+          <span class="version">0.1.6 <b>Alpha</b></span><span class="releaseLabel"> release notes</span>
         </button>
         <section id="releaseHistory" aria-labelledby="releaseHeading" hidden>
           <div class="releaseHead">
@@ -168,8 +173,9 @@
             <button type="button" id="closeHistory" aria-label="Close release notes" data-icon="close"></button>
           </div>
 <!-- release-history -->
-<div role="tablist" aria-label="Alpha versions"><button type="button" role="tab" id="release-0-1-5" aria-controls="notes-0-1-5" aria-selected="true" tabindex="0">0.1.5</button><button type="button" role="tab" id="release-0-1-3" aria-controls="notes-0-1-3" aria-selected="false" tabindex="-1">0.1.3</button><button type="button" role="tab" id="release-0-1-2" aria-controls="notes-0-1-2" aria-selected="false" tabindex="-1">0.1.2</button><button type="button" role="tab" id="release-0-1-1" aria-controls="notes-0-1-1" aria-selected="false" tabindex="-1">0.1.1</button><button type="button" role="tab" id="release-0-1-0" aria-controls="notes-0-1-0" aria-selected="false" tabindex="-1">0.1.0</button></div>
-<div role="tabpanel" id="notes-0-1-5" aria-labelledby="release-0-1-5" tabindex="0"><ul><li>Play The Ninth Channel, a 15-chapter campaign, or choose from seven standalone missions.</li><li>Explore three cities, a desert canyon and a glacier. Watch for trees, towers and power lines on low passes.</li><li>Join Team Dogfight or King of the Hill in multiplayer.</li><li>Press N in Free Flight or multiplayer to find a tanker. Match its speed from behind to refuel in flight.</li><li>Fit six missiles or four bombs in the hangar. Mixed loads now track the correct weapon through release and impact.</li><li>Enemy fighters break pursuit to refuel and rearm after long chases.</li><li>Auto graphics starts on Ultra and remembers the highest of five presets that holds 50 FPS.</li><li>Mach vapor now sweeps aft. Shockwaves follow the blast, and airport beacons glow without black squares.</li><li>Select the version on the main menu to read past release notes.</li></ul></div>
+<div role="tablist" aria-label="Alpha versions"><button type="button" role="tab" id="release-0-1-6" aria-controls="notes-0-1-6" aria-selected="true" tabindex="0">0.1.6</button><button type="button" role="tab" id="release-0-1-5" aria-controls="notes-0-1-5" aria-selected="false" tabindex="-1">0.1.5</button><button type="button" role="tab" id="release-0-1-3" aria-controls="notes-0-1-3" aria-selected="false" tabindex="-1">0.1.3</button><button type="button" role="tab" id="release-0-1-2" aria-controls="notes-0-1-2" aria-selected="false" tabindex="-1">0.1.2</button><button type="button" role="tab" id="release-0-1-1" aria-controls="notes-0-1-1" aria-selected="false" tabindex="-1">0.1.1</button><button type="button" role="tab" id="release-0-1-0" aria-controls="notes-0-1-0" aria-selected="false" tabindex="-1">0.1.0</button></div>
+<div role="tabpanel" id="notes-0-1-6" aria-labelledby="release-0-1-6" tabindex="0"><ul><li>The tailhook deploys on a gear-down approach from the stern. After refueling and tow, hold W or Shift for 0.75 seconds to launch.</li><li>Press Q to cycle through every weapon type on board. Switch targets with T in solo flights or Y in multiplayer.</li><li>Track fighters beyond the cockpit glass. After a shot, the sight can move to the next fighter in view.</li><li>Follow the steering and speed cues to refuel in flight. Gear and damage notices now sit clear of the jet.</li><li>Navigate one continuous island chart with labeled towns, cities, mission targets and waypoints.</li><li>Fly low over Glacier Pass and Port Alder for new rock, forest, shoreline and building detail.</li><li>The flight tools fold into one button. On-screen prompts now match your active controls.</li></ul></div>
+<div role="tabpanel" id="notes-0-1-5" aria-labelledby="release-0-1-5" tabindex="0" hidden><ul><li>Play The Ninth Channel, a 15-chapter campaign, or choose from seven standalone missions.</li><li>Explore three cities, a desert canyon and a glacier. Watch for trees, towers and power lines on low passes.</li><li>Join Team Dogfight or King of the Hill in multiplayer.</li><li>Press N in Free Flight or multiplayer to find a tanker. Match its speed from behind to refuel in flight.</li><li>Fit six missiles or four bombs in the hangar. Mixed loads now track the correct weapon through release and impact.</li><li>Enemy fighters break pursuit to refuel and rearm after long chases.</li><li>Auto graphics starts on Ultra and remembers the highest of five presets that holds 50 FPS.</li><li>Mach vapor now sweeps aft. Shockwaves follow the blast, and airport beacons glow without black squares.</li><li>Select the version on the main menu to read past release notes.</li></ul></div>
 <div role="tabpanel" id="notes-0-1-3" aria-labelledby="release-0-1-3" tabindex="0" hidden><ul><li>Rebalanced Free Flight and co-op dogfights. Easy gives pilots more time to aim and dodge. Harder opponents evade and attack sooner.</li><li>Fuel runs out faster in combat. Dropped tanks take their fuel with them. Tap the fuel timer or press N for a refueling waypoint.</li><li>AI pilots now return to land, refuel and rearm. You can follow and intercept them.</li><li>Watch the cockpit canopy lift and the seat fire, then steer in freefall. Dive with Up, slow with Shift and let the chute open automatically near the ground.</li></ul></div>
 <div role="tabpanel" id="notes-0-1-2" aria-labelledby="release-0-1-2" tabindex="0" hidden><ul><li>Rebuilt the ejection seat, pilot and parachute. Hold E to eject, Shift to brake and X to cut away.</li><li>Free Flight missile hits now damage or destroy your jet. Q selects weapons and A/D control the rudder.</li><li>Added full-circle free look, local moving rain showers and live homepage weather previews. New visits start on Fair.</li><li>Escape keeps multiplayer running. Only the owner can pause, resume or return everyone to the lobby to reconfigure.</li></ul></div>
 <div role="tabpanel" id="notes-0-1-1" aria-labelledby="release-0-1-1" tabindex="0" hidden><ul><li>The campaign now has ten missions, with new briefings, strike objectives and cinematic sequences.</li><li>Free Flight lets you choose target types and review your loadout before takeoff.</li><li>Multiplayer teams can attack the opposing base or carrier. Hosts can queue live updates that wait for matches to finish.</li><li>Low passes kick up water spray. Distant clouds no longer hide nearby explosions or smoke.</li></ul><h3>Live patch · Flight and multiplayer</h3><ul><li>Fixed AI locks that could reach 100% without a launch during an ordinary turn. Tracking, a confirmed lock and an incoming missile now have distinct alarms.</li><li>Enemy missiles in Free Flight are visible in the cockpit, in external views and in replay. Hard turns and terrain can still save you.</li><li>Water strikes throw up spray and foam. Heavier bombs create larger plumes, and the weapon camera pulls back to show them.</li><li>Added 493 editable moderation rules for pilot names, public and private server names, and team and global chat. Repeated messages and chat floods are limited.</li></ul></div>

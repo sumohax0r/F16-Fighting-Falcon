@@ -11,6 +11,7 @@ const X=-10100,Z=-11650,TAU=Math.PI*2,PI=Math.PI;
 const V=(...a)=>new T.Vector3(...a),up=V(0,1,0);
 const yAt=(x,z)=>ground(X+x,Z+z);
 const dishTilt=[.12,.22,.97];
+const dishAxis=(x,z)=>V(x,0,z).applyEuler(new T.Euler(...dishTilt)).toArray().map(n=>n.toFixed(7)).join(',');
 
 const compound=[[-11,-93],[-47,-88],[-72,-48],[-78,17],[-54,31],[3,31],[51,16],[54,-44],[38,-91],[-1,-93]];
 const steel=0x727c80,zinc=0xa9afab,cream=0xd5d4c8,white=0xe2e3de;
@@ -19,16 +20,17 @@ const amber=0xe0a12f,drab=0x646955,glass=0x304454,tire=0x282a29,grey=0x898d8a;
 const vertex=`
 attribute vec3 color;
 attribute float finish;
-varying vec3 albedo,world,axis;
+varying vec3 albedo,world,axis,local;
 varying float kind;
 void main(){
   world=(modelMatrix*vec4(position,1.)).xyz;
+  local=position;
   axis=normalize(mat3(modelMatrix)*normal);
   albedo=color;kind=finish;
   gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
 }`;
 const fragment=`
-varying vec3 albedo,world,axis;
+varying vec3 albedo,world,axis,local;
 varying float kind;
 uniform vec3 sun,sunlight,ambient,haze;
 uniform float fog,storm,gold,clock;
@@ -36,18 +38,27 @@ float seam(float x,float width){
   float w=max(.0001,fwidth(x));
   return (1.-smoothstep(.003,width+w*.84,abs(fract(x+.5)-.5)))*min(1.,width*2.2/w);
 }
+float rivet(vec2 offset,float radius){
+  float w=max(.001,length(fwidth(offset)));
+  return (1.-smoothstep(radius-.5*w,radius+.5*w,length(offset)))*min(1.,radius/w);
+}
 void main(){
-  vec3 N=normalize(axis);
+  vec3 N=normalize(axis)*(gl_FrontFacing?1.:-1.);
   vec3 view=normalize(cameraPosition-world);
-  vec3 p=world-vec3(-10100.,0.,-11650.);
+  vec3 p=local;
   float d=distance(cameraPosition,world);
   vec2 uv=abs(N.y)>.7?p.xz:vec2(abs(N.x)>.7?p.z:p.x,p.y);
   vec3 color=albedo;
   float gloss=.052;
+  float closeView=1.-smoothstep(95.,360.,d);
   if(kind>.5&&kind<1.5){
     // Fluted steel siding and panel joints.
     float rib=seam(uv.x*3.18,.116);
     color*=1.-rib*.22-seam(uv.x*.241,.021)*.18-seam(uv.y*.414,.028)*.12;
+    if(closeView>0.){
+      vec2 screws=fract(uv*vec2(1.59,.828)+vec2(.25,.46))-.5;
+      color*=1.+closeView*(.146*seam(uv.x*3.18+.15,.086)-.46*rivet(screws*vec2(.629,1.208),.038));
+    }
   }else if(kind>1.5&&kind<2.5){
     color*=1.-.28*max(seam(uv.x*.264,.018),seam(uv.y*.313,.021));
     float grit=fract(52.982*fract(dot(floor(uv*8.),vec2(.06711,.00584))));
@@ -64,6 +75,44 @@ void main(){
   }else if(kind>4.5&&kind<5.5){
     color*=.93+.08*sin(uv.x*1.6)*sin(uv.y*.62);
     gloss=.22;
+  }else if(kind>6.5&&kind<7.5){
+    // Stay in the reflector's own plane. Each radial facet is a pressed
+    // sheet with a turned edge and staggered fasteners on the flange.
+    gloss=.21;
+    if(closeView>0.){
+      vec3 q=p-vec3(-2.6,104.8,0.);
+      vec2 xy=vec2(dot(q,vec3(${dishAxis(1,0)})),dot(q,vec3(${dishAxis(0,1)})));
+      float r=length(xy);
+      vec2 cell=vec2(atan(xy.y,xy.x)*8.912677,(r-1.17)*.587372);
+      float width=max(.14,r*.1122);
+      float edge=abs(fract(cell.x+.5)-.5)*width;
+      float lap=seam(cell.y,.019);
+      float sheet=fract(dot(floor(cell)+vec2(28.,0.),vec2(.382,.707)));
+      float fastener=rivet(vec2(edge-.093,(fract(cell.y*4.)-.5)*.426),.041);
+      float flange=1.-smoothstep(.065,.145+fwidth(edge),edge);
+      color*=1.+closeView*(.131*(sheet-.5)-.127*flange-.19*lap-.47*fastener+.091*seam(cell.y+.032,.016));
+      gloss+=closeView*(.18*sheet-.12*flange);
+    }
+  }else if(kind>7.5&&kind<8.5&&N.y>.7&&closeView>0.){
+    // Welded landing deck with a bolted rim and worn touchdown zone.
+    vec2 deck=(p.xz+vec2(9.,167.));
+    float r=length(deck);
+    vec2 plate=deck/2.88;
+    float weld=max(seam(plate.x,.012),seam(plate.y,.012));
+    float bolt=rivet((abs(fract(plate)-.5)-.46)*2.88,.057);
+    float scuff=fract(52.982*fract(dot(floor(deck*5.),vec2(.06711,.00584))));
+    float ring=1.-smoothstep(.06,.18,abs(r-15.86));
+    color*=1.+closeView*(.12*(scuff-.5)-.32*weld-.58*bolt-.34*ring);
+    color+=vec3(.036,.038,.032)*closeView*(1.-smoothstep(5.,13.,r))*(.62+.38*scuff);
+  }else if(kind>8.5&&kind<9.5&&N.y>.7){
+    // Fine cell dividers and silver collection strips under the cover.
+    gloss=.39;
+    if(closeView>0.){
+      vec2 cell=uv*vec2(4.92,5.128);
+      float grid=max(seam(cell.x,.049),seam(cell.y,.045));
+      float bus=seam(cell.x*2.+.5,.031);
+      color=mix(color,haze*.49,closeView*(.44*grid+.29*bus));
+    }
   }
   // Salt streaks collect under fixing plates and along concrete joints.
   if(kind<2.5&&d<660.){
@@ -80,7 +129,7 @@ void main(){
   float shine=pow(max(0.,dot(N,normalize(sun+view))),43.);
   vec3 lit=color*(ambient*(.48+.37*N.y)+sunlight*lambert*.94);
   lit+=sunlight*gloss*shine*lambert;
-  if(kind>5.5)lit+=albedo*(.4+1.92*smoothstep(.52,.95,cos(clock*4.1)));
+  if(kind>5.5&&kind<6.5)lit+=albedo*(.4+1.92*smoothstep(.52,.95,cos(clock*4.1)));
   vec3 mist=mix(vec3(.038,.096,.176),vec3(.083,.105,.162),gold);
   mist=mix(mist,vec3(.144,.193,.242),storm);
   float amount=1.-exp(-fog*max(0.,d-150.));
@@ -91,22 +140,25 @@ void main(){
 // Separate static structures from the sweeping antenna assembly, then
 // merge by pivot rather than dispatching hundreds of small meshes.
 function batch(material,name,parts,targets,origin){
-  const pos=[],normal=[],rgb=[],finish=[],index=[];
+  const pos=[],normal=[],rgb=[],finish=[],layers=[[],[],[],[]];
   const cube=new T.BoxGeometry(1,1,1),cache=new Map(),col=new T.Color();
   const tmp=V(),n=V(),zero=V(),one=V(1,1,1);
   const m=new T.Matrix4(),nm=new T.Matrix3();
-  // Append visual fittings after the load-bearing parts. The same index
-  // buffer can then serve a distant view and a close fly-by.
-  const fittings=[],ranges=[];
+  // Only reorder indices. Both the damage replay and the contact volumes
+  // depend on the stable order of the original load-bearing parts.
+  const fittings=[],closeups=[],ranges=[];
   let owner=null;
   function target(kind,floor){
     owner=kind?{kind,floor,solid:fieldParts(origin),ranges:[],broken:false}:null;
     if(owner)targets.push(owner);
     return owner;
   }
-  let frame=new T.Matrix4(),trim=false;
+  let frame=new T.Matrix4(),trim=false,close=false;
   function near(callback){
     if(material)fittings.push([frame,callback,owner]);
+  }
+  function inspect(callback){
+    if(material)closeups.push([frame,callback,owner]);
   }
   const rotation=q=>q?.isQuaternion?q:new T.Quaternion().setFromEuler(new T.Euler(...(q||[0,0,0])));
   function pose(at,q,callback){
@@ -146,6 +198,14 @@ function batch(material,name,parts,targets,origin){
       pos.push(tmp.x,tmp.y,tmp.z);normal.push(n.x,n.y,n.z);
       rgb.push(col.r,col.g,col.b);finish.push(k);
     }
+    // Group small hardware by its second largest dimension. Thin sheets
+    // keep their broad face, while the wire weave and studs drop out early.
+    const diameter=g.type==='CylinderGeometry'?2:1;
+    const w=scale.x*diameter,h=scale.y,d=g.type==='PlaneGeometry'?0:scale.z*diameter;
+    const span=Math.max(w,h,d),width=Math.max(Math.min(w,h),Math.min(d,Math.max(w,h)));
+    const fine=span<.46||(width<.127&&span<5.5);
+    const minor=g.type!=='BufferGeometry'&&(span<1.3||(width<.28&&span<6)||width<.1);
+    const index=layers[trim?(close||fine?3:2):(minor?1:0)];
     for(const i of g.index.array)index.push(first+i);
   }
   function box(x,y,z,w,h,d,c,k,q){add(cube,[x,y,z],q,V(w,h,d),c,k)}
@@ -163,19 +223,28 @@ function batch(material,name,parts,targets,origin){
     else box(...center.toArray(),r,h,r,c,k,q);
   }
   function build(){
-    const base=index.length;
     trim=true;
     for(const [local,callback,t] of fittings){frame=local;owner=t;callback()}
+    close=true;
+    for(const [local,callback,t] of closeups){frame=local;owner=t;callback()}
     fittings.length=0;
+    closeups.length=0;
     const g=new T.BufferGeometry();
     for(const [key,data,size] of [['position',pos,3],['normal',normal,3],['color',rgb,3],['finish',finish,1]]){
       g.setAttribute(key,new T.Float32BufferAttribute(data,size));
     }
     for(const range of ranges)range.attrs=g.attributes;
-    g.setIndex(index);g.computeBoundingSphere();g.userData.base=base;
+    const IndexArray=pos.length/3>=65535?Uint32Array:Uint16Array;
+    const data=new IndexArray(layers.reduce((sum,layer)=>sum+layer.length,0));
+    let count=0;
+    for(const [i,key] of ['silhouette','base','near','close'].entries()){
+      data.set(layers[i],count);count+=layers[i].length;
+      g.userData[key]=count;
+    }
+    g.setIndex(new T.BufferAttribute(data,1));g.computeBoundingSphere();
     const mesh=new T.Mesh(g,material);mesh.name=name;return mesh;
   }
-  return {pose,box,rod,post,build,add,near,target};
+  return {pose,box,rod,post,build,add,near,inspect,target};
 }
 
 function dish(b){
@@ -247,6 +316,25 @@ function dish(b){
     post(3.43,103.51,s*5.3,2.16,3.3,0x949b97,0,20,1,[PI/2,0,0]);
     post(3.43,103.51,s*6.98,1.75,.26,0x515c5f,0,20,1,[PI/2,0,0]);
   }
+  b.inspect(()=>{
+    // Oil coolers, inspection covers and projecting bosses on the nine
+    // pinion drives. Keep the hardware inside the upper handrail.
+    for(let i=2;i<52;i+=6)pose([0,0,0],[0,-i*TAU/52,0],()=>{
+      box(9.15,95.051,0,1.09,.085,1.39,iron);
+      for(let j=-3;j<=3;j++)box(9.15,95.13,j*.186,1.04,.084,.08,zinc);
+      post(10.25,94.09,0,.377,.092,iron,0,12,1,[0,0,PI/2]);
+      post(10.32,94.09,0,.173,.107,zinc,0,6,1,[0,0,PI/2]);
+      for(let j=0;j<6;j++){
+        const a=j*PI/3;
+        box(10.26,94.09+.46*Math.cos(a),.46*Math.sin(a),.097,.095,.095,cream,0,[a,0,0]);
+      }
+      for(const s of [-1,1]){
+        box(9.05,94.27,s*.903,.87,.77,.084,navy);
+        box(9.05,94.27,s*.952,.73,.62,.052,grey);
+        box(9.05,94.38,s*.994,.47,.16,.036,amber);
+      }
+    });
+  });
   pose([-2.6,104.8,0],dishTilt,()=>{
     post(0,-1.64,0,5.38,3.31,zinc,0,32,.85);
     const wedges=28,rings=12,rad=21.6;
@@ -268,7 +356,7 @@ function dish(b){
       const g=new T.BufferGeometry();
       g.setAttribute('position',new T.Float32BufferAttribute(p,3));
       g.setAttribute('normal',new T.Float32BufferAttribute(n,3));g.setIndex(ix);
-      add(g,null,null,V(1,1,1),[0xcfd1ca,0xe0dfd6,0xd5d7d3,0xd9d8d0][i%4],5);
+      add(g,null,null,V(1,1,1),[0xcfd1ca,0xe0dfd6,0xd5d7d3,0xd9d8d0][i%4],7);
       for(let j=0;j<6;j++){
         const r=1.23+j*3.395,h=r+3.395;
         rod(point(r,a,.017),point(h,a,.017),.087,0x858f90);
@@ -577,6 +665,40 @@ function scanner(b,rotor){
   }
   rotor.box(0,.13,0,13.2,.85,2.54,steel);
   rotor.post(0,.21,0,2.42,1.78,iron,0,16);
+  b.inspect(()=>{
+    // Switchgear and a shallow cable trunk beneath the radar deck. Both
+    // ends line up with the risers on the positive-Z side of the truss.
+    b.pose([x,y,z],null,()=>{
+      box(0,.11,3.01,5.14,.21,1.03,iron);
+      for(const s of [-1,1]){
+        const u=s*1.18;
+        box(u,.27,3.01,1.95,.22,1.02,zinc);
+        box(u,1.37,3.01,1.86,2.11,.98,drab,1);
+        box(u,2.49,3.01,2.01,.16,1.18,zinc);
+        box(u,1.36,3.519,1.68,1.88,.083,iron);
+        box(u,1.36,3.58,1.54,1.72,.071,grey);
+        box(u+.59*s,1.34,3.67,.084,.43,.13,navy);
+        for(const h of [.79,1.94])box(u-.77*s,h,3.61,.148,.256,.153,zinc);
+        box(u,1.96,3.636,.74,.231,.059,amber);
+        box(u,1.07,3.634,.96,.74,.074,iron);
+        for(let i=0;i<5;i++)box(u,.79+i*.14,3.697,.918,.076,.118,zinc,0,[.35,0,0]);
+        for(const h of [.6,1.8]){
+          rod([2.09*s,h,3.01],[2.44*s,h,3.01],.092,iron,0,true);
+          rod([2.44*s,h,3.01],[2.44*s,h,2.55],.092,iron,0,true);
+        }
+      }
+      // Two open ends flank the ladder approach. The rail sits within
+      // the concrete rim and follows its faceted plan.
+      const rim=(i,h)=>[8.66*Math.sin(i*TAU/36),h,-8.66*Math.cos(i*TAU/36)];
+      for(let i=1;i<36;i++){
+        rod(rim(i,0),rim(i,1.25),.094,steel);
+        const [a,,c]=rim(i,0);
+        box(a,.088,c,.234,.162,.24,iron);
+        if(i===35)break;
+        for(const h of [.66,1.22])rod(rim(i,h),rim(i+1,h),.083,i%3?zinc:amber);
+      }
+    });
+  });
   b.near(()=>{
     for(let i=0;i<32;i++)b.pose([x,y,z],[0,i*TAU/32,0],()=>{
       box(7.15,21.53,0,.094,1.55,.094,zinc);
@@ -643,13 +765,23 @@ function scanner(b,rotor){
     // Flush slot mouths and retaining tabs on the emitting face. Reuse
     // a single quad for the inlays instead of solid boxes per aperture.
     const inlay=new T.PlaneGeometry(1,1);
-    const slot=V(.137,.043,1),tab=V(.084,.128,1);
+    const slot=V(.137,.043,1),tab=V(.084,.128,1),strip=V(.72,.084,1);
     const feed=j=>V(0,0,-.84).applyEuler(new T.Euler(.11,-.071*j,0))
       .add(V(j*1.99,2.85,j*j*.071)).toArray();
     for(let j=-6;j<=6;j++){
       // Rear distribution trunk follows the curve of the panel bank.
       if(j<6)rotor.rod(feed(j),feed(j+1),.188,zinc);
       rotor.pose([j*1.99,2.85,j*j*.071],[.11,-.071*j,0],()=>{
+        // Two flush slot rows flank every raised waveguide. Reverse the
+        // cuts in adjacent rows and leave their end clips on the rail.
+        rotor.inspect(()=>{
+          for(const s of [-1,1])for(let i=-5;i<=5;i++)for(const side of [-1,1]){
+            const h=i*.448+side*.149;
+            rotor.add(inlay,[s*.46,h,.269],null,strip,0x75817b);
+            for(let k=-1;k<=1;k++)
+              rotor.add(inlay,[s*(.46+k*.19),h,.279],[0,0,(k?-1:1)*s*.22],slot,0x202c2e);
+          }
+        });
         for(const s of [-1,1]){
           rotor.box(.87*s,0,0,.122,5.43,.72,zinc);
           rotor.box(0,s*1.31,-.33,1.69,.119,.19,steel);
@@ -690,6 +822,13 @@ function scanner(b,rotor){
 
 function equipment(b){
   const {box,post,rod}=b;
+  // Flush deck paint. A single quad per stroke keeps the inlays out of
+  // the collision index and avoids hidden undersides on narrow markings.
+  let stencil;
+  function stripe(x,y,z,w,d,c,angle=0){
+    stencil??=new T.PlaneGeometry(1,1);
+    b.add(stencil,[x,y,z],[-PI/2,0,angle],V(w,d,1),c);
+  }
   function building(x,y,z,w,d,h,c){
     box(x,y-9,z,w+2,18,d+2,concrete,2);
     b.target('station',y);
@@ -804,7 +943,7 @@ function equipment(b){
     });
     // Keep the photovoltaic rack clear of both air intakes.
     const rack=x-w*.332;
-    for(let i=-2;i<=2;i++)box(rack,r+.26,z+i*1.26,w*.26,.25,1.17,0x344958,5);
+    for(let i=-2;i<=2;i++)box(rack,r+.26,z+i*1.26,w*.26,.25,1.17,0x344958,9);
     b.near(()=>{
       for(const s of [-1,1]){
         box(rack+s*w*.104,r+.064,z,.16,.165,6.22,iron);
@@ -845,6 +984,59 @@ function equipment(b){
         box(x,r+.5,z+s*d*.065,1.81,.94,d*.106,zinc);
         box(x,r+.15,z+s*d*.041,2.12,.36,d*.058,iron);
         for(const t of [.02,.068,.11])box(x,r+.51,z+s*d*t,1.92,1.03,.105,steel);
+      }
+    });
+    b.inspect(()=>{
+      // The wall opposite the gallery carries the return-air plenums,
+      // pipe drops and service isolator. Leave the fire ladder unobstructed.
+      const rear=x+w*.5;
+      b.pose([rear,y,z],null,()=>{
+        const bay=d*.18,level=h*.57;
+        for(const s of [-1,1]){
+          const v=d*(.12+s*.127);
+          box(.16,level,v,.36,2.34,bay,steel);
+          box(.37,level,v,.11,2.11,bay-.21,navy);
+          for(let i=-4;i<=4;i++)box(.51,level+i*.216,v,.27,.097,bay-.31,zinc,0,[0,0,.27]);
+          for(const k of [-1,1])box(.49,level,v+k*bay*.203,.166,2.12,.105,iron);
+          box(.41,level+1.24,v,1.02,.157,bay+.37,zinc,0,[0,0,-.095]);
+          box(.34,level-1.17,v,.77,.15,bay+.24,iron);
+          const a=d*.39+.29*s;
+          post(.33,h*.5,a,.116,h-.32,s>0?steel:iron,0,8);
+          for(let j=0;j<4;j++){
+            const elev=.75+(h-1.52)*j/3;
+            box(.176,elev,a,.37,.124,.196,steel);
+            post(.33,elev,a,.161,.133,zinc,0,8);
+          }
+          rod([.33,h-.21,a],[.03,h-.21,a],.116,grey,0,true);
+          rod([.33,.22,a],[.03,.22,a],.116,grey,0,true);
+        }
+        const v=-d*.153;
+        box(.21,1.96,v,.49,1.71,1.26,steel);
+        box(.46,1.96,v,.13,1.53,1.13,iron);
+        box(.542,1.96,v,.082,1.41,1.04,zinc);
+        box(.609,2.29,v,.063,.25,.64,amber);
+        box(.63,1.91,v-.374,.122,.38,.084,iron);
+        for(const t of [-.31,0,.31]){
+          post(.24,.635,v+t,.074,1.14,iron,0,6);
+          post(.24,1.048,v+t,.129,.17,zinc,0,6);
+        }
+      });
+      // Non-slip service walk from the rooftop ladder to the antennas.
+      const walk=x+w*.33,length=d*.258;
+      for(let i=0;i<10;i++){
+        const v=z-d*.32+length*(i+.5)/10;
+        stripe(walk,r+.031,v,1.6,length*.094,i%2?0x565f5d:0x61696a);
+      }
+      for(const s of [-1,1])stripe(walk+s*.84,r+.046,z-d*.191,.089,length,amber);
+      stripe((walk+rear)*.5,r+.03,z-d*.31,rear-walk,1.2,steel);
+      // Solar combiner box and conduit along the low edge of the array.
+      const u=rack+w*.023,v=z+4.14;
+      box(u,r+.29,v,1.46,.58,.93,iron);
+      box(u,r+.614,v,1.58,.122,1.04,zinc);
+      stripe(u,r+.693,v,.82,.263,amber);
+      for(const s of [-1,1]){
+        rod([u+s*.46,r+.21,v-.38],[u+s*.46,r+.21,z+3.04],.069,steel,0,true);
+        post(u+s*.56,r+.692,v,.051,.049,iron,0,6);
       }
     });
     b.target(null);
@@ -1120,6 +1312,35 @@ function equipment(b){
       }
     }
   });
+  b.inspect(()=>{
+    // Numbered parking bays between the wheel tracks. Keep the approach
+    // to the stairs clear of the crosshatched loading zone.
+    const paint=79.291;
+    for(let i=0;i<3;i++){
+      const x=-41+i*6.2,z=-9.28;
+      for(const s of [-1,1]){
+        stripe(x+s*1.92,paint,z+1.64,1.04,.124,cream);
+        stripe(x+s*2.38,paint,z+1.19,.126,.81,cream);
+        stripe(x+s*1.24,paint,-21.41,1.53,.142,amber);
+      }
+      if(!i){
+        stripe(x,paint,z,.236,1.77,cream);
+        stripe(x-.25,paint,z-.68,.395,.19,cream,.61);
+      }else{
+        for(const k of [-1,0,1])stripe(x,paint,z+.794*k,1.13,.199,cream);
+        stripe(x+.47,paint,z-.392,.189,.61,cream);
+        stripe(x+(i===1?-.47:.47),paint,z+.392,.189,.61,cream);
+      }
+    }
+    for(const s of [-1,1])stripe(-35,paint,1.32+.65*s,19.04,.125,amber);
+    for(let i=0;i<20;i++)stripe(-43.9+i*.938,paint,1.32,.203,1.55,amber,.72);
+    for(const x of [-39,-29]){
+      for(const s of [-1,1]){
+        stripe(x+s*1.49,paint,4.97,.102,3.47,cream);
+        for(const k of [-1,1])stripe(x+k*1.036,paint,4.97+1.68*s,.821,.107,cream);
+      }
+    }
+  });
   // Terraced service lane from the access gate to the northern spur.
   const path=[];
   for(let i=0;i<35;i++){
@@ -1130,6 +1351,14 @@ function equipment(b){
   for(let i=1;i<path.length;i++){
     const a=path[i-1],d=path[i],grade=Math.atan2(a[1]-d[1],d[2]-a[2]);
     box((a[0]+d[0])*.5,(a[1]+d[1])*.5-1.43,(a[2]+d[2])*.5,6.71,4.56,4.61,0x777568,2,[grade,0,0]);
+    if(i>5)b.inspect(()=>{
+      // Follow each concrete segment's pitch so paint stays on its crown.
+      b.pose([(a[0]+d[0])*.5,(a[1]+d[1])*.5-1.43,(a[2]+d[2])*.5],[grade,0,0],()=>{
+        for(const s of [-1,1])stripe(2.77*s,2.307,0,.112,3.37,cream);
+        if(Math.abs(a[2]+93)>5)stripe(0,2.307,0,.133,1.87,amber);
+        else for(const s of [-1,1])stripe(0,2.307,s*.27,5.04,.224,cream);
+      });
+    });
   }
   b.near(()=>{
     // Guardrail and edge delineators on the exposed downhill shoulder.
@@ -1150,13 +1379,32 @@ function equipment(b){
   });
   // A small helipad on a retaining wall at the end of the lane.
   post(-9,76,-167,18,13.1,concrete,2,24);
-  post(-9,82.69,-167,17.45,.28,iron,0,24);
+  post(-9,82.69,-167,17.45,.28,iron,8,24);
   for(let i=0;i<28;i++){
     const v=j=>[-9+13.8*Math.sin(j*TAU/28),82.93,-167+13.8*Math.cos(j*TAU/28)];
     rod(v(i),v(i+1),.32,amber);
   }
   for(const s of [-1,1])box(-9+s*3.7,82.94,-167,1.52,.25,12.72,white);
   box(-9,82.94,-167,7.1,.25,1.53,white);
+  b.inspect(()=>{
+    // Slotted gutter strips between the lamps, inspection plates and
+    // painted L-shaped touchdown guides. Each follows a real rim chord.
+    const edge=16.98*Math.cos(PI/24);
+    for(let i=0;i<24;i++)b.pose([-9,0,-167],[0,(i+.5)*TAU/24,0],()=>{
+      for(let j=-9;j<=9;j++){
+        if(j)stripe(edge,82.862,j*.225,.296,.078,steel);
+      }
+      if(i%3)return;
+      stripe(12.96,82.867,0,.62,.97,steel);
+      stripe(12.96,82.883,0,.514,.844,iron);
+      for(const s of [-1,1])for(const t of [-1,1])
+        stripe(12.96+s*.207,82.899,t*.353,.071,.073,zinc);
+    });
+    for(const s of [-1,1])for(const t of [-1,1]){
+      stripe(-9+s*7.69,82.888,-167+t*8.23,2.06,.312,cream);
+      stripe(-9+s*8.56,82.888,-167+t*7.14,.312,1.91,cream);
+    }
+  });
   b.near(()=>{
     for(let j=0;j<48;j++){
       const a=j*TAU/48;
@@ -1562,9 +1810,10 @@ export function outpost(landscape){
       if(yAt(0,0)<1)return;
       build();
     }
+    const level=d<375?'close':d<1050?'near':d<3200?'base':'silhouette';
     for(const mesh of [tower,small,scannerRotor]){
       const g=mesh.geometry;
-      g.setDrawRange(0,d<1050?g.index.count:g.userData.base);
+      g.setDrawRange(0,g.userData[level]);
     }
     small.visible=d<5900;
     shadow.visible=d<1810;

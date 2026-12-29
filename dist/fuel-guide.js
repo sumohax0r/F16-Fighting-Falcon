@@ -39,7 +39,7 @@ export function selectTanker(f,m,id,toast=()=>{}){
   const s=guides.get(f);
   if(s){restore(f,s);s.next=0}
   requestTanker(f,m,t);
-  toast(t.name+'  ·  Join from behind and match speed',3);
+  // The moving flight director provides confirmation without a second overlay.
   return true;
 }
 export function toggleFuelRoute(f,m,toast){

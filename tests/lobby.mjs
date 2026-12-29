@@ -30,7 +30,7 @@ function protocol(t,reply,loadList=()=>Response.json({rooms:[]})){
 
 // The real lobby owns all transitions. Supply just its form fields and
 // controls, with a deterministic clock for polling and the claim deadline.
-async function lobby(t,reply,loadList){
+async function lobby(t,reply,loadList,settings){
   t.mock.timers.enable({apis:['setTimeout','setInterval','Date'],now:1000});
   const calls=protocol(t,reply,loadList);
   const ui={calls,sounds:0,launches:[],states:[],returns:0},saved=[];
@@ -66,7 +66,7 @@ async function lobby(t,reply,loadList){
     }
     el('roomPanel').querySelectorAll=key=>key==='select'?Object.values(ui.controls):[];
   }
-  const controller=createLobby({modal,hide(){ui.title=''},notify(){ui.sounds++},
+  const controller=createLobby({settings,modal,hide(){ui.title=''},notify(){ui.sounds++},
     launch(net){ui.launches.push(net.room.match)},
     matchState(room){ui.states.push([room.match,room.admin,room.paused])},
     returnToMenu(){ui.returns++}});
@@ -503,4 +503,22 @@ test('hosts can preview both air contest rules without co-op controls',async t=>
     assert.equal(ui.el('hillRules').hidden,mode!=='hill');
     assert.equal(ui.el('dogfightRules').hidden,mode!=='dogfight');
   }
+});
+
+test('multiplayer briefings use the current weapon binding and device',async t=>{
+  const settings={bindings:{Q:'7'}};
+  const ui=await lobby(t,()=>queued(),()=>listing(),settings);
+  await ui.click('create');
+  assert.match(ui.html,/<kbd>7<\/kbd> to switch/);
+  assert.match(ui.html,/<kbd>Space<\/kbd> to launch/);
+  settings.touch=true;
+  ui.back();await ui.click('create');
+  assert.match(ui.html,/<kbd>Weapon<\/kbd> to switch/);
+  assert.match(ui.html,/<kbd>Fire<\/kbd> to launch/);
+  const saved=navigator.getGamepads;
+  t.after(()=>{if(saved)navigator.getGamepads=saved;else delete navigator.getGamepads});
+  navigator.getGamepads=()=>[{connected:true,mapping:'standard'}];
+  ui.back();await ui.click('create');
+  assert.match(ui.html,/<kbd>D-pad ←<\/kbd> to switch/);
+  assert.match(ui.html,/<kbd>View<\/kbd> to launch/);
 });

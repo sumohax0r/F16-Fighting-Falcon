@@ -45,6 +45,77 @@ test('assisted intercept at different frame rates, with and without Kite',()=>{
   }
 });
 
+test('manual choice, automatic handoff and both impacts are independent of frame rate',()=>{
+  for(const hz of [30,60,120,240]){
+    const {s,m,f}=setup();
+    const b=startBattle(f,m,s,{range:2900,spacing:1600,firstShot:50});
+    const [near,far]=b.jets;
+    const tick=()=>{
+      f.time+=1/hz;
+      return tickBattle(f,m,s,1/hz,quiet,quiet,flat);
+    };
+    for(let i=0;i<hz;i++)tick();
+    assert.ok(m.airTracks.every(t=>t.lock===1));
+    assert.equal(m.target,near.pos);
+    m.action=m.switchTarget=true;
+    tick();
+    assert.equal(m.target,far.pos);
+    assert.ok(m.ready);
+    assert.equal(m.switchTarget,false);
+    assert.equal(m.shots,0,'a target change cannot spend a fire press');
+    m.action=true;
+    tick();
+    const first=m.rockets[0];
+    assert.equal(first.track,far);
+    assert.equal(m.target,near.pos);
+    assert.equal(m.aim,1);
+    assert.equal(m.ready,false);
+    for(let i=1;i<Math.round(.7*hz);i++){
+      tick();
+      assert.equal(m.ready,false);
+    }
+    tick();
+    assert.ok(m.ready);
+    for(let i=0;i<3;i++)tick();
+    assert.equal(m.shots,1,'no automatic release');
+    m.action=true;
+    tick();
+    const second=m.rockets[1];
+    assert.equal(second.track,near);
+    assert.ok(m.airTracks.every(t=>t.away));
+    assert.ok(first.age>second.age);
+    f.forward.negate();
+    let clear=false;
+    for(let i=0;i<hz*10&&!clear;i++)clear=tick();
+    assert.ok(clear,f.failure);
+    assert.equal(m.airTracks.length,0);
+    assert.equal(m.rockets.length,0);
+    assert.equal(b.kills,2);
+    assert.deepEqual(m.impacts.map(i=>i.serial),[second.serial,first.serial]);
+    assert.ok(first.impactPos.equals(far.pos));
+    assert.ok(second.impactPos.equals(near.pos));
+  }
+});
+
+test('a masked secondary cannot borrow a lock, and the escort never appears as a target',()=>{
+  const {s,m,f}=setup();
+  const escort={label:'Rescue',pos:position(-20000,1150,19000)};
+  const b=startBattle(f,m,s,{range:3200,spacing:400,firstShot:50,escort});
+  const ridge=(x,z)=>x>-19700&&z>19000&&z<19500?2400:0;
+  const tick=()=>tickBattle(f,m,s,1/60,quiet,quiet,ridge);
+  for(let i=0;i<60;i++)tick();
+  assert.deepEqual(m.airTracks.map(t=>t.target),b.jets);
+  assert.deepEqual(m.airTracks.map(t=>t.lock),[1,0]);
+  m.switchTarget=true;
+  tick();
+  m.action=true;
+  tick();
+  assert.equal(m.target,b.jets[1].pos);
+  assert.equal(m.ready,false);
+  assert.equal(m.shots,0);
+  assert.match(m.text,/Terrain masking/);
+});
+
 test('a launched threat survives its shooter and can be evaded',()=>{
   const settings={count:1,firstShot:9};
   const straight=fly(settings);

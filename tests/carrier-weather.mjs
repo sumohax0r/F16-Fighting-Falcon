@@ -56,7 +56,7 @@ test('deck reflection tracks collapse and reversal of the carrier island',t=>{
   }
   const intact=at(0);
   assert.equal(intact,20.95);
-  const mast=new Vector3(carrier.x+35,carrier.y+45,carrier.z-12);
+  const mast=new Vector3(carrier.x+52.5,carrier.y+45,carrier.z-18);
   assert.equal(strikeWorld(mast,.1,5,'missile'),1);
   const partial=at(5.8),down=at(7);
   assert.ok(down>0&&down<2&&down<partial&&partial<intact);

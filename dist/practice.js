@@ -1,8 +1,9 @@
 // Free flight has two independent modes. Q selects a store without a lock.
 // T hands the sight back to the practice contacts. A released round stays
 // on its own flight path when the pilot changes modes or switches cameras.
+import {removeContact} from './duel-pair.js';
 import {position,clamp} from './flight.js';
-import {catalog,weaponCode,weaponRail,weaponSide,missileSpec,spreadRocket,damageScale} from './payload.js';
+import {catalog,activeWeaponLabel,weaponChoices,weaponRail,weaponSide,missileSpec,spreadRocket,damageScale} from './payload.js';
 import {spendWeapon} from './reload.js';
 import {weaponReleased,weaponResolved} from './ga-combat.js';
 import {freeStore,freeBomb,ballistic} from './drops.js';
@@ -12,8 +13,6 @@ import {blastSite} from './pressure.js';
 import {splash,waterContact,traceObstacle} from './impact-surface.js';
 import {damageReporter} from './ga-damage.js';
 const nose=position(0,0,-1),up=position(1,0,0),start=position(),point=position(),step=position(),gap=position();
-const keys=['missiles','bombs'];
-const stocked=(m,i)=>(m.loadout?.[keys[i]]||0)>0;
 function clear(m){
   m.target=m.sensor=m.lead=m.drop=m.prediction=null;
   m.observing=false;
@@ -22,15 +21,27 @@ function clear(m){
 }
 function switchStores(f,m,play,toast){
   if(m.bomb||m.rockets.length){toast('Finish the current shot first');return}
-  const back=m.freeAim&&m.switchTarget;
-  let index=m.freeAim?(m.air?1:2):0;
-  while(index<2&&!stocked(m,index))index++;
+  const kit=m.loadout,options=weaponChoices(kit);
+  // T gives the currently selected weapon to the corresponding tracking
+  // sight. Completing the Q cycle instead clears the weapon preference.
+  const track=m.freeAim&&m.switchTarget&&(m.air?m.enemies:m.targets)&&options.includes(kit?.selectedStore);
+  let store=options[0];
+  if(m.freeAim){
+    const index=options.indexOf(kit?.selectedStore);
+    // If the selected station is exhausted, continue past its category.
+    // Never wrap from an empty bomb rack to a live missile before AUTO.
+    store=m.switchTarget?null:index>=0?options[index+1]:
+      m.air?options.find(id=>catalog[id].type==='bomb'):null;
+  }
   clear(m);
-  m.freeAim=!back&&index<2;
-  m.air=m.freeAim?index===0:m.enemies&&(!m.targets||stocked(m,0));
+  if(kit&&!track)kit.selectedStore=store||null;
+  m.freeAim=!!store;
+  if(!track)m.air=m.freeAim?catalog[store].type==='missile':!!(m.enemies&&(!m.targets||kit?.missiles));
+  if(!m.freeAim)m.action=false;
   play('select');
-  toast(m.freeAim?weaponCode(m.loadout,m.air)+(m.air?'  ·  Nose sight':'  ·  Impact prediction'):
-    !stocked(m,0)&&!stocked(m,1)?'No weapons remaining':m.sandbox?'Target tracking':'Weapons safe',1.5);
+  toast(m.freeAim?activeWeaponLabel(kit,m.air)+(m.air?'  ·  Nose sight':'  ·  Impact prediction'):
+    track?activeWeaponLabel(kit,m.air)+'  ·  Target tracking':
+    !options.length?'No weapons remaining':m.sandbox?'AUTO  ·  Target tracking':'Weapons safe',1.65,options);
 }
 function shoot(f,m,play,toast){
   const kit=m.loadout,key=m.air?'missiles':'bombs',number=kit[key];
@@ -48,6 +59,7 @@ function shoot(f,m,play,toast){
   (m.manualShots??=[]).push(b);
   spendWeapon(kit,key,f.time);
   weaponReleased(m,b,true);
+  if(b.store==='bombNova')toast('NOVA away  ·  Clear 10 km',3);
   play(m.air?'missile':'storeRelease');
 }
 // Find the first interception with the world instead of checking only the
@@ -111,7 +123,12 @@ function advance(f,m,dt,ground,toast){
     let hit=b.kind==='bomb'?freeBomb(f,b,dt,ground):missile(b,dt,ground);
     const wall=traceObstacle(start,b.pos);
     if(wall){b.pos.copy(wall);b.object=wall.kind;hit=true}
-    const jet=m.foe&&intercept(start,b.pos,m.foe.pos,9);
+    // intercept clips b.pos. Testing the second contact against that
+    // shortened segment also handles two silhouettes crossing each other.
+    let jet;
+    if(m.wingman){
+      for(const foe of m.foes)if(intercept(start,b.pos,foe.pos,9))jet=foe;
+    }else if(m.foe&&intercept(start,b.pos,m.foe.pos,9))jet=m.foe;
     const blast=!jet&&hit&&b.kind==='bomb'?20*damageScale(b.store):0;
     const base=m.site?.base&&!m.site.disabled;
     const surface=strikeVessels(m,start,b.pos,blast,f.time,dt);
@@ -120,7 +137,7 @@ function advance(f,m,dt,ground,toast){
       if(base&&m.site.disabled)toast(surface==='ship'?'Carrier hit':'Hangar hit');
       else toast(surface==='ship'?'Ship disabled':'Radar disabled');
     }else if(jet){
-      b.object='air';m.kills++;m.nextJet=f.time+5;m.foe=null;m.threat=0;
+      b.object='air';m.kills++;removeContact(m,jet,f.time);
       damageReporter(m)?.('air');
       hit=true;toast('Jet down');
     }

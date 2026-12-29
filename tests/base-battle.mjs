@@ -42,7 +42,8 @@ function service(game,a,base=own(a)){
 test('team bases use deck and surveyed pavement, excluding water and grass',()=>{
   assert.equal(baseContains('red',carrier.x,carrier.z),true);
   assert.equal(baseContains('red',carrier.x+90,carrier.z),false);
-  assert.equal(baseContains('red',carrier.x,carrier.z+170),false);
+  assert.equal(baseContains('red',carrier.x,carrier.z+170),true);
+  assert.equal(baseContains('red',carrier.x,carrier.z+carrier.halfLength+1),false);
   assert.equal(baseContains('blue',airport.x,airport.z),true);
   assert.equal(baseContains('blue',airport.x+60,200),false);
 });

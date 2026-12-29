@@ -38,6 +38,66 @@ function snapshot(game){
 // Match the client's tenth-metre pose precision.
 const stopped=base=>({pos:[base.x,Math.round((base.y+gearY)*10)/10,base.z],gear:1,speed:0});
 
+test('an arrested jet waits for the host refill, then tows without a second resupply',()=>{
+  const {game,pilot,send}=setup(carrier);
+  game.step(8);
+  const pose=stopped(carrier);
+  pose.pos[2]+=55;
+  pilot.ammo=pilot.bombs=0;
+  send(pilot,pose);
+  const net={id:pilot.id,frame:snapshot(game),sample:()=>net.frame,send(){}};
+  const formation=createFormation(net),silent=()=>{};
+  const f=new Flight({...pose,throttle:0,grounded:true},ground,silent);
+  const m=Object.assign(sortie(0,{}),{online:true,sandbox:true,playerId:pilot.id});
+  attach(f,m,presets.Dogfight);
+  Object.assign(f,{fuel:0,dry:true,arrested:true,deckHold:true});
+  function advance(n){
+    for(let i=0;i<n;i++){
+      for(let j=0;j<15;j++)f.step(dt/15,{},false);
+      game.step(dt);
+      send(pilot,{pos:f.pos.toArray(),speed:f.speed,onShuttle:f.arrested&&f.catReady});
+      net.frame=snapshot(game);
+      formation.update(f,m,dt,silent,silent);
+    }
+  }
+  advance(39);
+  assert.equal(m.code,'BASE');
+  assert.ok(f.dry&&!f.tow&&!f.catReady);
+  advance(1);
+  assert.ok(f.catReady&&!f.dry);
+  assert.equal(f.fuel,capacity(m.loadout));
+  assert.deepEqual([m.loadout.missiles,m.loadout.bombs],[4,2]);
+  advance(1);
+  assert.ok(f.tow);
+  advance(120);
+  assert.equal(pilot.refills,1);
+  assert.ok(f.catAligned&&f.speed===0);
+  assert.equal(m.code,'LAUNCH');
+  for(let i=0;i<90;i++)f.step(1/120,{throttle:1},false);
+  assert.ok(f.catapult&&!f.arrested);
+});
+
+test('a visiting blue jet can clear the red deck without receiving enemy supplies',()=>{
+  const {game,blue,send}=setup();
+  game.step(8);
+  const pose=stopped(carrier),silent=()=>{};
+  blue.pos=pose.pos;blue.ammo=blue.bombs=0;
+  send(blue,pose);
+  const net={id:blue.id,frame:snapshot(game),sample:()=>net.frame,send(){}};
+  const formation=createFormation(net);
+  const f=new Flight({...pose,throttle:0,grounded:true},ground,silent);
+  const m=Object.assign(sortie(0,{}),{online:true,sandbox:true,playerId:blue.id});
+  attach(f,m,presets.Dogfight);
+  Object.assign(f,{fuel:220,arrested:true,deckHold:true});
+  formation.update(f,m,dt,silent,silent);
+  assert.ok(f.catReady);
+  assert.equal(f.fuel,220);
+  assert.deepEqual([m.loadout.missiles,m.loadout.bombs],[0,0]);
+  assert.match(m.text,/No resupply/);
+  f.step(1/120,{},false);
+  assert.ok(f.tow);
+});
+
 test('four confirmed launches exhaust a life, rejected launches cost nothing',()=>{
   const {game,blue,red,send}=setup();
   const launch=()=>game.fire(blue.id,red.id,blue.life);

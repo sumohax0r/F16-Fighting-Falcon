@@ -37,7 +37,7 @@ function copyLot(group,part,material){
   return [start,group.xyz.length];
 }
 
-function build(parent,hits,mat){
+function build(parent,hits,mat,shellOnly){
   const batches=new Map(),meshes=[];
   for(const {b,fall} of hits){
     const material=b.facade??mat;
@@ -47,6 +47,7 @@ function build(parent,hits,mat){
       if(!part.geometry||!part.saved?.length)continue;
       const [start,end]=copyLot(group,part,material);
       group.lots.push({b,fall,start,end});
+      if(shellOnly)break;
     }
   }
   for(const {xyz,paint,panel,index,lots,material} of batches.values()){
@@ -64,7 +65,7 @@ function build(parent,hits,mat){
   return meshes;
 }
 
-export function collapse(parent,targets,mat){
+export function collapse(parent,targets,mat,shellOnly=false){
   const hits=targets.filter(t=>t.fall);
   if(!hits.length)return;
   const duration=Math.max(...hits.map(({fall:f})=>f.delay+f.span));
@@ -81,7 +82,7 @@ export function collapse(parent,targets,mat){
     if(age<0||age>=duration){release();return}
     if(age===last)return;
     last=age;
-    pieces??=build(parent,hits,mat);
+    pieces??=build(parent,hits,mat,shellOnly);
     for(const {mesh,lots,rest} of pieces){
       const attr=mesh.geometry.attributes.position,a=attr.array;
       for(const {b,fall,start,end} of lots){

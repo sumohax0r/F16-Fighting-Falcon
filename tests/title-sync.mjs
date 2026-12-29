@@ -6,7 +6,10 @@ import {fingerprint,inputs,stale,verifyFrame} from '../tools/title.mjs';
 test('build and release preparation keep the three first-frame exports synchronized',()=>{
   const files=inputs();
   for(const source of ['portrait.js','visuals.js','airframe.js','payload.js','terrain.js',
-    'fjord.bin','granite.png','atmosphere.js','cloud-worker.js','cloud-noise.js']){
+    'fjord.bin','granite.png','atmosphere.js','cloud-worker.js','cloud-noise.js',
+    'forest-palette.js','regional-material.js','scree.js','roadside.js','city-terraces.js',
+    'scenery/v1/regions.webp','scenery/v1/regions-small.webp',
+    'scenery/forest-maps.js','scenery/v1/alder/0-0-0.webp','scenery/v1/glacier/2-3-3.webp']){
     assert.ok(files.has('dist/'+source),source+' must participate in the title fingerprint');
   }
   const reason=stale(files);

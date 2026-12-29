@@ -153,3 +153,9 @@ For the [exhaust comparison](http://127.0.0.1:8442/tests/scenes.html?profile=1&w
 | 10.80× | 9.57 | 9.04 | 9.72 |
 
 At 1780 × 1001 Balanced, full resolution, the runs averaged 56.37 and 60.00 FPS. The first run had 147 GPU samples over 16.67 ms across all four rates. The second had none. The small differences between rates changed direction between runs. These timings preceded the final nozzle aperture adjustment. The physical 240 Hz motion and Windows GPU timings still need a device check.
+
+## Matched scenery flights
+
+Run `python3 tests/renderer/serve.py` and open [scenery flights](http://127.0.0.1:8442/tests/renderer/scenery.html) in one visible tab. Keep the viewport and display scale fixed. The page uses the game's flight renderer at Ultra. Each of the five routes has 96 warm-up frames followed by 180 measured frames. Use `?reverse` for the return run or `?scene=glacier&clean` for one unobstructed capture. Scene IDs are `glacier`, `alder`, `ridge`, `farms` and `bend`.
+
+Compare the same harness against each release's dist directory. Set a 1920 × 1080 CSS viewport and device pixel ratio 1 for the review workload. Shader compilation, menu and startup costs are excluded. The renderer uses standard temporal cloud interleaving. Head shake, motion blur, dynamic resolution changes and HUD overlays are disabled. The flight poses are scripted to keep input, weather and frame order identical. The WebGL timer is optional. Check `window.sceneryResults` for raw animation-frame intervals, GPU timer samples, drawing-buffer width and texture residency.

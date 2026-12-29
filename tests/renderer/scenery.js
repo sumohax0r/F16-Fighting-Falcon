@@ -1,0 +1,91 @@
+// Fixed renderer workload. Serve next to the version of dist being compared.
+// Close other renderers and keep the tab visible at the same viewport size.
+import {makeGraphics} from '../../dist/visuals.js';
+import {Flight} from '../../dist/flight.js';
+import {ground} from '../../dist/terrain.js';
+import {weather,blendWeather} from '../../dist/atmosphere.js';
+import {sortie} from '../../dist/missions.js';
+import {attach,configure} from '../../dist/payload.js';
+import {setTier} from '../../dist/fidelity.js';
+
+const scenes=[
+  {id:'glacier',pos:[14540,390,2183],hdg:-25,pitch:-4,speed:169,throttle:0.53,y:0.21,x:0.14,range:1.68},
+  {id:'alder',pos:[-33150,990,-28280],hdg:39,pitch:-3,speed:203,throttle:0.58,y:0.31,x:-0.04,range:1.82},
+  {id:'ridge',pos:[27460,2620,-15356],hdg:136,pitch:0,speed:175,throttle:0.55,y:0.075,x:0,range:1.7,turn:true},
+  {id:'farms',pos:[-30400,1280,-30300],hdg:165,pitch:0,speed:194,throttle:0.55,y:0.42,x:-0.12,range:1.74},
+  {id:'bend',pos:[14244,244,-325],hdg:9,pitch:0,speed:172,throttle:0.55,x:0.1,y:0.092,range:1.7,view:0}
+];
+const canvas=document.querySelector('canvas');
+const settings={quality:2,fidelity:4,stats:false,nativeResolution:true,adaptiveScenery:false,
+  adaptiveClouds:true,shake:false,weather:0,motionBlur:0};
+const g=await makeGraphics(canvas,settings),gl=canvas.getContext('webgl2');
+// Keep interleaving in the flight render path. Do not feed timing into
+// resolution scaling, otherwise different builds can draw fewer pixels.
+const run=async (scene,N=180,H=96,tier=4)=>{
+ const {x=0,y=0,range=1.7,weather:wid=0,turn=false,view=4}=scene;
+ const {id}=scene;
+ setTier(settings,tier);settings.weather=wid;g.resize(1,innerWidth,innerHeight);
+ const f=new Flight({...scene,skinSeed:183},ground,()=>{}),m=sortie(0),w=weather(wid);
+ m.weather=wid;attach(f,m,configure());blendWeather(w,wid,15,f,g.noise);
+ const input={orbitX:x,orbitY:y,range,benchmark:true};
+ const ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
+ const q=[],gpu=[],ms=[],dt=1/60,raf=()=>new Promise(requestAnimationFrame);
+ const start=f.pos.clone(),att=f.rot.clone();
+ // Hold the start point during warmup. Poses advance by fixed steps even on a slow device.
+ function draw(step){
+    f.time=12+step*dt;
+    step=Math.max(0,step);
+    f.pos.copy(start).addScaledVector(f.forward,f.speed*(step-90)*dt);
+    if(turn){
+      f.rot.copy(att);
+      const yaw=.10*Math.sin((step-90)*.013),roll=.36*Math.sin((step-90)*.018);
+      f.rot.multiply(att.clone().set(0,Math.sin(yaw*.5),0,Math.cos(yaw*.5))).multiply(att.clone().set(0,0,Math.sin(roll*.5),Math.cos(roll*.5)));
+      f.pos.y+=.59*(step-90);
+    }
+    f.sync();
+    g.draw(f,m,input,dt,view,w,0);
+ }
+ function drain(){
+   const disjoint=gl.getParameter(ext.GPU_DISJOINT_EXT);
+   while(q.length&&(disjoint||gl.getQueryParameter(q[0],gl.QUERY_RESULT_AVAILABLE))){
+     const t=q.shift();
+     if(!disjoint)gpu.push(gl.getQueryParameter(t,gl.QUERY_RESULT)/1e6);
+     gl.deleteQuery(t);
+   }
+ }
+ for(let i=0;i<H;i++){await raf();draw(i-H)}
+ let previous=await raf();
+ for(let i=1;i<=N;i++){
+    if(ext){
+      drain();
+      const t=gl.createQuery();q.push(t);gl.beginQuery(ext.TIME_ELAPSED_EXT,t);
+    }
+    draw(i);
+    if(ext)gl.endQuery(ext.TIME_ELAPSED_EXT);
+    const now=await raf();ms.push(now-previous);previous=now;
+ }
+ for(let i=0;i<50&&q.length;i++){await raf();drain()}
+ const pct=(arr,p)=>arr.length?[...arr].sort((a,b)=>a-b)[Math.ceil(p*arr.length)-1]:null;
+ const stats={id,fps:N*1e3/ms.reduce((sum,t)=>sum+t,0),p95:pct(ms,.95),gpu:pct(gpu,.5),gpu95:pct(gpu,.95),timers:gpu.length,gl:gl.getError(),lost:gl.isContextLost(),width:g.sceneryWidth,dims:[gl.drawingBufferWidth,gl.drawingBufferHeight],unscaled:g.unscaled,stream:g.sceneryStats?.()};
+ return {stats,gpu,ms};
+};
+
+const params=new URLSearchParams(location.search),target=params.get('scene');
+const selected=scenes.filter(s=>!target||s.id===target);
+const output=document.querySelector('#result');
+if(!selected.length)throw Error('Unknown scene');
+if(params.has('reverse'))selected.reverse();
+output.textContent='';
+const results=[];
+for(const scene of selected){
+  const data=await run(scene);
+  if(data.stats.gl||data.stats.lost||!data.stats.unscaled)throw Error('Invalid render at '+scene.id);
+  results.push(data);
+}
+window.sceneryResults=results;
+console.table(results.map(row=>row.stats));
+if(!params.has('clean')){
+  output.textContent='Scene        FPS    p95 ms    GPU ms\n'+results.map(({stats:s})=>
+    s.id.padEnd(10)+s.fps.toFixed(1).padStart(6)+s.p95.toFixed(1).padStart(10)+
+    (s.gpu?.toFixed(2)??'n/a').padStart(10)).join('\n');
+}

@@ -1,5 +1,6 @@
 import * as T from './three.module.js';
 import {parkingReference,simplify} from './parking.js';
+import {formationJet,retract} from './formation-jet.js';
 
 // Nine other pilots plus 25 interceptors. Reuse the same batches
 // across matches, even if the entire formation shares a detail level.
@@ -26,13 +27,6 @@ function airframe(jet){
   return model;
 }
 
-function retract(model){
-  model.traverse(o=>{
-    if(/^(landing gear wells|nose well door|nose gear|main gear |gear door )/.test(o.name))o.visible=false;
-    if(o.name.startsWith('flaperon '))o.quaternion.identity();
-  });
-}
-
 function build(scene,jet){
   const model=airframe(jet);
   const paint=new T.MeshStandardMaterial({vertexColors:true,roughness:.49,metalness:.22,side:T.DoubleSide});
@@ -52,20 +46,33 @@ function build(scene,jet){
   const heat=batch(scene,'Remote afterburners',flame,new T.MeshBasicMaterial({
     vertexColors:true,transparent:true,depthWrite:false,blending:T.AdditiveBlending
   }));
-  const all=[close,far,gear,heat],fine=[];
-  // Preserve the original nozzle petals, control surface gaps, missile
-  // fins and gear linkages for close passes without refining the whole room.
+  const all=[close,far,gear,heat],fine=[],passes=[];
+  // Only the nearest aircraft gets the painted airframe and cockpit.
+  // Other members of a tight formation keep the single-draw silhouette.
   function interceptor(down){
     const i=Number(down);
     if(!fine[i]){
-      const copy=airframe(jet);
-      if(!down)retract(copy);
-      fine[i]=batch(scene,down?'Interceptor · gear down':'Interceptor',simplify(copy,.05),paint);
-      all.push(fine[i]);
+      const title=down?'Interceptor · gear down':'Interceptor';
+      fine[i]=formationJet(jet).map(({name,geometry,material,renderOrder})=>{
+        const mesh=batch(scene,name==='hardware'?title:title+' · '+name,geometry[i],material);
+        mesh.renderOrder=renderOrder??0;
+        all.push(mesh);
+        return mesh;
+      });
     }
     return fine[i];
   }
-  return {close,far,gear,heat,all,interceptor};
+  function passing(down){
+    const i=Number(down);
+    if(!passes[i]){
+      const copy=airframe(jet);
+      if(!down)retract(copy);
+      passes[i]=batch(scene,down?'Formation · gear down':'Formation',simplify(copy,.05),paint);
+      all.push(passes[i]);
+    }
+    return passes[i];
+  }
+  return {close,far,gear,heat,all,interceptor,passing};
 }
 
 // Split the existing distant shell once at the wing roots and aft bulkhead.
@@ -119,12 +126,19 @@ function breakup(scene,fleet){
 export function createTrafficLayer(scene,jet){
   const pos=new T.Vector3(),rot=new T.Quaternion(),scale=new T.Vector3(),matrix=new T.Matrix4();
   const blue=new T.Color(.82,.92,1),red=new T.Color(1,.85,.78);
+  const visible=new Array(capacity),ranges=new Float64Array(capacity);
+  const nearest=new Int8Array(4);
+  function pose(mesh,color){
+    mesh.setColorAt(mesh.count,color);
+    mesh.setMatrixAt(mesh.count++,matrix);
+  }
   let fleet,frustum,bounds,sight;
   return (f,m,dt,camera)=>{
     if(fleet)for(const mesh of fleet.all){mesh.count=0;mesh.visible=false}
     const actors=m?.networkFrame?.actors;
     if(!actors?.length||m.playerId==null)return;
-    let count=0,prepared=false,spread=0,fine=0;
+    let count=0,prepared=false,spread=0;
+    nearest.fill(-1);
     // sample() already interpolates the shortest rotation and snaps across
     // life changes. No additional smoothing or per-pilot history is needed.
     for(const actor of actors){
@@ -165,14 +179,34 @@ export function createTrafficLayer(scene,jet){
         const along=scale.subVectors(pos,f.pos).dot(sight);
         if(along<0||scale.addScaledVector(sight,-along).lengthSq()>(15+spread*along)**2)continue;
       }
-      if(count++>=capacity)break;
+      if(count>=capacity)break;
+      visible[count]=actor;
+      ranges[count]=distance;
+      // Select after both view tests. Network order must not steal detail
+      // from a close pass, even with all 34 other aircraft in view.
+      if(distance<(actor.npc?125:64)**2){
+        let j=nearest.length;
+        while(j>0&&(nearest[j-1]<0||distance<ranges[nearest[j-1]])){
+          if(j<nearest.length)nearest[j]=nearest[j-1];
+          j--;
+        }
+        if(j<nearest.length)nearest[j]=count;
+      }
+      count++;
+    }
+    for(let i=0;i<count;i++){
+      const actor=visible[i],distance=ranges[i],down=actor.gear>.5;
+      visible[i]=null;
       fleet??=build(scene,jet);
-      const mesh=actor.npc&&distance<125**2&&fine++<4?fleet.interceptor(actor.gear>.5):
-        distance>620**2?fleet.far:actor.gear>.5?fleet.gear:fleet.close;
       rot.fromArray(actor.rot).normalize();
-      matrix.compose(pos,rot,scale.setScalar(1));
-      mesh.setColorAt(mesh.count,actor.team==='red'?red:blue);
-      mesh.setMatrixAt(mesh.count++,matrix);
+      matrix.compose(pos.fromArray(actor.pos),rot,scale.setScalar(1));
+      const color=actor.team==='red'?red:blue;
+      if(i===nearest[0]&&distance<96**2){
+        for(const mesh of fleet.interceptor(down))pose(mesh,color);
+      }else{
+        const mesh=nearest.includes(i)?fleet.passing(down):distance>620**2?fleet.far:down?fleet.gear:fleet.close;
+        pose(mesh,color);
+      }
       if(actor.burner>.04&&distance<2600**2){
         const b=actor.burner;
         pos.set(0,-.055,6.365).applyMatrix4(matrix);

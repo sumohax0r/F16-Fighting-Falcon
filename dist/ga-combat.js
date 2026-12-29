@@ -8,7 +8,7 @@ const weapons=new Map([
   ['missile','missile'],['missileLite','missile_lite'],['missileHeavy','missile_heavy'],['rocketPod','rocket_pod'],
   ['missileSprint','missile_sprint'],['missileCruise','missile_cruise'],
   ['bombLaser','bomb_laser'],['bombLaserHeavy','bomb_laser_heavy'],
-  ['bomb','bomb'],['bombLite','bomb_lite'],['bombGlide','bomb_glide'],['bombHeavy','bomb_heavy'],['bombXL','bomb_xl']
+  ['bomb','bomb'],['bombLite','bomb_lite'],['bombGlide','bomb_glide'],['bombHeavy','bomb_heavy'],['bombXL','bomb_xl'],['bombNova','bomb_nova']
 ]);
 const targets=new Map();
 for(const [label,kinds] of Object.entries({

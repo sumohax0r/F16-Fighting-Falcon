@@ -1,9 +1,18 @@
-import {weaponCapacity} from './payload.js';
+import {advanceStore,remaining,weaponCapacity,weaponRail} from './payload.js';
 
 // Store the deadline on the installed kit. It survives Continue flight
 // and pauses with simulation time. A rejected shot never starts the timer.
 export function spendWeapon(kit,key,time){
+  if(kit.selectedStore||kit.tipLeft!=null){
+    const rail=weaponRail(kit,key==='missiles');
+    if(kit.tipLeft==null){
+      // Read all three before switching to per-station accounting.
+      Object.assign(kit,{tipLeft:remaining(kit,'tip'),outerLeft:remaining(kit,'outer'),innerLeft:remaining(kit,'inner')});
+    }
+    kit[rail+'Left']--;
+  }
   kit[key]--;
+  advanceStore(kit);
   kit.reloadAt=time+5;
 }
 const wait=(f,kit)=>Math.max(0,Math.ceil((kit.reloadAt||0)-f.time-1e-6));
@@ -24,7 +33,11 @@ export function reloadWeapons(f,m,play,toast){
   // Leave shots and all flying projectiles intact. Shot numbers also
   // identify rounds across replay frames and drive the cockpit animation.
   Object.assign(kit,capacity);
+  if(kit.tipLeft!=null){
+    delete kit.tipLeft;delete kit.outerLeft;delete kit.innerLeft;
+  }
   if(f.losses)kit.rackLosses=f.losses;
+  advanceStore(kit);
   kit.reloadAt=0;
   play('select');toast('Weapons reloaded',1.5);
   return true;

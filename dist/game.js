@@ -18,13 +18,16 @@ import {flightRadio} from './flight-radio.js';
 import {portrait,titleShot,previewMission,drawTitleFrame} from './portrait.js';
 import {flightReview} from './review.js';
 import {controls} from './inputs.js';
+import {openingHints,clearForHints,hintStrip,taskKey} from './control-guide.js';
 import {standardPad} from './pad-menu.js';
 import {createFormation} from './formation.js';
 import {createWeaponCamera} from './weapon-camera.js';
 import {weaponAssist} from './weapon-assist.js';
 import {reloadWeapons,showReload} from './reload.js';
-import {attach,jettison,weaponCode,presets} from './payload.js';
+import {missionWeapon,cycleMissionWeapon} from './mission-stores.js';
+import {attach,catalog,jettison,weaponCode,presets} from './payload.js';
 import {startTankers,serviceStep} from './tankers.js';
+import {deckCue} from './service.js';
 import {selectTanker,toggleFuelRoute,sampleFuel} from './fuel-guide.js';
 import {mobileQuality} from './mobile-quality.js';
 import {deviceProfile} from './profile.js';
@@ -77,8 +80,22 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(name==='alert'&&m?.storyFlight&&missileTarget(m,f))return;
     if(!impactAudio.capture(name,index,side))sound.play(name,index,side);
   };
-  const toast=(text,seconds=2)=>{
-    $('notice').textContent=text;notification=f.time+seconds;
+  const toast=(text,seconds=2,stores)=>{
+    const notice=$('notice');
+    notice.textContent=text;notification=f.time+seconds;
+    // Only build the strip when the selection changes. Other alerts
+    // replace it immediately, including on the same simulation tick.
+    if(!Array.isArray(stores)||stores.length<2||touch||m.refueling)return;
+    const strip=document.createElement('div');
+    strip.className='weaponOptions';
+    const selected=m.loadout.selectedStore;
+    for(const id of m.id?stores:[...stores,null]){
+      const chip=document.createElement('span');
+      chip.textContent=id?catalog[id].code:m.sandbox?'Auto':'Safe';
+      if(id===selected)chip.setAttribute('aria-current','true');
+      strip.append(chip);
+    }
+    notice.prepend(strip);
   };
   function change(v){
     if(f?.crashed||watch.active)return;
@@ -89,7 +106,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   function gear(){
     if(f.crashed||m.strike?.optics)return;
     if(f.grounded||f.settling)return toast('Weight on wheels');
-    f.toggleGear();flights.gear(f.gearTarget);toast(f.gearTarget?'Gear down':'Gear up',1.5)
+    f.toggleGear();flights.gear(f.gearTarget);f.gearNoticeUntil=f.time+3;
   }
   const fuelButton=$('fuelReadout');
   function navigate(){
@@ -107,17 +124,17 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       else toast(f.grounded?'Drop tanks once airborne':'No external tanks');
     },
     reload(){if(run&&!watch.active&&reloadWeapons(f,m,play,toast))flights.resupply('manual')},
-    switchTarget(){if(run&&!watch.active&&m.sandbox)m.switchTarget=true},
+    switchTarget(){if(run&&!watch.active&&(m.sandbox||m.airTracks?.length>1))m.switchTarget=true},
     sensor(){if(run&&!f.crashed&&!watch.active)toggleStrikeView(m)},
     weapon(){
       if(!run||f.crashed||m.online&&!m.battle||watch.active)return;
-      if(toggleStrikeView(m))return;
+      if(toggleStrikeView(m)||cycleMissionWeapon(m,play,toast))return;
       if(m.id===0)m.chooseWeapon=true;
       else toast('Mission equipment assigned',1.2);
     },
     action(){if((m.button||m.freeAim||m.chooseWeapon||m.battle)&&!f.crashed&&!watch.active)m.action=true},hud(){hide=!hide;ui()},throttle(n){
       if(m.refueling)m.refueling.powerChange=true;
-      f.lever=clamp(f.lever+n);
+      if(!f.deckParked&&!f.arrest&&!f.tow)f.lever=clamp(f.lever+n);
     },pause:pauseMenu,showMap},settings);
   let resizeGeneration=0;
   function resize(){
@@ -171,23 +188,28 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(event.persisted)flights.flush();
     else endFlight('pagehide');
   });
+  const coach=$('coach'),flightbar=document.querySelector('.flightbar');
+  let coachedPad,coachedTilt;
+  function instruction(node,key,label){
+    const cap=node.firstElementChild,text=node.lastElementChild;
+    if(cap.hidden!==!key)cap.hidden=!key;
+    if(cap.textContent!==key)cap.textContent=key;
+    if(text.textContent!==label)text.textContent=label;
+  }
   function ui(){
     $('task').hidden=hide||!m.id&&!m.sandbox;
     $('taskName').textContent=net?.room?.title||missions[m.id].name;
-    document.querySelector('.flightbar').style.opacity=hide?0:1;
-    $('coach').textContent='';
-    if(!hide&&settings.hints&&!touch){
-      const help=m.id===1||!m.id&&locations[settings.location]?.start.grounded?[['Shift','Afterburner'],[settings.invert?'↓':'↑','Climb'],['G','Gear'],['Ctrl','Level']]:
-        m.id===4?[['↑ ↓','Pitch'],['A D','Rudder'],['W S','Throttle'],['B','Brakes']]:
-        [['↑ ↓','Pitch'],['← →','Bank'],['W S','Throttle'],['Shift','Afterburner'],['C','View']];
-      $('coach').innerHTML=help.map(([key,desc])=>'<span><kbd>'+(settings.bindings?.[key]??key)+'</kbd>'+desc+'</span>').join('');
-    }
+    flightbar.hidden=hide;
+    fuelButton.setAttribute('aria-keyshortcuts',settings.bindings?.N??'N');
+    coach.hidden=true;
+    coachedPad=undefined;
   }
   const tape=recorder(),reel=highlights(tape);
   const review=flightReview(tape,graphics,sound);
   const silent=()=>sound.update(.02,{paused:true});
   const radio=flightRadio(sound);
   function disarmSeat(){
+    f?.interruptLaunch();
     resetEject(m);
     $('ejectHold').hidden=true;
   }
@@ -218,6 +240,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
         watch.reset();
       }
       input.set(!open&&run);
+      if(!open&&run)ui();
     }
     if(net.room.paused){
       m.action=m.switchTarget=m.chooseWeapon=false;
@@ -242,17 +265,20 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     const arming=$('ejectHold');
     arming.hidden=!m.ejectProgress||f.crashed;
     if(!arming.hidden){
-      const label=u.ejectKey==='Eject'?'Keep holding Eject':'Hold '+(u.ejectKey||'E')+' to eject';
-      if(arming.firstElementChild.textContent!==label)arming.firstElementChild.textContent=label;
+      instruction(arming.firstElementChild,u.ejectKey||'E','Hold to eject');
       arming.lastElementChild.value=m.ejectProgress;
     }
-    const guide=!hide&&!f.crashed&&!watch.active&&(f.tow||f.canTow);
+    const guide=!hide&&!f.crashed&&!watch.active&&!m.ejectProgress&&!m.button&&!m.strike?.optics&&
+      deckCue(f,m,u,touch,towHoldSeconds);
     if(deckGuide.hidden!==!guide)deckGuide.hidden=!guide;
     if(guide){
-      const key=u.gamepad?'LT':touch?'Brake':'B';
-      const label=f.tow?'Aligning with catapult':'Hold '+key+' to line up · '+towHoldSeconds+' s';
-      if(deckGuide.firstElementChild.textContent!==label)deckGuide.firstElementChild.textContent=label;
-      deckGuide.lastElementChild.value=f.tow?f.tow.elapsed/f.tow.duration:f.towHold/towHoldSeconds;
+      instruction(deckGuide.firstElementChild,guide.key||'',guide.label);
+      const bar=deckGuide.lastElementChild;
+      if(bar.hidden!==(guide.progress==null))bar.hidden=guide.progress==null;
+      if(!bar.hidden){
+        if(bar.getAttribute('aria-label')!==guide.label)bar.setAttribute('aria-label',guide.label);
+        bar.value=guide.progress;
+      }
     }
     if(f.crashed||watch.active){
       c.clearRect(0,0,innerWidth,innerHeight);
@@ -260,6 +286,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       return;
     }
     if(touch)input.sync?.(f);
+    u.gearKey=settings.bindings?.G||'G';
     drawHud(c,innerWidth,innerHeight,f,m,graphics.camera,w,view,orbit,u,hide,flash,touch,settings.readability);
     const trigger=$('trigger');
     trigger.hidden=!m.button||hide&&!touch;
@@ -284,7 +311,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       orders.lastElementChild.dataset.speaker=call?call[1]+' · ':'';
     }
     const kit=f.loadout;
-    $('flightKit').hidden=hide||!kit||view===1&&!touch&&!optics&&!m.battle;
+    $('flightKit').hidden=hide||!kit;
     if(kit){
       const bindings=settings.bindings;
       const drop=$('dropTanks'),fuel=sampleFuel(f,m,touch,toast,bindings?.N);
@@ -298,24 +325,26 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
         fuelButton.classList.toggle('critical',fuel.level===2);
         const hint=fuelButton.lastElementChild;
         hint.hidden=!fuel.level&&!fuel.mark&&!fuel.flyable;
-        if(!hint.hidden)hint.textContent=(touch?'':(bindings?.N??'N')+'  ·  ')+fuel.hint;
+        if(!hint.hidden)instruction(hint,touch?'':bindings?.N??'N',fuel.hint);
         if(!drop.hidden){
           const label='Drop tanks'+(touch?'':'  −'+fuel.tanks+' kg');
           if(drop.lastElementChild.textContent!==label)drop.lastElementChild.textContent=label;
           drop.title='Drop '+fuel.tanks+' kg of external fuel';
         }
       }
-      $('weapon').hidden=!optics&&!m.battle&&(m.online||m.id!==0||!(kit.missiles||kit.bombs||m.freeAim));
+      const activeStore=missionWeapon(m);
+      $('weapon').hidden=!activeStore&&!optics&&!m.battle&&(m.online||m.id!==0||!(kit.missiles||kit.bombs||m.freeAim));
       shortcut(0,u.gamepad?'D-pad ←':optics?'X':bindings?.Q??'Q');
       shortcut(1,u.gamepad?'R3':net?'Y':'T');
       shortcut(2,u.gamepad?'D-pad →':bindings?.R??'R');
       shortcut(3,u.gamepad?'L3':bindings?.J??'J');
-      const selected=m.battle?({air:'Dogfight',bomb:'Base · Bomb',missile:'Base · MSL'}[m.baseMode]||'Dogfight'):optics?(m.strike.pilotView?'Sensor':'Pilot view'):m.freeAim?weaponCode(kit,m.air):'Weapon';
+      const selected=m.battle?({air:'Dogfight',bomb:'Base · Bomb',missile:'Base · MSL'}[m.baseMode]||'Dogfight'):optics?(m.strike.pilotView?'Sensor':'Pilot view'):m.freeAim||m.sandbox&&kit.selectedStore?weaponCode(kit,m.air):activeStore||'Weapon';
       const labelNode=$('weapon').lastElementChild;
       if(labelNode.textContent!==selected)labelNode.textContent=selected;
-      $('nextTarget').hidden=!!m.battle&&m.baseMode!=='air'||!(m.sandbox&&(m.online||m.freeAim||m.enemies&&m.targets));
+      $('nextTarget').hidden=!!m.battle&&m.baseMode!=='air'||!(m.airTracks?.length>1||m.sandbox&&(m.online||m.freeAim||m.enemies&&m.targets));
       showReload($('reload'),f,m);
     }
+    const tilt=touch&&$('stick').hidden;
     if(m.id||m.sandbox){
       if(m.online&&m.scores){
         for(const team of ['red','blue']){
@@ -337,17 +366,18 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
         if($('exposure').textContent!==line)$('exposure').textContent=line;
         $('exposure').classList.toggle('hot',m.exposure>.01);
       }
-      let instruction=m.text;
-      if(m.id===1&&settings.hints){
-        const key=u.gamepad?[f.ias>140?'Pull back':'RT','B',null,'A'][m.stage]:
-          [f.ias>140?(touch?'Stick':settings.invert?'↓':'↑'):touch?'A/B':'Shift',touch?'Gear':settings.bindings?.G??'G',null,touch?'Level':'Ctrl'][m.stage];
-        if(key)instruction=key+'  ·  '+instruction;
-      }
-      if($('taskText').textContent!==instruction)$('taskText').textContent=instruction;
+      instruction($('taskText'),taskKey(settings,u.gamepad,m,f,tilt),m.text);
       $('progress').firstElementChild.style.width=clamp(m.ratio)*100+'%';
     }
     if(notification<=f.time && $('notice').textContent)$('notice').textContent='';
-    $('coach').hidden=optics||f.time>11||hide||view===1||u.gamepad||!orders.hidden||!!m.button;
+    const blocked=!run||menuOpen||hide||!!m.refueling||!settings.hints||!orders.hidden||!deckGuide.hidden||
+      touch&&!$('task').hidden||!clearForHints(f,m,u,view);
+    if(!blocked&&(coachedPad!==!!u.gamepad||coachedTilt!==tilt)){
+      coachedPad=!!u.gamepad;coachedTilt=tilt;
+      coach.innerHTML=hintStrip(openingHints(settings,coachedPad,m,locations[settings.location],tilt));
+    }
+    const hidden=!!blocked||!coach.firstElementChild;
+    if(coach.hidden!==hidden)coach.hidden=hidden;
   }
   function start(id,session=null,respawn=false,storyFlags=null){
     sound.stopSpeech();
@@ -361,6 +391,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     graphics.resize(sizing.scale);
     f=new Flight(net?net.spawn():id?missions[id].start:locations[settings.location||0].start,ground,play);
     m=sortie(id,net?{}:id?{...settings,storyFlags}:settings);m.weather=net?0:settings.weather;
+    if(!net&&m.sandbox)sound.prepareRadio(0);
     if(net)Object.assign(m,{online:true,sandbox:true,enemies:true,air:true,heard:true,playerId:net.id});
     attach(f,m,net?presets.Dogfight:settings.loadout);
     const practice=!net&&!id&&locations[settings.location]?.tanker;
@@ -374,23 +405,18 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(!respawn){view=settings.view;hide=false}
     w=weather(m.weather);blendWeather(w,m.weather,15,f,graphics.noise);flash=thunderAt=0;nextFlash=5+Math.random()*4;
     notification=0;
-    const gamepad=!!standardPad();
-    if(practice)toast('Atlas 1 · Hold '+(touch?'Brake':gamepad?'LT':settings.bindings?.B??'B')+' to slow to '+Math.round(m.tankers[0].ias)+' KT, then release',6);
-    if(!id&&f.grounded)toast(gamepad?'Hold RT · Pull back at 145 kt · B for gear':touch?'Hold A/B · Stick '+(settings.invert?'down':'up')+' at 145 kt':'Hold Shift to accelerate · '+(settings.invert?'↓':'↑')+' to climb at 145 kt',8);
-    if(net&&respawn&&f.grounded)toast((f.surface==='carrier'?'Carrier deck':'Runway 36')+'  ·  Afterburner to launch, then raise gear',7);
-    if(net&&!respawn&&net.room?.mode==='teams')toast(gamepad?'D-pad ← changes weapon · R3 changes air target':touch?'Weapon cycles dogfight, bombs and base missiles':'Q selects air or base weapons  ·  Y changes air target',6);
-    else if(net&&!respawn&&['dogfight','hill'].includes(net.room?.mode))toast('4 missiles  ·  Empty racks reload in 12 s',5);
-    else if(net&&!respawn)toast(touch?'4 missiles  ·  Land and stop for 5 s to rearm':'4 missiles  ·  T to chat  ·  Y to switch  ·  Space to fire',5);
-    if(!net&&!id&&settings.location===9)toast('Hold afterburner to launch  ·  Pull up off the bow',7);
+    // The flight controls already show the live weapon, target, chat and
+    // trigger bindings. Keep mode-specific resupply information separate.
+    if(net&&!respawn&&['dogfight','hill'].includes(net.room?.mode))toast('4 missiles  ·  Empty racks reload in 12 s',5);
+    else if(net&&!respawn&&net.room?.mode!=='teams')toast('4 missiles  ·  Land and stop for 5 s to rearm',5);
     if(!net&&!id&&settings.location===10)toast('Aim for the wires  ·  Idle throttle on touchdown',7);
     if(!net&&!id&&settings.location===7)toast('After liftoff, climb and turn right to 180°',10);
-    if(!net&&!id&&settings.location===4)toast(touch?'Hold A/B to cross Mach 1':'Hold Shift to cross Mach 1',5);
     beginCombat(f,m);
     tick(f,m,0,play,toast,ground);
     tape.clear();reel.reset();
     if(net)formation.update(f,m,0,play,toast);
     else tape.record(f,m,w,flash,true);
-    staged=!!id;render(0,center);
+    staged=!!id;ui();render(0,{...center,gamepad:!!standardPad()});
     if(respawn)flights.respawn(f,m);
     else if(!id)flights.start(f,m,view,settings.location||0);
     if(!id){play('launch');resume()}
@@ -405,7 +431,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(!cadence.due(now,flightRates[settings.flightLimit])){raf=requestAnimationFrame(frame);return}
     const raw=(now-last)*.001,dt=clamp(raw,.0001,.075);last=now;
     const controls=menuOpen?null:input.poll(m.rescue,dt);if(!run)return;
-    const u=menuOpen?{pitch:0,roll:0,yaw:0,throttle:0,orbitX:0,orbitY:0}:controls;
+    const u=menuOpen?{pitch:0,roll:0,yaw:0,throttle:0,orbitX:0,orbitY:0,deckBlocked:true}:controls;
     if(f.time>.3)frameCost(raw);
     const observer=m.rescue?{pos:m.rescue.pos,time:f.time+f.crashTime}:f;
     blendWeather(w,net?0:settings.weather,dt,observer,graphics.noise);
@@ -414,7 +440,9 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     const steps=Math.ceil(dt*120);
     recordActors(f,m);
     for(let i=0;i<steps&&!f.crashed;i++){
-      f.step(dt/steps,autopilot||(watch.active?weaponAssist(f,u,settings.assist,m):u),settings.assist,w.storm*clamp((4700-f.alt)/1300));
+      const pilot=autopilot||(watch.active?weaponAssist(f,u,settings.assist,m):u);
+      if(pilot!==u&&f.deckParked)pilot.deckBlocked=true;
+      f.step(dt/steps,pilot,settings.assist,w.storm*clamp((4700-f.alt)/1300));
       if(m.tankers)serviceStep(f,m,dt/steps,u,play,toast,net,watch.active);
       if(buzzCity(f))play('glass');
       if(!f.crashed&&!f.grounded)coastalContact(f,m,dt/steps,w.startTime||0);
@@ -447,7 +475,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(m.rescue){
       if(!m.rescue.time){
         input.disableTilt();watch.reset();hide=false;
-        $('flight').querySelector('.flightbar').style.opacity=1;
+        flightbar.hidden=false;
       }
       stepRescue(f,m,u,dt,ground,w);
     }else if(!autopilot)watch.after(f,m,dt);
@@ -531,7 +559,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       graphics.camera.userData.hideGlass=false;
       graphics.draw(f,m,{orbitX,orbitY,range,angle,transform:scene.transform},0,3,w,0);
       c.clearRect(0,0,innerWidth,innerHeight);
-    },map:canvas=>drawMap(canvas,f,m,!net&&settings.weather===3?w.condition||'Variable':''),
+    },map:(canvas,device)=>drawMap(canvas,f,m,!net&&settings.weather===3?w.condition||'Variable':'',device),
     continueFlight(){
       m=sortie(0,settings);f.missionFuel=false;m.loadout=f.loadout;m.heard=true;m.weather=settings.weather;
       startTankers(m,{time:f.time});

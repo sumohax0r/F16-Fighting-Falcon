@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {Scene} from '../dist/three.module.js';
 import {createTerrain,ground} from '../dist/terrain.js';
-import {Flight} from '../dist/flight.js';
-import {carrier,serviceAt} from '../dist/airfields.js';
+import {Flight,towHoldSeconds} from '../dist/flight.js';
+import {carrier,catapults,serviceAt} from '../dist/airfields.js';
 import {attach,capacity,consume,coreFuel,externalFuel,jettison,presets} from '../dist/payload.js';
 import {spendWeapon,reloadWeapons} from '../dist/reload.js';
 import {locations,sortie,tick} from '../dist/missions.js';
-import {serviceFreeFlight} from '../dist/service.js';
+import {serviceFreeFlight,deckCue} from '../dist/service.js';
 
 before(async()=>{
   const original=globalThis.fetch;
@@ -39,11 +39,61 @@ test('the untouched carrier approach lands on a wire with every preset, without 
       if(f.grounded&&!touchdown)touchdown=f.pos.z-carrier.z;
     }
     assert.ok(!f.failure&&f.grounded&&f.speed===0,f.failure);
-    assert.ok(touchdown>100&&touchdown<130);
+    assert.ok(touchdown>carrier.wires[0]&&touchdown<carrier.wires[0]+30);
+    assert.ok(f.arrested&&!f.catReady);
     assert.equal(serviceAt(f),'carrier');
     for(let i=0;i<600;i++)frame(1/120);
     assert.ok(messages.some(text=>text.startsWith('Refueled')));
+    assert.ok(f.catReady);
   }
+});
+
+test('a caught jet refuels once, tows to a rail and waits there for a fresh command',()=>{
+  for(const cmd of [{throttle:1},{burner:1}]){
+    const {f,m,frame,kit,messages}=spawn(10);
+    let sawHook=false,sawCable=false;
+    for(let i=0;i<120*45&&!f.failure&&f.speed;i++){
+      frame(1/120);
+      const cue=deckCue(f,m,{},false,towHoldSeconds);
+      if(!f.grounded&&cue?.label==='Tailhook down')sawHook=true;
+      if(f.arrest&&cue?.label==='Wire caught')sawCable=true;
+    }
+    assert.ok(sawHook&&sawCable&&f.arrested);
+    f.fuel=0;f.dry=true;kit.missiles=kit.bombs=0;
+    const spot=f.pos.clone();
+    for(let i=0;i<4*120;i++)frame(1/120,cmd);
+    assert.ok(!f.catReady&&!f.tow&&f.dry&&f.pos.equals(spot));
+    assert.ok(deckCue(f,m,{},false,towHoldSeconds).progress>=.8);
+    for(let i=0;i<7*120&&!f.catAligned;i++)frame(1/120,cmd);
+    assert.ok(f.catReady&&f.catAligned&&f.grounded&&!f.dry&&!f.failure);
+    assert.ok(catapults.some(p=>f.pos.x===carrier.x+p.x&&f.pos.z===carrier.z+p.z));
+    assert.ok(kit.missiles&&kit.bombs);
+    assert.match(deckCue(f,m,cmd,false,towHoldSeconds).label,/Release/);
+    for(let i=0;i<7*120;i++)frame(1/120,cmd);
+    assert.ok(f.catAligned&&f.speed===0);
+    assert.equal(messages.filter(t=>t.startsWith('Refueled')).length,1);
+    assert.equal(f.engine,0);
+    for(let i=0;i<24;i++)frame(1/120);
+    for(const [gamepad,touch,key] of [[false,false,'W'],[true,false,'D-pad ↑'],[false,true,'+']])
+      assert.equal(deckCue(f,m,{gamepad},touch,towHoldSeconds).key,key);
+    for(let i=0;i<45;i++)frame(1/120,cmd);
+    assert.ok(f.deckParked&&!f.engine&&!f.speed);
+    assert.ok(Math.abs(deckCue(f,m,cmd,false,towHoldSeconds).progress-.5)<.001);
+    for(let i=0;i<45;i++)frame(1/120,cmd);
+    assert.ok(f.catapult&&!f.arrested);
+    for(let i=0;i<7*120;i++)frame(1/120,cmd);
+    assert.ok(!f.failure&&!f.grounded&&f.pos.z<carrier.z-carrier.halfLength);
+  }
+});
+
+test('a mid-mission catch gives fuel and a tow without refilling limited stores',()=>{
+  const {f,m,kit,play,toast}=spawn(9);
+  Object.assign(f,{arrested:true,dry:true,fuel:0,time:30});
+  m.id=21;m.parking=null;kit.bombs=0;
+  serviceFreeFlight(f,m,5,play,toast);
+  assert.ok(!f.dry&&f.catReady);
+  assert.equal(f.fuel,capacity(kit));
+  assert.equal(kit.bombs,0);
 });
 
 test('fully serviced runway and carrier starts retain their takeoff cue and can launch',()=>{
@@ -101,7 +151,7 @@ test('server and mission stocks stay separate, and solo reload still works in th
 test('only landing replenishes tank fuel, and a damaged rack cannot take a replacement',()=>{
   for(const index of [1,9]){
     const {f,m,frame,kit,play,toast}=spawn(index);
-    f.grounded=false;f.time=60;f.throttle=1;f.burner=1;
+    f.grounded=f.deckParked=f.catAligned=false;f.engine=1;f.time=60;f.throttle=1;f.burner=1;
     consume(f,60);frame(0);
     const start=f.fuel,tanks=externalFuel(f);
     assert.ok(tanks>0&&start<coreFuel);

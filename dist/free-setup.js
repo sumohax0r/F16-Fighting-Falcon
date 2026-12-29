@@ -42,5 +42,8 @@ export function departure(settings){
     'Track a fighter with T and press Space once you have a lock.';
   else help=touch?'Tap Weapon to cycle stores. Hold Fire to follow a shot.':
     'Press '+cycle+' to cycle weapons. Hold Space to follow a shot.';
-  return {manifest:manifest(kit),help,missingBombs,missingMissiles};
+  if(enemies&&settings.wingman&&!missingMissiles&&!missingBombs)
+    help=touch?'Tap Fire for each lock. Target switches fighters.':'Press Space for each lock. T switches targets. '+cycle+' cycles weapons.';
+  const caution=kit.inner==='bombNova'?'NOVA  ·  Under 5 km is fatal. Heavy damage to 7 km. Shockwave to 10 km.':'';
+  return {manifest:manifest(kit),help,caution,missingBombs,missingMissiles};
 }

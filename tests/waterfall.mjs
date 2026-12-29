@@ -65,3 +65,34 @@ test('wind changes local exposure reproducibly during replay',()=>{
   update(1,{storm:0});
   assert.equal(waterfallSpray(p),clear);
 });
+
+test('foam and spray share the weather volume within the original draw budget',()=>{
+  const sheets=scene.children.filter(mesh=>mesh.name==='Glacier spillway');
+  const plumes=scene.children.filter(mesh=>mesh.name==='Waterfall spray');
+  assert.equal(sheets.length,stations.length);
+  assert.equal(plumes.length,stations.length);
+  const water=sheets[0].material,air=plumes[0].material;
+  assert.equal(water.uniforms.noise,air.uniforms.noise);
+  assert.ok(water.forceSinglePass);
+  for(const [meshes,material,reads] of [[sheets,water,8],[plumes,air,2]]){
+    assert.ok(meshes.every(mesh=>mesh.material===material));
+    const shader=material.vertexShader+material.fragmentShader;
+    assert.equal(shader.match(/uniform\s+sampler\w+/g)?.length,1);
+    assert.ok((shader.match(/\btexture\w*\s*\(/g)?.length||0)<=reads);
+  }
+});
+
+test('the foam grid follows the wetted margin at both banks',()=>{
+  for(const {geometry} of scene.children.filter(mesh=>mesh.name==='Glacier spillway')){
+    const {bed}=geometry.attributes;
+    let dry=0,margin=0,pool=0;
+    for(let i=0;i<bed.count;i++)if(bed.getW(i)===2){
+      const wet=bed.getZ(i);
+      assert.ok(wet>=0&&wet<=1);
+      if(wet===0)dry++;
+      else if(wet===1)pool++;
+      else margin++;
+    }
+    assert.ok(dry&&margin&&pool,'the foam grid crosses the wetted bank');
+  }
+});

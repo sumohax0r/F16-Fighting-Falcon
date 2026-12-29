@@ -42,7 +42,12 @@ function drive(s,dt,ground){
       p.z-=Math.cos(a.hdg)*speed*dt;
     }else p.z=Math.max(fork[2]+58*i,p.z-speed*dt);
     const blend=Math.min(1,Math.max(0,(p.x-convoyLane-2)/7));
-    const height=z=>convoyDeck(z,ground)*(1-blend)+(ground(p.x,z)+.2)*blend;
+    // At the fork the bank can rise above the last span of the levee.
+    // Use the same surface for tire contact and the wheelbase pitch.
+    const height=z=>{
+      const bank=ground(p.x,z);
+      return Math.max(bank,convoyDeck(z,ground)*(1-blend)+(bank+.2)*blend);
+    };
     p.y=height(p.z)+.02;
     a.pitch=Math.atan2(height(p.z-4)-height(p.z+4),8);
   }

@@ -2,7 +2,8 @@ import {yard,ivory,navy,blue,glass,steel,orange,rubber,deck,red,sides,ball} from
 import {BufferGeometry} from './three.module.js';
 
 function buildFerry(){
-  const {box,rod,post,loft,finish,part,line,number,panel}=yard('Passenger ferry');
+  const shell=yard('Passenger ferry'),close=yard('Boarding and rescue gear');
+  const {box,rod,post,loft,finish,part,line,number,panel}=shell;
   const alloy=0xb7c7ca, teak=0xae774b, seam=0x364853;
   // Continuous pipe runs with shared corner stanchions. Paths use half beam.
   function rail(s,y,path,h=1.04){
@@ -57,6 +58,24 @@ function buildFerry(){
     part(ball,skin,...p(0,1.606,-.03),.123*h,.154*h,.126*h);
     part(ball,hair,...p(0,1.682,.001),.131*h,.104*h,.135*h);
     if(i%2)box(hair,...p(0,1.55,.063),.224,.25,.11,0,a);
+    // Clip the two lobes of a flotation vest together over each coat.
+    // Work in the passenger's own pose so seated and waving groups match.
+    const vest=i%3?0xf67924:0xeeb935;
+    const pad=(c,x,v,z,w,t,d)=>close.box(c,...p(x,v,z),w*h,t*h,d*h,0,a);
+    pad(vest,0,1.206,.145,.376,.417,.063);
+    pad(vest,0,1.417,.11,.348,.094,.124);
+    for(const k of sides){
+      pad(vest,k*.105,1.213,-.147,.165,.434,.084);
+      pad(vest,k*.147,1.408,-.026,.105,.076,.28);
+      pad(ivory,k*.147,1.448,-.064,.088,.014,.076);
+      pad(ivory,k*.107,1.352,-.192,.078,.085,.015);
+    }
+    pad(rubber,0,1.094,0,.394,.043,.39);
+    pad(alloy,0,1.094,-.198,.072,.062,.023);
+    if(i%4===1){
+      pad(navy,0,1.703,-.012,.239,.119,.226);
+      pad(steel,0,1.665,-.15,.219,.028,.115);
+    }
   }
   const hull=[[.12,-30],[2.8,-27],[5.2,-23],[6.5,-18],[7,-11],[7,23],[6.4,28],[5,30]];
   loft(hull,[[-2.5,.73,.88,1,red],[-.14,.95,.95,1,red],[.48,.97,.96,.9,rubber],
@@ -382,29 +401,64 @@ function buildFerry(){
     part(ball,ivory,s*3,13.99,-9.6,.68,.72,.68);
     post(s<0?red:0x209f65,s*5.8,13.597,-10,.17,.28);
   }
-  return finish();
+  const equipment=fittings(shell,close);
+  const model=finish();
+  model.add(equipment,breaches());
+  return model;
 }
 
-// A separate batch preserves the vertex order of the baked cabin lighting.
-function fittings(){
-  const {box,line,post,rod,panel,finish}=yard('Boarding and rescue gear');
-  const yellow=0xf9b637;
+// Keep large shapes and painted identification in the hull batch. Small
+// fittings across all decks drop out together as the camera pulls away.
+function fittings(shell,{box,line,post,rod,panel,finish}){
+  const yellow=0xf9b637,alloy=0xb7c7ca,seam=0x364853;
   // Aft saloon exits face the boarding ramp and the upper bench aisle.
   for(const [y,z] of [[3.8,22.5],[7,13.5]]){
-    box(navy,0,y+1.3,z+.06,2.35,2.6,.1);
-    box(steel,0,y+2.64,z+.14,2.54,.16,.31);
+    shell.box(navy,0,y+1.3,z+.06,2.35,2.6,.1);
+    shell.box(steel,0,y+2.64,z+.14,2.54,.16,.31);
     box(0x277557,0,y+2.76,z+.08,.86,.22,.13);
     for(const s of sides){
       const x=s*.53;
-      box(ivory,x,y+1.22,z+.13,1.02,2.44,.09);
-      box(rubber,x,y+1.72,z+.18,.81,.98,.04);
-      box(glass,x,y+1.72,z+.21,.74,.91,.033);
+      shell.box(ivory,x,y+1.22,z+.13,1.02,2.44,.09);
+      shell.box(rubber,x,y+1.72,z+.18,.81,.98,.04);
+      shell.box(glass,x,y+1.72,z+.21,.74,.91,.033);
       box(0xb7c7ca,x,y+.24,z+.18,.96,.43,.05);
       box(deck,x,y+1.03,z+.23,.86,.086,.12);
       for(const h of [.52,1.98])box(steel,s*1.05,y+h,z+.19,.093,.25,.091);
       box(yellow,s*1.06,y+.017,(z+(y===7?27:29.6))/2,.086,.034,(y===7?27:29.6)-z);
     }
     for(let i=-3;i<=3;i++)box(steel,i*.27,y+.022,z+.51,.19,.044,.64);
+  }
+  // Match the hull number on a dark recognition panel atop the bridge.
+  // Keep the painted strokes flat even where they run diagonally.
+  function paint(draw,c,y,x,z,u,t,w){
+    const a=Math.atan2(u-x,t-z);
+    draw(c,(x+u)*.5,y,(z+t)*.5,w,.022,Math.hypot(u-x,t-z),0,a);
+  }
+  shell.box(ivory,0,13.321,-11.688,4.04,.026,2.914);
+  shell.box(navy,0,13.346,-11.688,3.906,.03,2.788);
+  for(const [x,z,u,t] of [[-1.602,-11.24,-.899,-12.771],[-1.741,-11.24,-.196,-11.24],
+    [-.55,-12.744,-.55,-10.642],[.134,-12.586,1.645,-12.586],[1.488,-12.586,.552,-10.702]])
+    paint(shell.box,ivory,13.37,x,z,u,t,.289);
+  // Raised access trunk between the fans, with hinged deck plates and
+  // a pair of cable runs feeding the wheelhouse from the engine room.
+  shell.box(seam,0,10.257,2.202,1.768,.114,15.09);
+  for(let j=0;j<10;j++){
+    const z=-4.574+1.505*j;
+    shell.box(j%2?steel:0x78878c,0,10.335,z,1.701,.064,1.444);
+    for(const s of sides){
+      box(seam,.478*s,10.371,z-.521,.312,.026,.135);
+      box(alloy,.478*s,10.385,z-.512,.212,.028,.044);
+    }
+  }
+  for(const s of sides){
+    line(alloy,.124,[s*1.121,10.299,-6.56],[s*1.121,10.299,10.37]);
+    line(seam,.093,[s*1.284,10.277,-6.56],[s*1.284,10.277,10.37]);
+    for(let j=0;j<8;j++)box(steel,s*1.17,10.374,-5.578+j*2.184,.488,.075,.145);
+  }
+  // Painted arrows lead back along the unobstructed central aisle.
+  for(const [y,z] of [[3.8,24.43],[3.8,27.29],[7,15.75],[7,19.24],[7,22.73],[7,26.14]]){
+    paint(box,yellow,y+.018,0,z-.65,0,z+.36,.17);
+    for(const s of sides)paint(box,yellow,y+.018,.439*s,z-.055,0,z+.457,.189);
   }
   for(const s of sides){
     // Boarding ramp hinges, hydraulic lifting eyes and striped sill.
@@ -421,7 +475,7 @@ function fittings(){
     // Fire stations with hose reels, nozzle, and supply pipe.
     for(const z of [-18.5,22.5]){
       const k=Math.sign(z),x=2.8*s;
-      box(red,x,5.06,z+k*.12,1.21,1.72,.27);
+      shell.box(red,x,5.06,z+k*.12,1.21,1.72,.27);
       box(0x692520,x,5.06,z+k*.27,1.07,1.55,.055);
       rod(ivory,.44,[x,5.23,z+k*.28],[x,5.23,z+k*.49]);
       rod(red,.39,[x,5.23,z+k*.48],[x,5.23,z+k*.53]);
@@ -439,8 +493,85 @@ function fittings(){
       panel(ivory,rim(i+1,.12,-11.93),rim(i,.12,-11.93),a,b);
       panel(rubber,rim(i,.079,-11.98),rim(i+1,.079,-11.98),b,a,steel);
     }
+
+    // Split the side panes of the bridge with angled gaskets. A narrow
+    // band of reflected sky sits directly below the roof overhang.
+    const pane=(h,t)=>[s*(5.677+.492*h),11.35+1.5*h,-10+t*(.94+.06*h)];
+    for(const t of [-2.25,-1,1,1.95])line(seam,.068,pane(.026,t),pane(.994,t));
+    for(const [t,u] of [[-2.191,-1.065],[-.941,.935],[1.059,1.879]]){
+      const points=[pane(.724,t),pane(.974,t),pane(.974,u),pane(.801,u)];
+      panel(0x425d69,...(s>0?points:points.reverse()),0x142634);
+    }
+    for(const h of [.045,.947])line(alloy,.075,pane(h,-2.28),pane(h,1.973));
+
+    // Lifeboat inspection hatches, release toggles and slung recovery
+    // lines. The reflective flashes follow the taper of each canopy.
+    for(const z of [-4,5]){
+      const x=s*6.26;
+      box(yellow,x,9.263,z+.48,.614,.026,.871);
+      box(seam,x,9.291,z+.464,.46,.031,.293);
+      for(const k of sides){
+        box(ivory,x+k*.27,9.289,z+.83,.112,.078,.192);
+        box(alloy,x+k*.156,9.315,z+.478,.062,.081,.12);
+        for(const t of [-1.28,1.27])
+          line(ivory,.132,[x+k*.674,8.99,z+t],[x+k*.423,9.147,z+t*.758]);
+      }
+      line(rubber,.065,[x-.183,9.367,z+.478],[x+.183,9.367,z+.478]);
+      for(const t of [-2.51,2.51]){
+        const a=[s*5.41,8.79,z+t],b=[x,10.04,z+t];
+        line(steel,.087,a,b);
+        line(rubber,.044,[s*5.26,7.33,z+t],[s*5.26,10.181,z+t]);
+        line(rubber,.044,[s*5.26,10.181,z+t],[x,10.181,z+t]);
+        box(yellow,s*5.32,9.15,z+t,.305,.167,.316);
+      }
+    }
+    for(let j=0;j<7;j++){
+      const x=s*4.76,z=-5.17+1.98*j;
+      for(const k of sides){
+        box(seam,x,11.42,z+k*.52,.259,.059,.176);
+        box(yellow,x,11.458,z+k*.52,.173,.044,.102);
+      }
+      box(red,x,11.428,z,.123,.019,.114);
+    }
+
+    // Paired engine-room ventilators aft of the funnels. Rolled drip
+    // edges shield the slatted intakes from sea spray.
+    const vx=s*2.69;
+    shell.box(seam,vx,10.28,12.64,3.132,.159,1.979);
+    shell.box(steel,vx,10.618,12.64,2.917,.588,1.773);
+    box(navy,vx,10.663,13.539,2.79,.443,.082);
+    for(let j=0;j<4;j++)box(alloy,vx,10.504+j*.108,13.609,2.788,.051,.131,-.417);
+    shell.box(ivory,vx,10.941,12.686,3.066,.105,1.936);
+    for(const k of sides){
+      box(seam,vx+k*.722,11.005,12.68,1.294,.04,1.582);
+      for(let j=-3;j<=3;j++)
+        box(steel,vx+k*.722,11.064,12.68+j*.209,1.216,.047,.198,.36);
+    }
+
+    // Forward mooring hatch and eye splice. Shape the hawser coils as
+    // annular bands so the winding is legible from above.
+    const hx=s*2.933;
+    shell.box(rubber,hx,3.848,-20.48,1.816,.096,1.879);
+    shell.box(steel,hx,3.915,-20.48,1.687,.08,1.764);
+    for(const k of sides)box(alloy,hx+k*.519,3.976,-19.684,.314,.073,.121);
+    const turn=(i,r,h)=>{
+      const a=i*Math.PI/9;
+      return [hx+Math.cos(a)*r,h,-20.537+Math.sin(a)*r];
+    };
+    for(let j=0;j<4;j++){
+      const r=.233+.122*j;
+      for(let i=0;i<18;i++){
+        const a=turn(i,r,4.05),b=turn(i+1,r,4.05);
+        panel(0xc4a575,a,b,turn(i+1,r+.112,4.05),turn(i,r+.112,4.05),0xecce9d);
+        panel(0x95734e,turn(i,r+.112,3.95),turn(i,r+.112,4.05),
+          turn(i+1,r+.112,4.05),turn(i+1,r+.112,3.95),0xbb9866);
+      }
+    }
+    line(0xc7a675,.103,[hx,4.004,-21.185],[s*4.79,3.979,-20.409]);
   }
-  return finish().children[0];
+  const mesh=finish().children[0];
+  mesh.userData.closeFittings=true;
+  return mesh;
 }
 
 // The escort records a hit count, not contact coordinates. Expose successive
@@ -470,11 +601,7 @@ function breaches(){
 
 let template;
 export function ferry(){
-  if(!template){
-    template=buildFerry();
-    template.add(fittings(),breaches());
-  }
-  const model=template.clone(),damage=model.children[2];
+  const model=(template??=buildFerry()).clone(),damage=model.children[2];
   // Draw ranges are per actor. Share the immutable vertex arrays as with
   // the intact hull, even when two ferries occupy different replay slots.
   const source=damage.geometry;

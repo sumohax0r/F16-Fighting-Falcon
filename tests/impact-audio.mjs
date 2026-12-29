@@ -53,11 +53,48 @@ test('a wave that already crossed the aircraft is never replayed on camera retur
   assert.deepEqual(calls,[['cameraImpact',1.2]]);
 });
 
+test('a NOVA front that crosses during the shot leaves only the camera cue',()=>{
+  for(const manual of [false,true]){
+    const {f,m,point,calls,frame}=follow(7350);
+    f.right=new Vector3(1,0,0);f.queue=[];
+    m.id=0;
+    if(manual)m.impacts=[{pos:point.clone(),time:f.time,scale:1.84,store:'bombNova'}];
+    else Object.assign(m,{groundBlast:true,blast:point.clone(),blastAge:0,blastStore:'bombNova'});
+    frame(0,'impact');frame(4.89,'impact');
+    assert.equal(f.waveTime,undefined);
+    frame(4.9,'impact');frame(5,'return');frame(6,'idle');
+    assert.equal(f.waveTime,104.9);
+    // An erroneous second front at ordinary airburst speed arrives here.
+    frame(21.7,'idle');
+    assert.deepEqual(calls,[['cameraImpact',3.5]]);
+  }
+});
+
+test('a simultaneous NOVA cannot replace the sound of a different held round',()=>{
+  const {f,m,point,calls,watch,audio}=follow(3400);
+  m.novaBlasts=[{pos:point.clone(),time:f.time,sea:false}];
+  watch.phase='impact';watch.nova=false;
+  audio.update(f,m);
+  watch.phase='idle';f.time+=10;
+  audio.update(f,m);
+  assert.deepEqual(calls,[['cameraImpact',.65],['blastWave',3400,.65]]);
+});
+
 test('point-blank strike heard before hold recognition does not sound twice',()=>{
   const {frame,calls,m,point}=follow(17);
   m.impacts=[{pos:point.clone(),time:100,scale:.9}];
   frame(0,'arming');frame(.06,'arming');frame(.16,'impact');frame(.22,'impact');frame(2,'idle');
   assert.deepEqual(calls,[['blastWave',17,.9]]);
+});
+
+test('a first missile landing during the second hold cannot mute the second impact',()=>{
+  const {frame,watch,calls,point,audio}=follow();
+  watch.phase='arming';watch.impactPoint=null;
+  assert.equal(audio.capture('splashDrone'),false);
+  frame(0,'arming');
+  watch.impactPoint=point;
+  frame(.09,'arming');frame(.16,'impact');frame(.19,'impact');
+  assert.deepEqual(calls,[['cameraImpact',.65]]);
 });
 
 test('airburst uses moving aircraft range, does not reapply damage and survives pause',()=>{
@@ -141,19 +178,19 @@ test('seat and canopy fire once each, and only a safe landing starts the beacon'
   }
 });
 
-for(const store of ['missile','bomb'])test(store+' camera hears a real terrain strike before the returning pilot',()=>{
-  const noop=()=>{},ground=()=>50,dt=1/60;
-  const f=new Flight({pos:[0,276,0],speed:184,pitch:store==='bomb'?0:-9,throttle:.51},ground,noop);
+for(const store of ['missile','bomb','bombNova'])test(store+' camera hears a real terrain strike before the returning pilot',()=>{
+  const noop=()=>{},ground=()=>50,dt=1/60,nova=store==='bombNova';
+  const f=new Flight({pos:[0,nova?5100:276,0],speed:184,pitch:store==='missile'?-9:0,throttle:.51},ground,noop);
   const m=sortie(0);
-  attach(f,m,store==='bomb'?{tip:'empty',outer:store}:{tip:store});
+  attach(f,m,nova?{tip:'empty',outer:'empty',inner:store}:store==='bomb'?{tip:'empty',outer:store}:{tip:store});
   const camera=new PerspectiveCamera(57,1.6,.55,70000);
   const watch=createWeaponCamera(ground);
   const heard=[];
-  const emit=(name,index)=>{if(name==='cameraImpact'||name==='blastWave')heard.push({name,index,phase:watch.phase,time:f.time})};
+  const emit=(name,index,scale)=>{if(name==='cameraImpact'||name==='blastWave')heard.push({name,index,scale,phase:watch.phase,time:f.time})};
   const audio=createImpactAudio(watch,emit);
   const play=(...args)=>{if(!audio.capture(...args))emit(...args)};
   m.chooseWeapon=m.action=true;
-  for(let frame=0;frame<960;frame++){
+  for(let frame=0;frame<(nova?3600:960);frame++){
     watch.before(f,m,{fireHeld:!heard.length},dt);
     f.time+=dt;
     tick(f,m,dt,play,noop,ground);
@@ -165,5 +202,6 @@ for(const store of ['missile','bomb'])test(store+' camera hears a real terrain s
   }
   assert.deepEqual(heard.map(h=>[h.name,h.phase]),[['cameraImpact','impact'],['blastWave','idle']]);
   const [near,far]=heard;
-  assert.ok(Math.abs(far.time-near.time-far.index/340)<=dt+1e-6);
+  if(nova)assert.deepEqual([near.index,far.scale],[3.5,3.5]);
+  assert.ok(Math.abs(far.time-near.time-far.index/(nova?1500:340))<=dt+1e-6);
 });

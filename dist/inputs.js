@@ -33,7 +33,7 @@ export function controls(api,settings){
   const pad=$('stick'),dot=pad.firstElementChild;
   const wheels=document.querySelector('[data-tap=gear]'),burner=document.querySelector('[data-act=burner]');
   const canopy=$('canopyControls'),slow=$('chuteBrake'),cut=$('cutChute'),progress=$('cutProgress');
-  let rescue=null,open=false,padCutReady=false,padEjectReady=false;
+  let rescue=null,open=false,padCutReady=false,padEjectReady=false,padLaunchReady=false;
   // The DOM owns the safe area. Read it only at startup and after a screen
   // change, so the canvas HUD can share its edges without a per-frame reflow.
   let bounds;
@@ -41,7 +41,7 @@ export function controls(api,settings){
     if(!settings.touch||!window.getComputedStyle)return;
     if(bounds)return bounds;
     const style=window.getComputedStyle($('flight'));
-    const nav=$('pause').parentElement.getBoundingClientRect();
+    const nav=$('flightTools').getBoundingClientRect();
     const edges={left:parseFloat(style.paddingLeft),right:parseFloat(style.paddingRight),
       top:parseFloat(style.paddingTop),bottom:parseFloat(style.paddingBottom)};
     if(rescue)return bounds=edges;
@@ -111,6 +111,9 @@ export function controls(api,settings){
   };
   eye.onpointermove=e=>{if(look?.eye)move(e)};
   eye.onlostpointercapture=eye.onpointerup=eye.onpointercancel=eyeEnd;
+  const releaseEye=e=>{if(look?.eye&&e.pointerId===look.id)eyeEnd()};
+  window.addEventListener('pointerup',releaseEye,true);
+  window.addEventListener('pointercancel',releaseEye,true);
   window.addEventListener('pointermove',e=>{
     if(!enabled||!keyboardLook||e.pointerType==='touch')return;
     pan(e.clientX,innerWidth/2,innerWidth/2,6);
@@ -139,6 +142,7 @@ export function controls(api,settings){
   const unit=n=>clamp(n,-1,1);
   window.addEventListener('keydown',e=>{
     if(!enabled||document.activeElement?.closest?.('.flightChat'))return;
+    if(e.code==='Space'&&e.target?.closest?.('.flightbar, #flightKit'))return;
     const online=$('flight')?.classList?.contains?.('online');
     const code=online&&e.code==='KeyY'?'KeyT':shortcutCode(e.code,settings);
     if(online&&e.code==='KeyT'||!keyMap.includes(code)||e.metaKey||e.altKey||e.ctrlKey&&!e.code.startsWith('Control'))return;
@@ -158,7 +162,7 @@ export function controls(api,settings){
   window.addEventListener('keyup',e=>{keys.delete(e.code);if(e.code==='KeyL'){keyboardLook=false;eyeEnd()}});
   function reset(){
     firingPointer=null;keyboardLook=false;eyeEnd();keys.clear();taps.clear();release();
-    padCutReady=padEjectReady=false;
+    padCutReady=padEjectReady=padLaunchReady=false;
     document.querySelectorAll('[data-act].active').forEach(e=>e.classList.remove('active'));
   }
   function canopyMode(next){
@@ -300,11 +304,13 @@ export function controls(api,settings){
     // Both rudder buttons must be released together after a pause or reconnect.
     if(!enabled||rescue||typing||!gamepad)padEjectReady=false;
     else if(!b(4)&&!b(5))padEjectReady=true;
+    if(!enabled||typing||!gamepad)padLaunchReady=false;
+    else if(!b(7)&&!b(12))padLaunchReady=true;
     const ejectKey=keys.has('KeyE')?'E':taps.has('eject')?'Eject':padEjectReady&&b(4)&&b(5)?'LB + RB':'';
     const chuteBrake=open&&!typing&&!!(b(6)||has('ShiftLeft')||has('ShiftRight')||taps.has('chuteBrake'));
     const cutChute=open&&!typing&&!!(padCutReady&&b(1)||has('KeyX')||taps.has('cutChute'));
     if(open)canopyFeedback(chuteBrake,cutChute);
-    if(typing)return {pitch:0,roll:0,yaw:0,throttle:0,burner:0,brake:0,level:0,fireHeld:false,ejectHeld:false,
+    if(typing)return {deckBlocked:true,pitch:0,roll:0,yaw:0,throttle:0,burner:0,brake:0,level:0,fireHeld:false,ejectHeld:false,
       orbitX:0,orbitY:0,looking:false,drag:null,gamepad,chuteBrake,cutChute,bounds:touchBounds()};
     const ax=i=>deadzone(pad?.axes[i]);
     const motion=tilt.read();
@@ -330,6 +336,8 @@ export function controls(api,settings){
       pitch:unit((settings.invert?down:-down)+ax(1)+motion.pitch),
       roll:unit(lateral+motion.roll),
       yaw:unit(rudder+b(5)-b(4)),
+      // Opposing throttle inputs never count as a neutral release on deck.
+      deckBlocked:!!(gamepad&&!padLaunchReady||has('KeyS')||taps.has('slower')||b(13)),
       throttle:unit(has('KeyW')-has('KeyS')+taps.has('faster')-taps.has('slower')+b(12)-b(13)),
       burner:!rescue&&(b(7)||has('ShiftLeft')||has('ShiftRight')||taps.has('burner')),
       brake:b(6)||has('KeyB')||taps.has('brake'),level:b(0)||has('ControlLeft')||has('ControlRight')||taps.has('level'),

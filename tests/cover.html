@@ -34,7 +34,9 @@ const m=sortie(0);
 async function capture(name,width,height){
   const shot=titleShot(),plan=configure();
   g.resize(width/outputSize(width,height,devicePixelRatio||1,quality,true)[0],width,height);
-  for(let i=0;i<4;i++)drawTitleFrame(g,shot,plan);
+  drawTitleFrame(g,shot,plan);
+  await g.settleScenery();
+  for(let i=1;i<4;i++)drawTitleFrame(g,shot,plan);
   if(canvas.width!==width||canvas.height!==height)throw Error('Unexpected drawing buffer size');
   const image=await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.92));
   if(!image||image.size<width*height*.025||canvas.getContext('webgl2').isContextLost())throw Error('Incomplete cover render');

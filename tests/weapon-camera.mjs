@@ -10,13 +10,13 @@ import {attach} from '../dist/payload.js';
 import {controls} from '../dist/inputs.js';
 
 const sea=()=>-20,noop=()=>{},dt=1/60;
-function setup(store='missile',aspect=16/9){
+function setup(store='missile',aspect=16/9,ground=sea){
   const air=store.startsWith('missile');
-  const f=new Flight({pos:[0,200,0],speed:180,pitch:air?-9:0,throttle:.54},sea,noop);
+  const f=new Flight({pos:[0,200,0],speed:180,pitch:air?-9:0,throttle:.54},ground,noop);
   const m=sortie(0);
-  attach(f,m,air?{tip:store}:{tip:'empty',outer:store});
-  const camera=new PerspectiveCamera(60,aspect,.55,70000),watch=createWeaponCamera(sea);
-  function step(held=true,advance=()=>tick(f,m,dt,noop,noop,sea)){
+  attach(f,m,air?{tip:store}:store==='bombNova'?{tip:'empty',outer:'empty',inner:store}:{tip:'empty',outer:store});
+  const camera=new PerspectiveCamera(60,aspect,.55,70000),watch=createWeaponCamera(ground);
+  function step(held=true,advance=()=>tick(f,m,dt,noop,noop,ground)){
     watch.before(f,m,{fireHeld:held},dt);
     f.time+=dt;
     advance();
@@ -63,6 +63,58 @@ for(const store of ['missile','missileLite','bomb','bombGlide']){
     assert.equal(watch.phase,'return');
     for(let i=0;i<60;i++)step();
     assert.ok(!watch.active&&m.shots===1&&camera.fov===60);
+  });
+}
+
+for(const [result,aspect] of [['manual',16/9],['hit',.46],['miss',1],['water',.56]]){
+  test('NOVA '+result+' keeps the growing crown and ground contact in shot for five seconds',()=>{
+    const ground=(_x,z)=>result==='water'?-20:Math.max(0,1100-Math.abs(z-2000)*2);
+    const {camera,watch,step,m}=setup('bombNova',aspect,ground);
+    const round={kind:'bomb',store:'bombNova',serial:1,pos:position(),velocity:position(0,-145,-170)};
+    const hit=position(0,0,0);
+    // Sample the top of the plume and the rim of the crown throughout
+    // the pullback, including the narrower field of view in portrait.
+    const crown=new Map([[6,[250,130,206]],[60,[1328,765,974]],[180,[2622,1681,1627]],[299,[3415,2296,1933]]]);
+    for(let i=-60;i<0;i++)step(true,()=>{
+      m.shots=1;
+      round.pos.copy(round.velocity).multiplyScalar(i*dt);
+      if(result==='manual')m.manualShots=[round];
+      else m.bomb=round;
+    });
+    step(true,()=>{
+      round.pos.copy(hit);
+      m.bomb=null;m.manualShots=[];
+      if(result==='hit'){
+        round.result='hit';m.blast=hit;m.blastStore=round.store;
+      }else if(result==='miss'||result==='water'){
+        round.result='miss';m.burst=hit;m.burstStore=round.store;
+      }
+      if(result==='manual'||result==='water')
+        m.impacts=[{serial:1,pos:hit,store:round.store,kind:result,scale:1.84}];
+    });
+    for(let i=0;i<=345;i++){
+      if(i)step(true,noop);
+      const p=camera.position;
+      assert.ok(p.y>ground(p.x,p.z)+1,'terrain clipped the eye');
+      if(i>=300){
+        assert.equal(watch.phase,i<345?'return':'idle');
+        continue;
+      }
+      assert.equal(watch.phase,'impact');
+      inView(camera,hit);
+      if(!crown.has(i))continue;
+      const [top,y,radius]=crown.get(i);
+      inView(camera,position(0,top,0));
+      for(let j=0;j<16;j++){
+        const a=j*Math.PI/8;
+        inView(camera,position(radius*Math.sin(a),y,radius*Math.cos(a)));
+      }
+      for(let j=1;j<=120;j++){
+        const ray=hit.clone().lerp(p,j/120);
+        assert.ok(ray.y>ground(ray.x,ray.z),'terrain hid the contact');
+      }
+    }
+    assert.equal(watch.nova,false);
   });
 }
 
@@ -159,6 +211,65 @@ test('a preceding round landing first cannot steal the camera from the held rele
   inView(camera,m.impacts[1].pos);
 });
 
+test('two consecutive trigger taps retain the flight view while both guided rounds fly',()=>{
+  const {f,m,watch,step}=setup();
+  for(const x of [-90,90]){
+    m.target=position(x,200,-1550);
+    step(true,()=>launch(f,m,true,noop));
+    for(let i=0;i<5;i++)step(true,noop);
+    for(let i=0;i<54;i++)step(false,noop);
+    assert.equal(watch.phase,'idle');
+  }
+  assert.equal(m.rockets.length,2);
+});
+
+for(const result of ['hit','miss'])test('held second missile follows its own approach and '+result+' as contacts rotate',()=>{
+  const {f,m,watch,camera,step}=setup();
+  m.target=position(-500,200,-2200);
+  step(false,()=>launch(f,m,true,noop));
+  const first=m.rockets[0];
+  first.track={pos:m.target};
+  m.target=position(480,200,-1600);
+  step(true,()=>launch(f,m,true,noop));
+  const second=m.rockets[1];
+  second.track={pos:m.target};second.dir.set(0,0,-1);second.speed=600;
+  m.target=first.track.pos;
+  for(let i=0;i<25;i++){
+    step(true,()=>{
+      m.rockets.reverse();
+      second.pos.copy(second.track.pos);second.pos.z+=150-5*i;
+    });
+    if(watch.active)inView(camera,second.pos);
+  }
+  assert.equal(watch.phase,'flight');
+  assert.ok(camera.position.distanceTo(second.pos)>23,'approach tracks the launched target, not the next lock');
+  const actual=second.track.pos.clone();
+  if(result==='miss')actual.x+=25;
+  step(true,()=>{
+    second.result=result;second.impactPos=actual;
+    first.result=result;
+    m.blast=m.burst=first.track.pos.clone();
+    m.rockets.length=0;
+  });
+  assert.equal(watch.phase,'impact');
+  assert.deepEqual(watch.impactPoint,actual);
+  inView(camera,actual);
+});
+
+test('an immediate guided impact uses the serial of the pressed round',()=>{
+  const {f,m,watch,step}=setup();
+  m.target=position(0,210,-100);
+  step(true,()=>{
+    launch(f,m,true,noop);
+    const round=m.rockets.pop();
+    m.impacts=[{serial:round.serial,pos:m.target.clone(),kind:'air',scale:1}];
+    m.blast=position(440,230,-500);
+  });
+  for(let i=0;i<10;i++)step(true,noop);
+  assert.equal(watch.phase,'impact');
+  assert.deepEqual(watch.impactPoint,m.target);
+});
+
 test('a point-blank launch can detonate before hold recognition',()=>{
   const {f,m,watch,camera,step}=setup();
   f.pos.y=2.1;
@@ -213,6 +324,64 @@ test('network tracking filters old shots, other pilots and stale kill events',()
   inView(camera,new Vector3().fromArray(kill.pos));
   watch.reset();
   assert.ok(!watch.active);
+});
+
+test('network launch locks onto the pressed designation and waits for its own round ID',()=>{
+  const {m,camera,watch,step}=setup();
+  m.playerId='pilot';m.targetId='second';
+  const frame=m.networkFrame={time:2,shots:[],events:[],actors:[]};
+  const held={from:'pilot',to:'second',pos:[260,300,-1800],rot:[0,0,0,1],id:44};
+  const previous={...held,id:38,to:'first',pos:[-260,300,-1500]};
+  step(true,()=>{
+    m.targetId='first';m.target=position(-260,300,-1900);
+    frame.actors.push({id:'second',pos:[260,300,-1835]});
+    frame.shots.push(previous,held);
+  });
+  for(let i=0;i<22;i++)step(true,()=>frame.shots.reverse());
+  assert.equal(watch.phase,'flight');
+  inView(camera,position(...held.pos));
+  frame.shots=[];
+  const event={from:'pilot',to:'second',time:2.3,type:'miss',id:46,roundId:39,pos:[90,300,-2000]};
+  frame.events=[event];step(true,noop);
+  assert.equal(watch.phase,'flight');
+  const final={...event,type:'kill',id:47,roundId:44,pos:[260,300,-1835]};
+  frame.events.push(final);step(true,noop);
+  assert.equal(watch.phase,'impact');
+  assert.deepEqual(watch.impactPoint.toArray(),final.pos);
+});
+
+test('a network launch and hit between samples still show the held impact',()=>{
+  const {m,watch,step}=setup();
+  m.playerId='pilot';m.targetId='second';
+  const old={id:12,type:'fire',time:3,from:'pilot',to:'second',roundId:11};
+  const frame=m.networkFrame={time:3,shots:[],events:[old]};
+  step(true,noop);
+  for(let i=0;i<12;i++)step(true,noop);
+  assert.equal(watch.phase,'arming');
+  const end={...old,id:18,type:'kill',roundId:16,time:3.2,pos:[125,200,-1900]};
+  frame.events.push({...old,id:17,time:3.1,roundId:16});
+  step(true,noop);
+  assert.equal(watch.phase,'arming','a launch notice alone has no camera pose');
+  frame.events.push(end);
+  step(true,noop);
+  assert.equal(watch.phase,'impact');
+  assert.deepEqual(watch.impactPoint.toArray(),end.pos);
+});
+
+test('online misses follow the splash of the held round, keyed by its launch ID',()=>{
+  const {m,watch,step}=setup();
+  m.playerId='pilot';m.targetId='second';
+  const frame=m.networkFrame={time:3,shots:[],events:[]};
+  const held={from:'pilot',to:'second',pos:[125,15,-1700],rot:[0,0,0,1],id:32};
+  step(true,()=>frame.shots.push(held));
+  for(let i=0;i<12;i++)step(true,noop);
+  frame.shots=[];
+  frame.events.push({from:'pilot',to:'second',time:3.2,type:'miss',id:35,roundId:32,pos:[125,-4,-1750]});
+  m.impacts=[{kind:'water',serial:32,pos:position(125,0,-1750),scale:.58}];
+  step(true,noop);
+  assert.equal(watch.phase,'impact');
+  assert.equal(watch.impactScale,.58);
+  assert.deepEqual(watch.impactPoint,m.impacts[0].pos);
 });
 
 // Fly toward a wall from the south. The valley is bounded on the east,

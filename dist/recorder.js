@@ -5,14 +5,14 @@ import {weather} from './atmosphere.js';
 // Keep just the last 45 seconds of poses and weather, never video or input.
 // Snapshots exclude GPU objects, channels, canvases and the simulation itself.
 const limit=45,capacity=1200;
-const discrete=['boomArmed','waveOrigin','waveTime','wavePower','gearFailure','gearSide','rebound','deckDeparture','surface','failure','crashed','grounded','gearTarget','panels','skinSeed','skinMask','brakeMask','losses','flameout','dry'];
-const continuous=('strut time speed g aoa pitch roll yaw gear brake stall vapor fuel sonicBuild '+
+const discrete=['boomArmed','waveOrigin','waveTime','wavePower','novaTime','novaKick','gearFailure','gearSide','rebound','deckDeparture','surface','failure','crashed','grounded','gearTarget','hook','caughtWire','arrest','panels','skinSeed','skinMask','brakeMask','losses','flameout','dry'];
+const continuous=('strut time speed g aoa pitch roll yaw gear hookExtension brake stall vapor fuel sonicBuild '+
   'distance climb alt agl ias mach burner throttle engine damage roughness impact buffet touch '+
   'density steer skinWear lever crashTime pressure strain gDose greyout overG load pull breakup relight').split(' ');
 const colors=['sun','sunlight','haze','ambient','zenith'];
 const weatherValues=['base','gold','mist','rain','wet','storm','cloud','fog','variable','night'];
 const missionValues=['id','text','warning','code','index','shots','lock','armed','phase','active','ready','aim','weather','cue','ratio','exposure','tracking','track','data','stage','radar','button','focus','hold','turn','station','riverHeight','offset',
-  'sandbox','enemies','targets','air','threat','flares','kills','hits','tags','dodges','groundBlast','blastStore','burstStore','burstTime','bombMiss','burstGround','burstWater','freeAim','cooldown','wrecks','surfaceLabel','practiceFires'];
+  'sandbox','enemies','targets','air','targetId','wingman','threat','flares','kills','hits','tags','dodges','groundBlast','blastStore','burstStore','burstTime','bombMiss','burstGround','burstWater','freeAim','cooldown','wrecks','surfaceLabel','practiceFires','novaBlasts'];
 const blend=(a,b,t)=>a+(b-a)*t;
 const timeAt=f=>f.time+f.crashTime;
 // Once the aircraft breaks up its flight clock freezes. The pilot keeps
@@ -40,9 +40,12 @@ function sampleRecovery(out,a,b,t){
 function pair(o){
   if(!o)return null;
   const result={pos:o.pos.clone(),age:o.age,rot:o.rot?.clone()};
-  if(o.store)Object.assign(result,{store:o.store,serial:o.serial});
-  if(o.kind)Object.assign(result,{kind:o.kind,serial:o.serial});
-  if(o.hdg!=null)Object.assign(result,{hdg:o.hdg,disabled:o.disabled,hitTime:o.hitTime,speed:o.speed,servicePhase:o.servicePhase,gear:o.gear,burner:o.burner});
+  if(o.id!=null)result.id=o.id;
+  if(o.serial!=null)result.serial=o.serial;
+  if(o.side!=null)result.side=o.side;
+  if(o.store)result.store=o.store;
+  if(o.kind)result.kind=o.kind;
+  if(o.hdg!=null)Object.assign(result,{hdg:o.hdg,disabled:o.disabled,hitTime:o.hitTime,speed:o.speed,servicePhase:o.servicePhase,gear:o.gear,burner:o.burner,fuel:o.fuel});
   return result;
 }
 // A free-flight shot changes pose every tick. Store the launch data and
@@ -117,11 +120,16 @@ function snapshot(f,m,w,flash){
   for(const k of discrete)jet[k]=f[k];
   for(const k of continuous)jet[k]=f[k]||0;
   const tankers=m.tankers?.map(t=>({pos:t.pos.clone(),rot:t.rot.clone(),nozzle:t.nozzle.clone(),boom:t.boom,connected:t.connected}));
-  const op={tankers,target:m.target?.clone(),sensor:m.sensor?.clone(),lead:m.lead?.clone(),blast:m.blast?.clone(),burst:m.burst?.clone(),blastAge:m.blastAge,
+  const foes=m.foes?.map(pair);
+  // Lock state survives target changes, without retaining live actors or
+  // their missile guidance objects for the full duration of the tape.
+  const airTracks=m.airTracks?.map(({id,pos,lock,selected,away,label,ready,wait})=>
+    ({id,pos:pos.clone(),lock,selected,away,label,ready,wait}));
+  const op={tankers,foes,airTracks,target:m.target?.clone(),sensor:m.sensor?.clone(),lead:m.lead?.clone(),blast:m.blast?.clone(),burst:m.burst?.clone(),blastAge:m.blastAge,
     drop:m.drop&&{...m.drop},prediction:m.prediction&&{...m.prediction,point:m.prediction.point.clone()},
     storyFlight:actorFrame(m.storyFlight),opposition:actorFrame(m.opposition),
     rescue:recovery(m.rescue),incoming:incoming(m.incoming),manualShots:m.manualShots?.map(pair),impacts:m.impacts?.slice(),
-    loadout:m.loadout&&{...m.loadout},foe:pair(m.foe),tower:pair(m.tower),
+    loadout:m.loadout&&{...m.loadout},foe:foes?foes[0]:pair(m.foe),tower:pair(m.tower),
     path:m.path.map(v=>v.clone()),rotation:m.rotation.clone(),ships:m.ships?.map(pair),rockets:m.rockets.map(pair),bomb:pair(m.bomb)};
   for(const k of missionValues)op[k]=m[k];
   const sky={};
@@ -131,13 +139,31 @@ function snapshot(f,m,w,flash){
 }
 function transition(out,a,b,t){
   if(!a)return null;
-  if(!out||out.store!==a.store||out.serial!==a.serial)out=pair(a);
-  if(a.hdg!=null)Object.assign(out,{hdg:a.hdg,disabled:a.disabled,hitTime:a.hitTime,speed:a.speed,servicePhase:a.servicePhase,gear:a.gear,burner:a.burner});
-  const next=b&&b.serial===a.serial&&b.store===a.store&&(b.age==null||b.age>=a.age)&&a.pos.distanceToSquared(b.pos)<600*600?b:a;
-  if(a.rot)out.rot.slerpQuaternions(a.rot,next.rot,t);
+  if(!out||out.store!==a.store||out.serial!==a.serial||out.id!==a.id||!!a.rot!==!!out.rot)out=pair(a);
+  if(a.hdg!=null)Object.assign(out,{hdg:a.hdg,disabled:a.disabled,hitTime:a.hitTime,speed:a.speed,servicePhase:a.servicePhase,gear:a.gear,burner:a.burner,fuel:a.fuel});
+  const next=b&&b.id===a.id&&b.serial===a.serial&&b.store===a.store&&(b.age==null||b.age>=a.age)&&a.pos.distanceToSquared(b.pos)<600*600?b:a;
+  if(a.rot)out.rot.slerpQuaternions(a.rot,next.rot??a.rot,t);
   out.pos.lerpVectors(a.pos,next.pos,t);
   if(a.age!=null)out.age=blend(a.age,next.age,t);
   return out;
+}
+// The lead aircraft can switch and a round can disappear from the front
+// of a salvo. Sample by persistent ID so the remaining missile keeps its
+// mesh and wake and a designation never slides between nearby aircraft.
+function sampleList(out,a,b,t,key){
+  if(!a)return null;
+  if(!a.length){if(out)out.length=0;return out||[]}
+  return a.map((item,i)=>{
+    const id=item[key];
+    const pose=out?.[i]?.[key]===id?out?.[i]:out?.find(p=>p[key]===id);
+    const next=b?.[i]?.[key]===id?b?.[i]:b?.find(p=>p[key]===id);
+    const value=transition(pose,item,next,t);
+    if(item.lock!=null){
+      value.lock=next&&item.away===next.away?blend(item.lock,next.lock,t):item.lock;
+      value.away=item.away;value.selected=item.selected;value.label=item.label;value.ready=item.ready;value.wait=item.wait;
+    }
+    return value;
+  });
 }
 function notes(a,b){
   if(!a)return '';
@@ -152,7 +178,7 @@ function notes(a,b){
   if(b.op.tankers?.some((v,i)=>v.connected&&!a.op.tankers?.[i]?.connected))return 'Tanker contact';
   if(!k.crashed&&j.crashed)return 'Impact';
   if(b.op.loadout?.droppedAt>=0&&a.op.loadout?.droppedAt<0)return 'Tanks away';
-  if(b.op.shots>a.op.shots)return b.op.id===5||b.op.air?'Launch':'Release';
+  if(b.op.shots>a.op.shots)return b.op.id===5||b.op.air||b.op.rockets.length?'Launch':'Release';
   if(a.op.loadout?.reloadAt&&b.op.loadout?.reloadAt===0)return 'Reload';
   if(a.op.incoming?.hostile&&!b.op.incoming){
     if(b.op.dodges>a.op.dodges)return 'Dodge';
@@ -194,7 +220,10 @@ function recording(frames){
     if(prev&&!force&&t-prev.t<.039&&prev.jet.crashed===f.crashed&&prev.jet.boomAge<=f.boomAge&&
       prev.op.rescue?.status===m.rescue?.status&&!(prev.op.rescue?.deploy<.45&&m.rescue?.deploy>=.45)&&
       prev.op.loadout?.droppedAt===m.loadout?.droppedAt&&prev.op.loadout?.reloadAt===m.loadout?.reloadAt&&
-      prev.op.air===m.air&&prev.op.manualShots?.length===m.manualShots?.length&&prev.jet.waveTime===f.waveTime&&
+      prev.op.loadout?.selectedStore===m.loadout?.selectedStore&&prev.op.freeAim===m.freeAim&&
+      prev.op.air===m.air&&prev.op.rockets.length===m.rockets.length&&
+      prev.op.airTracks?.length===m.airTracks?.length&&prev.op.airTracks?.find(a=>a.selected)?.id===m.airTracks?.find(a=>a.selected)?.id&&
+      prev.op.manualShots?.length===m.manualShots?.length&&prev.jet.waveTime===f.waveTime&&
       sameIncoming(prev.op.incoming,m.incoming)&&prev.op.flares===m.flares&&
       prev.jet.skinMask===f.skinMask&&prev.jet.brakeMask===f.brakeMask&&
       flash<=prev.flash&&prev.op.shots===m.shots&&f.panels===prev.jet.panels&&f.losses===prev.jet.losses&&prev.op.blastAge<=m.blastAge&&f.grounded===prev.jet.grounded)return;
@@ -207,7 +236,7 @@ function recording(frames){
     const found=[];
     for(let i=1;i<n;i++){
       const p=get(i);
-      if(p.note&&(!found.length||p.note!==found.at(-1).name||p.t-found.at(-1).t>1.12))found.push({t:p.t,name:p.note});
+      if(p.note&&(p.note==='Launch'||!found.length||p.note!==found.at(-1).name||p.t-found.at(-1).t>1.12))found.push({t:p.t,name:p.note});
     }
     return found;
   }
@@ -254,23 +283,25 @@ function recording(frames){
     m.incoming=sampleIncoming(m.incoming,a.op.incoming,b.op,t);
     m.rescue=sampleRecovery(m.rescue,a.op.rescue,b.op.rescue,t);
     m.drop=a.op.drop;m.prediction=a.op.prediction;m.impacts=a.op.impacts;
-    if(a.op.manualShots?.length){
-      const current=m.manualShots||[];
-      m.manualShots=a.op.manualShots.map(shot=>transition(current.find(p=>p.serial===shot.serial),shot,b.op.manualShots?.find(p=>p.serial===shot.serial),t));
-    }else m.manualShots=null;
+    m.manualShots=a.op.manualShots?.length?sampleList(m.manualShots,a.op.manualShots,b.op.manualShots,t,'serial'):null;
     m.loadout=f.loadout=a.op.loadout&&{...a.op.loadout};
     if(a.op.loadout?.droppedAt!==b.op.loadout?.droppedAt)f.fuel=a.jet.fuel;
-    m.foe=transition(m.foe,a.op.foe,b.op.foe,t);
+    m.foes=sampleList(m.foes,a.op.foes,b.op.foes,t,'id');
+    m.foe=m.foes?m.foes[0]||null:transition(m.foe,a.op.foe,b.op.foe,t);
+    m.airTracks=sampleList(m.airTracks,a.op.airTracks,b.op.airTracks,t,'id');
     m.tower=transition(m.tower,a.op.tower,b.op.tower,t);
     m.path=a.op.path;
     for(const k of ['target','sensor','blast','burst','lead']){
       const x=a.op[k],y=b.op[k];
-      m[k]=x?(m[k]||position()).lerpVectors(x,y&&x.distanceToSquared(y)<40000?y:x,t):null;
+      const source=x&&k!=='blast'&&k!=='burst'&&a.op.airTracks?.find(track=>track.pos.equals(x));
+      const contact=source&&m.airTracks.find(track=>track.id===source.id);
+      m[k]=contact?(m[k]||position()).copy(contact.pos):
+        x?(m[k]||position()).lerpVectors(x,y&&x.distanceToSquared(y)<40000?y:x,t):null;
     }
-    m.rotation.slerpQuaternions(a.op.rotation,b.op.rotation,t);
+    if(m.foes&&m.foe?.rot)m.rotation.copy(m.foe.rot);
+    else m.rotation.slerpQuaternions(a.op.rotation,b.op.rotation,t);
     m.blastAge=a.op.blastAge+(b.jet.time-a.jet.time)*t;
-    m.rockets.length=a.op.rockets.length;
-    for(let i=0;i<m.rockets.length;i++)m.rockets[i]=transition(m.rockets[i],a.op.rockets[i],b.op.rockets[i],t);
+    m.rockets=sampleList(m.rockets,a.op.rockets,b.op.rockets,t,'serial');
     if(a.op.ships){
       m.ships??=[];
       m.ships.length=a.op.ships.length;

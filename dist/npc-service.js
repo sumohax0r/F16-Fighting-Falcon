@@ -45,7 +45,7 @@ function pose(a,x,y,z,h,pitch,dt){
 function pattern(a,x,y,z,field){
   const lane=(a.slot||0)%2,ship=field===carrier,cat=catapults[lane];
   const tx=field.x+(ship?cat.x:lane?12:-12),ty=field.y+gearY;
-  const tz=field.z+(ship?110:1210),stop=field.z+(ship?cat.z:810);
+  const tz=field.z+(ship?carrier.touchdown:1210),stop=field.z+(ship?cat.z:810);
   const h=a.hdg??a.heading,brake=max(0,(a.speed**2-cruise**2)/60);
   let best;
   for(const sign of [-1,1]){
@@ -125,7 +125,7 @@ function inbound(a,s,ground,y,dt){
 }
 
 function launch(a,s,z,dt){
-  const ship=s.field===carrier,run=ship?114:405;
+  const ship=s.field===carrier,run=ship?114*carrier.scale:405;
   const accel=a.speed<84?84**2/(2*run):17;
   const d=a.speed*dt+accel*dt*dt/2;
   a.speed=min(265,a.speed+accel*dt);

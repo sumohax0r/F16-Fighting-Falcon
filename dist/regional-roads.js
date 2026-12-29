@@ -13,6 +13,15 @@ export const routes=[
   {name:'Summit Pass',path:summitRoute,spans:[],grade:.104},
   {name:'Solana Sound',path:solanaRoute,spans:[solanaBridge],grade:.082}
 ];
+// The coastal highway hands off to the local pavement at these five
+// vertices. Ground under the join can change slope between the two verges.
+// Keep any extra vertices introduced by terrain clipping on the same edge.
+export function approachHeight(p,u,ground){
+  const side=u<0?-1:1,d=min(9.63,abs(u));
+  const a=d<6?0:6,b=d<6?6:9.63;
+  const at=r=>ground(p.x-p.dz*side*r,p.z+p.dx*side*r);
+  return mix(at(a),at(b),(d-a)/(b-a))+.15;
+}
 function stationing({path,spans}){
   const fixed=new Set(spans.flat());
   const line=[],marks=[];
@@ -59,17 +68,37 @@ for(const road of routes){
     }
   }
 }
+// Unlike the highway, the small side roads and their frontages are laid
+// out only once the detailed terrain is available. Keep the same exclusion
+// query for rocks, trees and blast debris beyond the central street atlas.
+const parcels=new Map();
+export const accessRoads=[];
+export function clearAccess(){
+  parcels.clear();accessRoads.length=0;
+}
+export function reserveAccess(x,z,radius){
+  const reach=radius+56;
+  const circle={x,z,radius};
+  for(let i=cell(x-reach);i<=cell(x+reach);i++)for(let j=cell(z-reach);j<=cell(z+reach);j++){
+    const key=i*2048+j;
+    if(!parcels.has(key))parcels.set(key,[]);
+    parcels.get(key).push(circle);
+  }
+}
 export function nearRoute(x,z,pad=0){
-  const points=bins.get(cell(x)*2048+cell(z));
-  if(!points)return false;
+  const key=cell(x)*2048+cell(z),points=bins.get(key);
   const r=16+pad;
-  for(const p of points)if((p.x-x)**2+(p.z-z)**2<=r*r+36)return true;
+  if(points)for(const p of points)if((p.x-x)**2+(p.z-z)**2<=r*r+36)return true;
+  const homes=parcels.get(key);
+  if(homes)for(const p of homes)if((p.x-x)**2+(p.z-z)**2<=(p.radius+pad)**2)return true;
   return false;
 }
 
 // Northbound traffic shares Sable Coast with the convoy. Its tires run on
 // the paved deck, which can sit a metre above the terrain after grading.
-const sable=routes[0].line.filter(p=>Math.abs(p.x+25000)<1&&p.z>=-27812&&p.z<=-24560);
+// Include the first few metres of the bend while the lead truck's rear
+// wheels are still on the highway and its front wheels enter the fork.
+const sable=routes[0].line.filter(p=>Math.abs(p.x+25000)<2.5&&p.z>=-27850&&p.z<=-24560);
 export const convoyLane=-25000+6.35;
 export function convoyDeck(z,ground){
   let lo=0,hi=sable.length-1;

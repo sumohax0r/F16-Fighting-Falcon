@@ -1,7 +1,7 @@
 import test,{before} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {Scene,PerspectiveCamera,Vector3} from '../dist/three.module.js';
+import {Scene,PerspectiveCamera,Vector3,ClampToEdgeWrapping,RepeatWrapping} from '../dist/three.module.js';
 import {createTerrain,ground} from '../dist/terrain.js';
 import {along,direction,passFloor} from '../dist/pass.js';
 import {fronts} from '../dist/atmosphere.js';
@@ -27,6 +27,50 @@ function view(yaw,pitch=0,roll=0,aspect=16/9,height=3600){
 }
 
 function count(g){return Math.min(g.index.count,g.drawRange.count)}
+
+test('one coastal survey continues into deep water on all four sides',()=>{
+  const maps=land.material.uniforms;
+  for(const name of ['relief','breakers','biomes']){
+    const map=maps[name].value;
+    assert.equal(map.wrapS,ClampToEdgeWrapping,name);
+    assert.equal(map.wrapT,ClampToEdgeWrapping,name);
+  }
+  assert.equal(maps.wave.value.wrapS,RepeatWrapping);
+  assert.ok(ground(20000,-5000)>1500);
+  for(const dx of [-102400,0,102400])for(const dz of [-102400,0,102400]){
+    if(dx||dz)assert.equal(ground(20000+dx,-5000+dz),-206);
+  }
+  for(const offset of [-26,-1,0,1,26]){
+    for(const x of [-40200,62200])assert.equal(ground(x+offset,0),-206);
+    for(const z of [-61200,41200])assert.equal(ground(0,z+offset),-206);
+  }
+});
+
+test('gravel shares the canopy texture and its mip levels converge to neutral relief',()=>{
+  const map=land.material.uniforms.woods.value;
+  const {data,width,height}=map.image;
+  assert.deepEqual([width,height,data.length],[512,512,512*512*4]);
+  assert.ok(map.generateMipmaps);
+  const chip=(x,z)=>data[4*((z%height)*width+x%width)+3];
+  let mean=0,variation=0,border=0,recesses=0,faces=0;
+  for(let z=0;z<height;z++)for(let x=0;x<width;x++){
+    const h=chip(x,z),a=Math.abs(h-chip(x+1,z)),b=Math.abs(h-chip(x,z+1));
+    mean+=h;
+    if(h<54)recesses++;
+    if(h>192)faces++;
+    variation+=a+b;
+    if(x===width-1)border+=a;
+    if(z===height-1)border+=b;
+  }
+  const n=width*height;
+  // The coarsest mip should neither raise the bank nor change its tint.
+  assert.ok(Math.abs(mean/(n*255)-.496)<.005);
+  assert.ok(recesses>.12*n&&faces>.12*n,'missing joints or raised faces');
+  // White noise or an unwrapped last row would break these bounds.
+  const step=variation/(2*n);
+  assert.ok(step>18&&step<46);
+  assert.ok(Math.abs(border/(width+height)-step)<step*.17,'a seam crosses the bank');
+});
 
 test('compound banks have a pause before the next turn on the same side',()=>{
   let last=0,pause=0,repeats=0,straight=0;

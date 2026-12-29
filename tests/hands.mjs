@@ -108,6 +108,25 @@ test('a free-flight release from rest reaches the button and returns at differen
   }
 });
 
+test('gathered fabric stays outward facing from elbow to cuff',()=>{
+  const a=vec(),b=vec(),c=vec(),normal=vec(),radial=vec();
+  for(const side of ['Left','Right']){
+    // In forearm space the sleeve runs down -Z. A tilted ring can
+    // reverse a face even when the elbow and wrist still line up.
+    const g=get(side+' sleeve • seat').geometry,p=g.attributes.position,ix=g.index.array;
+    let count=0;
+    for(let i=0;i<ix.length;i+=3){
+      a.fromBufferAttribute(p,ix[i]);b.fromBufferAttribute(p,ix[i+1]);c.fromBufferAttribute(p,ix[i+2]);
+      if(Math.min(a.z,b.z,c.z)<-142)continue; // rolled cuff starts at 146 mm
+      radial.copy(a).add(b).add(c).setZ(0);
+      normal.crossVectors(b.sub(a),c.sub(a));
+      assert.ok(normal.dot(radial)>0,side+' sleeve folds back at face '+i/3);
+      count++;
+    }
+    assert.ok(count>0);
+  }
+});
+
 test('the upper and lower sleeves share an unbroken elbow through the control range',()=>{
   const p=vec(),n=vec(),q=vec(),m=vec();
   for(const lever of [0,.2,.5,.8,1,1.2]){

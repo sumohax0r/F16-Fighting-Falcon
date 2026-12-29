@@ -2,6 +2,7 @@ import {yard,ivory,rubber,steel,deck,sides,orange} from './harbor-kit.js';
 
 export function buoy(){
   const {box,post,rod,line,panel,loft,finish}=yard('Marine buoy');
+  const gear=yard('Buoy safety equipment');
   const rust=0x944425, primer=0xbc481e, enamel=0xf56c24, lip=0xff9243;
   const iron=0x35444a, zinc=0xb9c1bd, gasket=0x242c30;
   const tau=2*Math.PI;
@@ -24,9 +25,9 @@ export function buoy(){
   turn([[1.085,1.48,rust],[1.12,1.48,enamel],[1.14,1.44,lip]],0xd85c24);
   // Follow the flat sides of the turned drum, including the shoulder bevel.
   // u is a fraction across one facet, measured from its centre.
-  function strip(a,l,r,y0,r0,y1,r1,c,edge=c){
-    const point=(u,y,r)=>radial(a+Math.atan(u),r*Math.cos(tau/48)*Math.hypot(1,u)+.003,y);
-    panel(c,point(l,y0,r0),point(r,y0,r0),point(r,y1,r1),point(l,y1,r1),edge);
+  function strip(a,l,r,y0,r0,y1,r1,c,edge=c,draw=panel,offset=.003){
+    const point=(u,y,r)=>radial(a+Math.atan(u),r*Math.cos(tau/48)*Math.hypot(1,u)+offset,y);
+    draw(c,point(l,y0,r0),point(r,y0,r0),point(r,y1,r1),point(l,y1,r1),edge);
   }
   for(let i=0;i<24;i++){
     const a=tau*i/24;
@@ -35,6 +36,9 @@ export function buoy(){
     // eyes clear and mark the intervening footholds with abrasive tread.
     if(i%3===0){
       strip(a,-.091,.091,.836,2.019,1.027,1.716,ivory,0xfff9de);
+      // The reflector has a recessed border and three prismatic segments.
+      for(const u of [-.058,0,.058])
+        strip(a,u-.025,u+.025,.852,1.993,1.009,1.745,0xfca526,0xffde64,gear.panel,.009);
     }else{
       strip(a,-.122,.122,1.144,1.303,1.144,1.126,iron,deck);
       for(const u of [-.08,-.04,0,.04,.08])
@@ -43,6 +47,14 @@ export function buoy(){
     if(i%3===1){
       strip(a,-.011,.011,.81,2.06,1.05,1.68,rust,primer);
       strip(a,.011,.018,.81,2.06,1.05,1.68,lip);
+      // The grab line runs in the channel between the two rubbing belts.
+      // Support it at each seam, leaving enough slack for a gloved hand.
+      const rope=t=>radial(a+t*tau/8,2.155,.562-.184*4*t*(1-t));
+      for(let k=0;k<8;k++)gear.line(k===0||k===7?iron:0xe3b66f,.036,rope(k/8),rope((k+1)/8));
+      for(const k of sides){
+        gear.line(zinc,.027,radial(a,2.117,.565+k*.045),radial(a,2.172,.565+k*.045));
+      }
+      gear.line(iron,.034,radial(a,2.172,.61),radial(a,2.172,.52));
     }
     // Interrupted scrape marks on the two rubber fenders, down to the
     // backing fabric where the launch tends to come alongside.
@@ -106,7 +118,7 @@ export function buoy(){
     }
     // Two outward-facing solar arrays with bus strips and stand-offs.
     const tilt=.5;
-    const cell=(c,x,y,d,w,h,b)=>box(c,x,2.62+y*Math.cos(tilt)+d*Math.sin(tilt),
+    const cell=(c,x,y,d,w,h,b,draw=box)=>draw(c,x,2.62+y*Math.cos(tilt)+d*Math.sin(tilt),
       s*(.798-y*Math.sin(tilt)+d*Math.cos(tilt)),w,h,b,-s*tilt);
     for(const x of [-.414,.414]){
       line(iron,.048,[x,2.16,s*.56],[x,2.28,s*.955]);
@@ -118,6 +130,17 @@ export function buoy(){
       const x=(i-2.5)*.187,y=(j-1.5)*.205;
       cell([0x193556,0x22466b,0x275375,0x326187][j],x,y,.047,.174,.193,.014);
       cell(0x81999e,x,y,.055,.008,.19,.003);
+    }
+    // Clamped corners and the narrow return bus along each side of the array.
+    const frame=(c,x,y,w,h,d)=>cell(c,x,y,d,w,h,.014,gear.box);
+    for(const k of sides){
+      frame(iron,k*.586,0,.031,.9,.043);
+      frame(0xc79b57,k*.561,0,.01,.807,.055);
+      for(const j of sides){
+        frame(steel,k*.53,j*.398,.138,.096,.063);
+        frame(zinc,k*.53,j*.41,.102,.037,.078);
+        frame(gasket,k*.53,j*.41,.021,.02,.092);
+      }
     }
   }
   post(iron,0,2.97,0,.118,1.66);
@@ -175,5 +198,53 @@ export function buoy(){
     rod(iron,.019,radial(a,.344,4.22),radial(a,.344,4.78));
     line(steel,.025,radial(a,.344,4.5),radial(a+tau/8,.344,4.5));
   }
-  return finish();
+  // Ribbed fog horn on the face opposite the ladder. Turn the bell back
+  // into the dark throat so it reads as hollow in a low pass.
+  function bell(x,r,i){
+    const a=tau*i/20;
+    return [-x,2.612+r*Math.cos(a),r*Math.sin(a)];
+  }
+  const section=[[.51,.126],[.645,.126,iron],[.654,.14,zinc],[.697,.14,steel],
+    [.718,.066,iron],[.798,.074,enamel],[.892,.115,orange],[.979,.188,enamel],
+    [1.034,.272,lip],[1.046,.293,steel],[1.074,.293,zinc],[1.076,.263,ivory],
+    [1.01,.165,0xd29449],[.943,.1,0x854c27],[.83,.056,0x352d25],[.703,.05,gasket]];
+  for(let j=1;j<section.length;j++){
+    const [x,r]=section[j-1],[u,v,c]=section[j];
+    for(let i=0;i<20;i++)gear.panel(c,bell(x,r,i),bell(u,v,i),bell(u,v,i+1),bell(x,r,i+1));
+  }
+  for(const s of sides){
+    gear.line(iron,.052,[-.55,2.16,s*.287],[-.576,2.564,s*.101]);
+    gear.line(steel,.037,[-.457,3.03,s*.287],[-.576,2.66,s*.101]);
+    gear.rod(zinc,.046,[-.576,2.612,s*.092],[-.576,2.612,s*.154]);
+  }
+  gear.box(iron,-.525,2.612,0,.064,.215,.211);
+  gear.line(gasket,.029,[-.576,2.514,0],[-.697,2.298,0]);
+  gear.line(gasket,.029,[-.697,2.298,0],[-.697,1.975,0]);
+  gear.post(zinc,-.697,2.006,0,.035,.053);
+  // A yellow high-voltage plate on the feed box and a slack safety lead
+  // clipped to each leg, above the bolted shoes.
+  gear.box(0xfac335,-.786,1.831,0,.009,.145,.168);
+  for(const [a,b,c,d] of [[-.051,.024,.007,-.036],[.007,-.036,-.007,.036],[-.007,.036,.051,-.024]])
+    gear.line(gasket,.015,[-.795,1.831+a,b],[-.795,1.831+c,d]);
+  for(const s of sides)for(const t of sides){
+    const p=(y,r=leg(y))=>[s*r,y,t*r];
+    for(const y of [1.412,2.085])gear.rod(iron,.084,p(y-.034),p(y+.034));
+    const wire=[p(1.412),p(1.387,.789),p(1.505,.841),p(1.711,.776),p(2.085)];
+    for(let j=1;j<wire.length;j++)gear.line(zinc,.019,wire[j-1],wire[j]);
+    gear.box(gasket,...p(1.505,.841),.048,.085,.048);
+  }
+
+  // Stays protect the lantern, with a bolted flange and black rubber
+  // seal under the cage. The amber optic remains clear of the guard.
+  for(let i=0;i<8;i++){
+    const a=tau*(i+.5)/8;
+    gear.line(steel,.026,radial(a,.45,3.977),radial(a,.396,4.188));
+    gear.post(iron,...radial(a,.45,3.969),.032,.061);
+    gear.line(gasket,.031,radial(a,.413,4.193),radial(a+tau/8,.413,4.193));
+    gear.line(zinc,.017,radial(a,.37,4.819),radial(a,.12,4.986));
+  }
+  const model=finish(),mesh=gear.finish().children[0];
+  mesh.userData.closeFittings=true;
+  model.add(mesh);
+  return model;
 }

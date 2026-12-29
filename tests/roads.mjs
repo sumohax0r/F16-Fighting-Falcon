@@ -1,13 +1,14 @@
 import test,{before} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {Scene,Vector3,PerspectiveCamera} from '../dist/three.module.js';
+import {Scene,Vector3,PerspectiveCamera,Raycaster} from '../dist/three.module.js';
 import {createTerrain,ground} from '../dist/terrain.js';
 import {fronts} from '../dist/atmosphere.js';
 import {lanes,roads,tracks,roadCurve,streetPlan} from '../dist/roads.js';
-import {span,highways} from '../dist/landmarks.js';
+import {span,highways,marinaRoad} from '../dist/landmarks.js';
 import {expressway,deckHeight,bypassHit,junctions} from '../dist/gateway.js';
 import {onField} from '../dist/field.js';
+import {solidHit} from '../dist/solids.js';
 
 const scene=new Scene(),plan=streetPlan();
 let terrain;
@@ -95,6 +96,76 @@ test('Skala Bridge approaches match both deck edges and airport slip roads meet 
   assert.equal(bypassHit(aircraft),false);
   aircraft.pos.y=deckHeight(2930,120,ground);
   assert.equal(bypassHit(aircraft),true);
+});
+
+test('all four Skala lanes clear both tower crossbeams and meet solid pavement at the anchorages',()=>{
+  const length=Math.hypot(1500,1100),dx=1500/length,dz=1100/length;
+  for(const lateral of [-8,-2.7,2.7,8])for(let i=0;i<=192;i++){
+    const t=i/192,x=1100+1500*t-dz*lateral,z=-7550+1100*t+dx*lateral;
+    const y=119.22+5*t+68*t*(1-t);
+    const p=h=>new Vector3(x,y+h,z);
+    assert.equal(solidHit(p(5),p(.3),.05),Infinity,'obstruction at '+[x,z]);
+    assert.ok(solidHit(p(.3),p(-.4),.05)<1,'missing deck at '+[x,z]);
+  }
+});
+
+test('paired surveys share a single curb across the seam, even on sharp bends',()=>{
+  for(const [x,z] of [[2525,-5950],[-1125,1750],[2400,3975],[2280,6660],
+    [240,-2000],[204,-1676],[333,-2030],[308,-1686],[2800,-92]]){
+    const ends=[];
+    for(const {quad,prev,next} of plan.tiles){
+      for(const [a,b] of [[0,1],[2,3]]){
+        if(a===0?prev:next)continue;
+        if(Math.hypot((quad[a][0]+quad[b][0])/2-x,(quad[a][1]+quad[b][1])/2-z)<.001)
+          ends.push([quad[a],quad[b]]);
+      }
+    }
+    assert.equal(ends.length,2);
+    for(const [i,[u,v]] of ends[0].entries()){
+      const [a,b]=ends[1][1-i];
+      assert.ok(Math.hypot(u-a,v-b)<.001,'broken curb at '+[x,z]);
+    }
+  }
+});
+
+test('the Lindvik drop-off leads down to the boatyard in walkable steps above the bank',()=>{
+  const parts=['houses','yards'].map(s=>scene.getObjectByName('Lindvik · '+s));
+  const probe=new Raycaster(new Vector3(),new Vector3(0,-1,0));
+  for(const z of [6857.6,6862.4]){
+    let last=Infinity;
+    for(let x=-2103.9;x<-2029;x+=.265){
+      probe.ray.origin.set(x,100,z);
+      const y=probe.intersectObjects(parts,false)[0]?.point.y;
+      assert.ok(y>ground(x,z),'bank over pavement at '+[x,z]);
+      if(last<Infinity)assert.ok(Math.abs(last-y)<.19,'abrupt drop at '+[x,z]);
+      last=y;
+    }
+    assert.ok(Math.abs(last-3.6)<.01);
+  }
+});
+
+test('Lindvik’s southern quay brings vehicles onto the lower street without a ledge or a submerged shoulder',()=>{
+  const curve=roadCurve(marinaRoad),length=curve.getLength();
+  assert.deepEqual(marinaRoad[0],lanes[61].at(-1));
+  const road=scene.getObjectByName('Lindvik · houses');
+  const probe=new Raycaster(new Vector3(),new Vector3(0,-1,0));
+  let previous;
+  for(let j=0;j<160;j++){
+    const s=(j+.5)/160,{x,z}=curve.getPointAt(s),t=curve.getTangentAt(s);
+    for(const u of [-3.66,0,3.66]){
+      const a=x-u*t.z,b=z+u*t.x;
+      probe.ray.origin.set(a,100,b);
+      const hits=probe.intersectObject(road,false);
+      assert.equal(hits.length,1);
+      const y=hits[0].point.y;
+      assert.ok(y>Math.max(3.5,ground(a,b)));
+      if(u===0){
+        if(previous)assert.ok(Math.abs(y-previous)<.1*length/160);
+        previous=y;
+      }
+    }
+  }
+  assert.ok(Math.abs(previous-3.59)<.08);
 });
 
 test('driveway mouths cut the verge once, leave the opposite kerb intact and reserve room for the gate',()=>{

@@ -1,9 +1,12 @@
+import {carrier} from './airfields.js';
+
+// Move the parking positions, keeping vehicle size and wheelbase unchanged.
 // Positions and facing drive the cab bounds and deck contact shadows.
 const charcoal=0x1b2124, rubber=0x202224, glass=0x193342, metal=0x687581,
   silver=0xb1b9bb, red=0xaf3429, yellow=0xe1a234, ivory=0xd4d5ce;
 const units=[
   [-29,-2,1,yellow,2],[-30,7,-1,ivory,3],[31,-82,1,yellow,5],[33,82,-1,ivory,7]
-];
+].map(([x,z,...cab])=>[x*carrier.scale,z*carrier.scale,...cab]);
 export const tractorPositions=units.map(([x,z,d])=>[x,z,d]);
 
 export function addTractors(base,lamps,extra,begin) {
@@ -93,6 +96,16 @@ export function addTractors(base,lamps,extra,begin) {
       side(1.23*s,.436,.35,.015,.188,metal);
       box(1.15*s,.265,.01,.29,.073,1.06,silver);
       for(let j=0;j<7;j++)top(1.245*s,-.435+.147*j,.1,.062,metal,.308);
+      // Recessed tie eyes on the fender, with retaining ears at the
+      // lip and a high-visibility pull tab on the inboard latch.
+      for(const v of [-1.53,1.53]){
+        side(1.277*s,.777,v-.16,.148,.32,shade);
+        side(1.282*s,.804,v-.127,.099,.254,charcoal);
+        side(1.287*s,.823,v-.107,.04,.214,silver);
+        for(const u of [-.104,.104])side(1.291*s,.817,v+u-.016,.062,.032,metal);
+      }
+      side(1.228*s,.427,.081,.183,.124,rubber);
+      side(1.24*s,.506,.094,.048,.098,yellow);
       box(.795*s,.785,-2.359,.51,.266,.083,charcoal);
       for(const [sign,bulb,marker] of [[-1,0xffeab9,0xe2852b],[1,red,0xda6720]]){
         const v=sign*(sign===1?2.396:2.405),u=.795*s;
@@ -184,6 +197,13 @@ export function addTractors(base,lamps,extra,begin) {
     top(.682,-.393,.312,.115,shade,1.054);
     top(.682,-.393,.271,.08,charcoal,1.057);
     box(.682,1.074,-.393,.213,.04,.032,silver);
+    // Twist-lock fuel cap and a tabbed warning plate beside the hood
+    // louvres. The coloured insert identifies the two types of tug.
+    b.post(...P(.456,1.053,-.561),.091,.028,charcoal,.085,8);
+    top(.456,-.561,.119,.027,silver,1.083);
+    top(.896,-.567,.279,.128,ivory,1.055);
+    top(.896,-.606,.27,.046,c===ivory?red:yellow,1.058);
+    for(let i=0;i<2;i++)top(.873,-.557+.028*i,.18,.014,charcoal,1.059);
     for(const s of [-1,1]){
       const v=s*2.405;
       end(-.484,.713,2.367*s,.968,.231,charcoal);
@@ -206,6 +226,12 @@ export function addTractors(base,lamps,extra,begin) {
         fade(throat[j],throat[k],rim[k],rim[j],j===0?silver:metal,.18,1);
       }
       b.post(...P(0,.554,v+s*.202),.044,.091,silver,.044,6);
+      // Split reinforcement plates and socket bolts flank the jaw.
+      for(const t of [-1,1]){
+        end(.699*t-.114,.359,v+s*.084,.228,.147,charcoal);
+        end(.699*t-.081,.392,v+s*.091,.162,.081,metal);
+        for(const a of [-1,1])end(.699*t+.055*a-.018,.409,v+s*.099,.036,.036,silver);
+      }
     }
     // Edge returns and paired tie bars hold the rear radiator screen.
     const screen=y=>shell(-.57,y,1.24,.538,.931,.032);

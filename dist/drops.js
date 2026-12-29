@@ -10,9 +10,10 @@ import {clamp,position} from './flight.js';
 const {sin,cos,hypot,min,max,abs,atan2,exp,log,sqrt}=Math;
 // Small stores shed horizontal speed sooner. Heavy stores retain more
 // momentum and have less lift available for a guided glide.
-const drag=id=>id==='bombLaser'?.019:id==='bombLaserHeavy'?.012:id==='bombLite'?.025:id==='bombHeavy'?.013:id==='bombXL'?.01:.016;
+const large=id=>id==='bombXL'||id==='bombNova';
+const drag=id=>id==='bombLaser'?.019:id==='bombLaserHeavy'?.012:id==='bombLite'?.025:id==='bombHeavy'?.013:large(id)?.01:.016;
 const sink=store=>store==='bombGlide'?6.7:store==='bombLite'?8.45:9.81;
-const glide=id=>id==='bombLaser'?5.8:id==='bombLaserHeavy'?7.5:id==='bombGlide'?4.8:id==='bombLite'?6.1:id==='bombHeavy'?7.6:id==='bombXL'?8:7;
+const glide=id=>id==='bombLaser'?5.8:id==='bombLaserHeavy'?7.5:id==='bombGlide'?4.8:id==='bombLite'?6.1:id==='bombHeavy'?7.6:large(id)?8:7;
 const forward=position(0,0,-1),before=position(),tangent=position();
 const site=m=>m.sandbox?m.site:m.ships[m.index];
 const hull=m=>!!m.ships;

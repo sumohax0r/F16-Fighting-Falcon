@@ -3,12 +3,15 @@
 import * as T from './three.module.js';
 import {gardenTrees} from './settlements.js';
 import {connectForestDamage} from './blowdown.js';
+import {scatterStones,clearStoneRoots,seaDatum} from './scree.js';
 import {crosswindEdge} from './field.js';
 import {nearRoute} from './regional-roads.js';
 import {atPort} from './port-site.js';
 import {onLevee} from './levee.js';
 import {inCity} from './skyline-plan.js';
 import {biomeWeights,forestCeiling,treelineLift} from './biomes.js';
+import {forestSite,sampleForest,surveyedCover,glacierSurvey,valleyShelter} from './forest-survey.js';
+import {groveSeason} from './forest-palette.js';
 const {sqrt,floor,min,max,sin,cos,abs,round}=Math;
 const tau=Math.PI*2,span=144,grovePad=42;
 // Keep every surveyed tree and its height. The tiers change where a
@@ -83,11 +86,16 @@ function clearCrossing(tile,s){
 // three-dimensional branch whorls. No DOM, external images or GPU readback.
 // R is local light, G a lateral normal, B holds leaf porosity or bark.
 // RGB is associated with coverage so mipmaps keep the fine branches.
+// Keep the ten planting IDs independent of the silhouette. Each species
+// has a typical, young and mature specimen, each with three projections.
+const speciesCount=10,growthForms=3,atlasColumns=speciesCount*growthForms;
 function specimens(){
-  const w=1280,h=640,data=new Uint8Array(w*h*4),depth=new Float32Array(w*h);
+  const w=128*atlasColumns,h=640,data=new Uint8Array(w*h*4),depth=new Float32Array(w*h);
   depth.fill(-1000);
-  for(let k=0;k<10;k++){
-    const x0=128*k+64,r=random(374454+8191*k);
+  for(let column=0;column<atlasColumns;column++){
+    const k=column%speciesCount,form=floor(column/speciesCount);
+    const young=form===1,mature=form===2;
+    const x0=128*column+64,r=random(374454+8191*column);
     function stamp(x,y,d,rad,light,nx,bark,lo,hi){
       const rr=rad+.45;
       const x1=max(floor(x-rr),x0-63),x2=min(floor(x+rr),x0+62);
@@ -125,7 +133,7 @@ function specimens(){
     if(k>=8){
       // Ringed stems with two tiers of pinnate fronds. Older outer
       // leaves hang low while the younger spears curl up at the heart.
-      const lean=k===8?9:-6;
+      const lean=(k===8?1:-1)*(young?3:mature?13:k===8?9:6);
       for(let y=4;y<=200;y++){
         const t=y/200;
         dab(lean*t*(2-t),y,4*sin(t*3),3.6-1.16*t,.68+.21*cos(y*1.4),1);
@@ -142,9 +150,11 @@ function specimens(){
           for(let i=0;i<7;i++)dab(tip[0]+2*cos(i*2.4),tip[1]-i,tip[2]+2*sin(i*2.4),1.9-i*.12,.84-.05*i,1);
         }
       }
-      for(let j=0;j<19;j++){
+      const fronds=young?13:mature?22:19;
+      for(let j=0;j<fronds;j++){
         const angle=j*2.39996+k,u=cos(angle),v=sin(angle);
-        const age=j/19,reach=19+29*sqrt(age)+4*r(),rise=37-71*age;
+        const age=j/fronds,reach=19+(young?21:29)*sqrt(age)+4*r();
+        const rise=37-(young?53:mature?94:71)*age;
         const shade=.93-.47*age+.16*r();
         for(let n=0;n<=32;n++){
           const t=n/32,d=t*reach;
@@ -167,12 +177,24 @@ function specimens(){
     // Wind-shaped firs, blue spruce, an open pine and two broadleaf
     // trees. Each species has its own leader, first live bough and taper.
     const birch=k>5,pine=k===5;
-    const sway=k===2?14:(r()-.5)*14,lean=r()*16-8;
-    const axis=t=>[t*sway+2.33*sin(t*6+k),5+243*t,t*lean+1.56*sin(t*7)];
-    const tiers=[32,25,24,36,31,21,32,37][k],base=[.17,.24,.15,.135,.19,.39,.26,.18][k];
+    const sway=k===2?(mature?21:14):(r()-.5)*14,lean=r()*16-8;
+    // Older alders and birches fork low into two independent leaders.
+    // Angle the fork so both views retain the split crown.
+    const split=mature&&birch;
+    const axis=(t,fork=0)=>{
+      const offset=fork*max(0,t-.29);
+      return [t*sway+2.33*sin(t*6+k)+offset*22,5+243*t,t*lean+1.56*sin(t*7)+offset*17];
+    };
+    const tiers=round([32,25,24,36,31,21,32,37][k]*(young?.8:mature?.86:1));
+    const base=[.17,.24,.15,.135,.19,.39,.26,.18][k]+(young?-.035:mature?(pine?.12:.072):0);
     const taper=[.88,.71,1.,1.24,.67,.42][k],hang=[.49,.33,.64,.69,.41,.13][k];
     const wind=r()*tau;
-    for(let j=0;j<(birch?207:244);j++)dab(...axis(j/244),2.19-j/138,.54+.31*r(),1);
+    for(let j=0;j<(birch?207:244);j++){
+      const t=j/244,radius=(2.19-j/138)*(young?.81:mature?1.23:1);
+      const bark=k===6?.94+.19*cos(j*1.8):.54+.31*r();
+      dab(...axis(t,split?1:0),radius,bark,1);
+      if(split&&t>.29)dab(...axis(t,-1),radius*.82,bark,1);
+    }
     // Buttress ridges merge into the stem just above the card's soil line.
     for(let j=0;j<5;j++){
       const a=k+j*tau/5,foot=axis(.032);
@@ -185,30 +207,30 @@ function specimens(){
     }
     for(let j=0;j<tiers;j++){
       const f=(j+.8*r())/tiers,t=base+((birch?.862:.986)-base)*f;
-      const trunk=axis(t),dir=j*2.39996;
+      const trunk=axis(t,split?(j%2?1:-1):0),dir=j*2.39996;
       const envelope=birch?.93*sqrt(max(.04,1-(1.95*f-.96)**2)):
-        (1-f)**taper*(.87+.13*sin(f*Math.PI));
-      const size=envelope*(.77+.35*r());
+        (1-f)**(taper*(young?1.17:mature?.71:1))*(.87+.13*sin(f*Math.PI));
+      const size=envelope*(.77+.35*r())*(young?.88:split?.79:1);
       const arms=birch?3:3+floor(r()*5);
       for(let i=0;i<arms;i++){
         const angle=dir+(i+r()*.49)*tau/arms;
         // A sheltered side carries older growth. In the exposed fir the
         // leader and the surviving branch tips lean in the same direction.
-        const shelter=k===2?.76+.29*cos(angle):.94+.09*cos(angle-wind);
+        const shelter=k===2?.76+.29*cos(angle):mature?.87+.17*cos(angle-wind):.94+.09*cos(angle-wind);
         const u=cos(angle),v=sin(angle),reach=(32+r()*26)*size*shelter;
         const bend=(r()-.5)*12,dihedral=(r()-.5)*.40+(pine?.12:0);
         function point(step,side,dy){
           const l=reach*step,b=bend*step*step+side;
-          const rise=birch?l*(.40+.28*f):l*(.34*step-hang*(1.-.85*f)+dihedral);
+          const rise=birch?l*(.40+.28*f):l*(.34*step-hang*(1.-.85*f)+dihedral+(young?.14:0));
           return [trunk[0]+l*u-b*v,min(249,trunk[1]+rise+dy),trunk[2]+l*v+b*u];
         }
         const elbow=point(.55,0,0);
         twig(trunk,elbow,1.22,.34,1);
         twig(elbow,point(1,0,0),.66,.45,1);
         if(birch){
-          // Split the leader into overlapping, independently lit sprays
-          // instead of distributing round leaf clumps down the trunk.
-          for(let m=0;m<4;m++){
+          // Split the leader into overlapping sprays with independent
+          // lighting across each cluster of leaves.
+          for(let m=0;m<(young?3:4);m++){
             const b=point(.45+.52*r(),(r()-.5)*21,5+r()*15);
             twig(elbow,b,.81,.42,1);
             const l=.42+.32*r(),spread=5+6*r();
@@ -220,7 +242,7 @@ function specimens(){
                 twig(b,leaf,.76,l*.84,.64);
                 // Slender hanging shoots on birches, upright terminal
                 // pairs on the broader, rounder alder.
-                const lift=k===6?-5-6*(1-f):3.5;
+                const lift=k===6?-(mature?10:5)-6*(1-f):3.5;
                 const tip=[leaf[0]+3*u,min(249,leaf[1]+lift),leaf[2]+3*v];
                 twig(leaf,tip,1.12,light-.08);
                 dab(...tip,1.36,light+(k===6?-.12:.16));
@@ -231,7 +253,7 @@ function specimens(){
         }else{
           if(f<.27&&r()<.17)continue;
           const needles=3+floor(reach*.27),ray=.39+.32*r();
-          const droop=hang*(.74+.70*r())*(1.-.79*f);
+          const droop=hang*(.74+.70*r())*(1.-.79*f)*(young?.72:mature?1.26:1);
           for(let m=0;m<needles;m++){
             const s=(m+.5)/needles,side=(m%2?1:-1)*(1-s*.47)*(4+9*r())*min(1,3.6*size);
             const drop=1.8*f-droop*(7+17*r())*(1-s*.32);
@@ -271,8 +293,12 @@ function specimens(){
       const b=row<5?0:clamp(.54+(depth[i-5*w]-z)*.052);
       const openings=clamp(1.-.41*(l+r+t+b));
       const shade=clamp(.56*t+.22*(l+r));
-      data[u]=min(a,data[u]*(1.13-.30*shade+.084*(b-t)));
-      data[u+1]=min(a,max(0,.82*data[u+1]+(.09+.23*(l-r))*a));
+      // A second, broader shadow under overhanging limbs gives each
+      // whorl a lit upper rim and a pocket of shade even at low mips.
+      const overhang=row>ceiling-12?0:clamp(.18+(depth[i+12*w]-z)*.058);
+      const relief=1.21-.38*shade+.13*(b-t)-.17*overhang;
+      data[u]=min(a,data[u]*relief);
+      data[u+1]=min(a,max(0,.82*data[u+1]+(.09+.31*(l-r))*a));
       // The lower part of the blue channel is available on leaves.
       // Branches and the trunk stay at the upper end of the range.
       data[u+2]+=(a-data[u+2])*.44*openings;
@@ -303,21 +329,31 @@ function groves(source){
       do center=9+r()*(size-18);while(leaders.some(x=>abs(center-x)<7));
       leaders.push(center);
     }else center=leaders[floor(count*r())]+(r()-.5)*31;
-    // Two mixed profiles carry rounded alder crowns between pointed
-    // leaders. Retain the wind-cut outline on the narrow alpine shelves.
-    const mixed=strip===6||strip===7;
-    const species=palms?(j<count?8:6)+floor(2*r()):mixed&&r()<.46?6+floor(2*r()):floor(6*r());
+    // A woodland edge with scattered alder and a dense floodplain stand.
+    // Retain the wind-cut outline on the narrow alpine shelves.
+    const leaves=strip===6?.43:strip===7?.83:0;
+    const species=palms?(j<count?8:6)+floor(2*r()):leaves&&r()<leaves?6+floor(2*r()):floor(6*r());
     const broadleaf=species===6||species===7;
     const top=floor((j<count?58:44)*(.63+.43*r())*(broadleaf?.76:1));
     const width=floor(top*((broadleaf&&!palms?.68:.41)+.24*r())),left=floor(center-width/2);
     const tone=.71+r()*.44;
+    // Share the near silhouettes at long range. Average the footprint
+    // at bake time so a single thin twig cannot become a solid blob.
+    const column=species+speciesCount*((j+strip)%growthForms);
+    const stepX=128/width,stepY=256/top;
+    const dx=4*floor(stepX*.5),dy=4*stride*floor(stepY*.5);
     for(let y=0;y<top;y++)for(let x=0;x<width;x++){
       if(x+left<2||x+left>=size-2)continue;
       const p=4*(start+left+x+w*y);
-      const s=4*(128*species+floor(128*(x+.5)/width)+stride*floor(255*(y+.5)/top));
-      const f=1-fir[s+3]/255;
-      rgba[p]=min(255,f*rgba[p]+tone*fir[s]);
-      for(let k=1;k<=3;k++)rgba[p+k]=f*rgba[p+k]+fir[s+k];
+      const s=4*(128*column+floor(stepX*(x+.25))+stride*floor(stepY*(y+.25)));
+      const alpha=(fir[s+3]+fir[s+dx+3]+fir[s+dy+3]+fir[s+dx+dy+3])*.25;
+      const f=1-alpha/255;
+      rgba[p+3]=f*rgba[p+3]+alpha;
+      for(let k=0;k<3;k++){
+        const v=s+k;
+        const mean=(fir[v]+fir[v+dx]+fir[v+dy]+fir[v+dx+dy])*.25;
+        rgba[p+k]=min(rgba[p+3],f*rgba[p+k]+(k?mean:tone*mean));
+      }
     }
   }
   const atlas=new T.DataTexture(rgba,w,h);
@@ -368,6 +404,11 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
   const streets=u.street.value.image,river=u.runoff?.value?.image;
   const side=distant?span*3:span,count=distant?23:32;
   const x0=i*side,z0=j*side,pitch=side/count;
+  const left=floor(x0/25)+1608,top=floor(z0/25)+2448;
+  const right=Math.ceil((x0+side)/25)+1608,bottom=Math.ceil((z0+side)/25)+2448;
+  // The ocean margin is wider than the largest grove tile. Even a
+  // partial tile at the survey edge is entirely open water.
+  if(left<0||top<0||right>=4096||bottom>=4096)return {box:new T.Box3(),data:new Float32Array(),rocks:new Float32Array()};
   let seed;
   const rand=()=>(seed=advance(seed))/4294967296;
   const noise=(x,z,period,channel=0)=>{
@@ -378,22 +419,22 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
       +(earth[(xx+zp)*4+channel]*(1-f)+earth[(xp+zp)*4+channel]*f)*g)/255;
   };
   const height=(x,z)=>{
-    const k=((x&4095)+(z&4095)*4096)*4;
+    const k=(x+z*4096)*4;
     return (field[k]<<4)+(field[k+1]>>4)-224;
   };
   // Biome transitions are kilometres wide. Sample once per tile, then
   // dither the species boundary per root with an independent seed.
-  const cityEdge=inCity(x0+side*.5,z0+side*.5,side*.5+grovePad);
+  // A distant cluster beside a street can reach into the opposite
+  // corner of a 432 m tile. Test the half diagonal, not half the side.
+  const cityEdge=inCity(x0+side*.5,z0+side*.5,side*Math.SQRT1_2+grovePad);
   const regionWeights=biomeWeights(x0+side*.5,z0+side*.5);
   const {tropical,desert,frozen,forest,alpine}=regionWeights;
   const lift=treelineLift(regionWeights),ceiling=1100+lift;
   // Reject open sea and high peaks before scattering. The base surface
   // is triangular, so its extrema must occur at the survey vertices.
   if(!gardens){
-    const a=floor(x0/25)+1608,b=floor(z0/25)+2448;
-    const c=Math.ceil((x0+side)/25)+1608,d=Math.ceil((z0+side)/25)+2448;
     let lo=Infinity,hi=-Infinity;
-    survey:for(let z=b;z<=d;z++)for(let x=a;x<=c;x++){
+    survey:for(let z=top;z<=bottom;z++)for(let x=left;x<=right;x++){
       const h=height(x,z);
       lo=min(lo,h);hi=max(hi,h);
       if(hi>=6&&lo<=ceiling)break survey;
@@ -401,6 +442,8 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
     if(hi<6||lo>ceiling)return {box:new T.Box3(),data:new Float32Array(),rocks:new Float32Array()};
   }
   const instances=[],rocks=[];
+  const site=forestSite(x0+side*.5,z0+side*.5,side*.5);
+  const survey=site>=0?{stock:0,height:0,leaf:0,weight:0}:null;
   const stocking=(1+.15*forest)*(1-.97*desert)*(1-.65*frozen)*(1-.30*alpine);
   const scatter=random(Math.imul(i,38279)^Math.imul(j,17491));
   let low=Infinity,high=-Infinity;
@@ -494,10 +537,18 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
     const thicket=gorge?smooth(.16,.61,.46*stand+.29*grove+.25*patch):smooth(.20,.54,.45*stand+.55*grove);
     // Taper the crowns around openings. The same stand, grove and
     // elevation-shifted grain set the evergreen tint on the terrain.
-    const density=cover*thicket*stocking;
+    if(survey){
+      sampleForest(x,z,survey,site,stand,grove);
+      if(site===glacierSurvey&&survey.weight)valleyShelter(survey,y,grade);
+    }
+    const weight=survey?survey.weight:0;
+    const density=cover*(weight?surveyedCover(thicket,survey):thicket)*stocking;
     if(rand()>=density)continue;
     const grain=noise(x+.32*y+62*(region-.5),z-.43*y+62*(patch-.5),367);
-    const tone=.43*stand+.34*grove+.23*grain;
+    // Use the crest-to-hollow variation on both sides of the impostor
+    // transition. Avoid uniform mid-green canopies on broad plateaux.
+    const baseTone=clamp(.5+1.24*(.43*stand+.34*grove+.23*grain-.5));
+    const tone=weight?clamp(baseTone+weight*(.15*survey.leaf+.16*(.46-survey.height/31))):baseTone;
     // Wind-cut shoulders carry shorter, narrow firs. In sheltered bowls
     // the same moisture field favours taller stands and mixed broadleaf
     // crowns. Neighbours share an age bias without sharing a height.
@@ -505,10 +556,17 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
     const moisture=.51*grain+.29*patch+.20*grove;
     const age=.855+.28*moisture-.09*exposed;
     const growth=(.72+.28*smooth(.08,.82,density))*(.78+.22*line)*age;
-    const deciduous=(1-smooth(168,498,y))*(1.-exposed)*smooth(.36,.72,moisture);
+    const sheltered=(1-smooth(168,498,y))*(1.-exposed);
+    const localLeaf=sheltered*smooth(.36,.72,moisture);
+    const leaf=weight?survey.leaf:0;
+    const mixedLeaf=localLeaf+.83*weight*(leaf*sheltered-localLeaf);
+    const estuary=gorge?0:(1-smooth(21,112,y))*sheltered;
+    const deciduous=mixedLeaf+.46*estuary*(1-mixedLeaf);
     // Negative pigments encode the sheltered larch and willow stands.
     // The matching macro field continues on the painted mountain slopes.
-    const season=gorge?smooth(.45,.70,.5*patch+.32*stand+.18*grove+.043*bank)*(1-smooth(305,583,y)):0;
+    const flush=gorge?smooth(.45,.70,.5*patch+.32*stand+.18*grove+.043*bank)*(1-smooth(305,583,y)):
+      groveSeason(y,up,regionWeights,patch,stand,grove,leaf,weight);
+    const season=flush>.08?flush:0;
     // The ordinary pigment range is [-1,1]. Keep positive values above
     // one reserved for talus shadow heights, and reuse the lower bands
     // for both close and distant regional foliage.
@@ -516,8 +574,15 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
     const jungle=pick<tropical,arid=pick<desert;
     const frost=pick<max(frozen,alpine*smooth(280,800,y));
     const palette=jungle?2:arid?4:frost?6:0;
+    const alder=frost?0:clamp(deciduous*((gorge?.14+.19*season:.31+.24*estuary+.16*season)+.40*weight));
+    // The height survey describes a stand, not a single tree. Keep
+    // variation between neighbours and give the far group its dominant
+    // crown rather than the average (which includes young understory).
+    const maturity=weight?max(4,survey.height):0;
     if(distant){
-      const h=min(27,(18+9*rand())*(.69+.31*line)*(.57+.43*outcrop)*growth*(arid?.19:1+.11*forest));
+      const size=rand(),local=18+9*size;
+      const crown=local+.72*weight*(maturity*(.96+.27*size)-local);
+      const h=min(27,crown*(.69+.31*line)*(.57+.43*outcrop)*growth*(arid?.19:1+.11*forest));
       // A long row on an escarpment cuts through multiple ledges. Limit
       // the elevation change across each group to two crown heights.
       const spread=rand(),aspect=min(2.16+.84*spread,(1.68+.32*spread)/sqrt(max(.01,grade)));
@@ -529,14 +594,22 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
       if(jungle)strip=narrow?16+floor(4*rand()):20+floor(2*rand());
       else if(narrow)strip=8+floor(8*rand());
       else if(arid)strip=6+floor(2*rand());
-      else strip=floor((6+2*(frost?0:deciduous))*rand());
+      else{
+        // Each strip spans several crowns. Choose the mix of broadleaf
+        // and fir silhouettes, including the edge of the willow belt.
+        const fraction=alder+(1-alder)*bank*.86;
+        const dense=smooth(.11,.76,fraction);
+        const mixed=min(1,fraction/(.43+.40*dense));
+        const pick=rand();
+        strip=pick>=mixed?floor(6*(pick-mixed)/(1-mixed)):pick<mixed*dense?7:6;
+      }
       instances.push(x,y,z,h,w,strip,rand(),palette?-palette-tone:season?-season:tone,sx,sz);
       low=min(low,y-15);high=max(high,y+h+15);
       continue;
     }
     const scrub=!palette&&bank>.15&&rand()<bank*.86;
     const palm=jungle&&rand()<.37+.39*(1-smooth(35,180,y));
-    const birch=arid||(jungle?!palm:!frost&&(scrub||rand()<deciduous*(gorge?.14+.19*season:.31)));
+    const birch=arid||(jungle?!palm:!frost&&(scrub||rand()<alder));
     const roll=rand();
     let species;
     if(palm)species=8+floor(roll*2);
@@ -545,11 +618,16 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
     else if(exposed>.22+.38*(roll-.5))species=grain>.47?2:3;
     else if(moisture<.43)species=stand>.53?1:5;
     else species=grove>.49?0:4;
-    const h=arid?1.2+rand()*3.5:scrub?1.95+5.35*rand():min(31,(6+rand()*18.5)*(.67+.34*line)*(.69+.56*stand)*(birch?.67:1)*(.67+.33*outcrop)*growth*(1+.16*forest));
+    const size=rand(),local=6+size*18.5;
+    const crown=local+.72*weight*(maturity*(.49+.77*size)-local);
+    const h=arid?1.2+size*3.5:scrub?1.95+5.35*size:min(31,crown*(.67+.34*line)*(.69+.56*stand)*(birch?.67:1)*(.67+.33*outcrop)*growth*(1+.16*forest));
     const breadth=species===2||species===3?.37:species===5?.50:.42;
     const w=h*(scrub||arid?1.05+.56*rand():birch?.71+.29*rand():palm?.59+.23*rand():breadth+.26*rand()),r=w*.5+.4;
-    if(fieldEdge<r||town&&blocked(streets,mx,mz,r/5,2))continue;
-    const tint=rand(),pigment=palette?-palette-tone:season?-season:clamp(tone+.23*(rand()-.5));
+    if(fieldEdge<r||town&&blocked(streets,mx,mz,r/5,2)||weight&&r>6&&nearRoute(x,z,r))continue;
+    const tint=rand();
+    // Keep the same stand pigment at both distances. Different crowns
+    // modulate it in the shader, after the near and far fields agree.
+    const pigment=palette?-palette-tone:season?-season:clamp(tone+.23*(rand()-.5));
     const base=grade>.39?ground(x,z):y;
     instances.push(x,base,z,h,w,species,tint,pigment,sx,sz);
     // Low, irregular clumps of willow follow the dry contour of the
@@ -566,7 +644,12 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
   }
   if(gardens)for(const [x,y,z,h,w,seed] of gardens){
     if(airfieldEdge(x,z)<w*.5+.4)continue;
-    instances.push(x,y,z,h,w,6+floor(seed*2),seed,.43+.34*seed,0,0);
+    // Garden roots are fixed by the parcel planner. Use neighbourhood
+    // colour so warm avenues transition into the neighbouring woodland.
+    const local=noise(x,z,311),grove=noise(x,z,109);
+    const warm=groveSeason(y,1,regionWeights,noise(x,z,3540,1),local,grove,.79,.48)*(.61+.5*seed);
+    const tone=.23+.30*local+.36*seed;
+    instances.push(x,y,z,h,w,6+floor(seed*2),seed,warm>.14?-min(1,warm):tone,0,0);
     low=min(low,y);high=max(high,y+h);
   }
   const pad=distant?grovePad:rocks.length?33:13;
@@ -578,18 +661,19 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
 // Index it once and reuse the exact same placement as near-bank shadows.
 // Extending this strip does not extend the forest or its planting work.
 function stoneBanks(river){
-  const {data,width}=river,bank=new Map();
+  const bank=new Set();
+  if(!river)return bank;
+  const {data,width}=river;
   for(let k=0;k<data.length;k+=4){
     if(data[k+3]<=36||data[k+2]>=65)continue;
     const x=10200+(k/4%width)*25,z=-18400+floor(k/(4*width))*25;
     for(let i=floor((x-12.5)/span);i<=floor((x+12.5)/span);i++){
       for(let j=floor((z-12.5)/span);j<=floor((z+12.5)/span);j++){
-        const id=i*65536+j;
-        if(!bank.has(id))bank.set(id,{id,i,j,x:(i+.5)*span,z:(j+.5)*span});
+        bank.add(i*65536+j);
       }
     }
   }
-  return [...bank.values()];
+  return bank;
 }
 function stoneBands(rocks){
   if(!rocks.length)return null;
@@ -626,6 +710,11 @@ varying vec3 mist;
 void main(){
   vec3 center=root.xyz;
   float h=root.w,w=form.x,seed=form.z;
+#ifndef GROVES
+  // The same immutable seed selects the form for the profile, overhead
+  // view, both crossed cards and the shadow, independent of detail tier.
+  float specimen=form.y+${speciesCount}.0*floor(fract(seed*29.)*${growthForms}.0);
+#endif
   vec3 delta=cameraPosition-center;
   float d=length(delta);
   float fade=1.-smoothstep(.65*rangeM,rangeM,d);
@@ -640,7 +729,7 @@ void main(){
   fade*=smoothstep(crownRange*(.40+.16*seed),crownRange*(.72+.12*seed),d);
   fade*=1.-smoothstep(.49,.91,eye.y);
 #elif defined(CANOPY)
-  topCenter=(form.y+.5)*.1;
+  topCenter=(specimen+.5)/${atlasColumns}.0;
   fade=1.-smoothstep(rangeM*(.50+.18*seed),rangeM*(.84+.16*seed),d);
 #elif defined(CROSS)
   fade*=1.-smoothstep(.76,.995,eye.y);
@@ -664,7 +753,7 @@ void main(){
     if(d<225.)p.y=mix(p.y,fineElevation(p.xz)+.165,.8*(1.-smoothstep(149.,225.,d)));
     firUV=local;topUV=local;
     shape=vec3(0.,fade,0.);sunlightLevel=-1.;
-    shade=vec3(p.xz,p.y-form.w);light=vec3(0.);
+    shade=vec3(p.xz,p.y-(form.w>=${seaDatum}.0 ? 0. : form.w));light=vec3(0.);
     gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*(p-cameraPosition),1.);
     return;
   }
@@ -764,7 +853,7 @@ void main(){
   float cell=form.y<8.?form.y+uv.x:form.y<20.?8.+.5*(form.y-8.+uv.x):form.y-6.+uv.x;
   firUV=vec2(cell/16.,uv.y);
 #else
-  firUV=vec2((form.y+uv.x)/10.,(slot+uv.y)*.4);
+  firUV=vec2((specimen+uv.x)/${atlasColumns}.0,(slot+uv.y)*.4);
 #endif
   topUV=vec2(firUV.x,.8+.2*uv.y);
 #ifdef CANOPY
@@ -775,7 +864,7 @@ void main(){
     float phase=6.283185*seed;
     vec2 axis=vec2(cos(phase),sin(phase));
     vec2 planar=right*crown.x+away*crown.y;
-    topUV=vec2(topCenter,.9)+vec2(flip*dot(planar,axis)*.1,dot(planar,vec2(-axis.y,axis.x))*.2);
+    topUV=vec2(topCenter,.9)+vec2(flip*dot(planar,axis)/${atlasColumns}.0,dot(planar,vec2(-axis.y,axis.x))*.2);
     right=mix(right,axis,upView);
   }
 #endif
@@ -788,20 +877,28 @@ void main(){
 #else
   float palette=floor(max(0.,-form.w)*.5);
   float leaf=palette==0.?max(0.,-form.w):0.;
-  float tone=palette>0.?-form.w-2.*palette:leaf>0. ? .5 : form.w;
+  float tone=palette>0.?-form.w-2.*palette:leaf>0. ? .38+.24*seed : form.w;
   vec3 spruce=conifer(tone);
   vec3 wood=spruce;
-  #ifndef GROVES
-    vec3 alder=mix(vec3(.033,.071,.031),vec3(.112,.143,.046),tone);
-    wood=mix(wood,alder,step(5.5,form.y));
+  #ifdef GROVES
+    float rounded=(.43*step(5.5,form.y)+.40*step(6.5,form.y))*(1.-step(7.5,form.y));
+  #else
+    float rounded=step(5.5,form.y);
   #endif
-  if(palette==1.)wood=mix(vec3(.012,.064,.026),vec3(.093,.214,.041),tone);
-  if(palette==2.)wood=mix(vec3(.096,.065,.033),vec3(.244,.209,.078),tone);
+  vec3 alder=mix(vec3(.018,.061,.036),vec3(.138,.161,.037),tone);
+  wood=mix(wood,alder,rounded);
+  if(palette==1.)wood=mix(vec3(.006,.052,.036),vec3(.098,.214,.038),tone);
+  if(palette==2.)wood=mix(vec3(.061,.070,.036),vec3(.254,.198,.068),tone);
   if(palette==3.){
     float snow=mix(smoothstep(.14,.92,position.y),.89,upView);
     wood=mix(vec3(.016,.046,.043),vec3(.43,.56,.65),snow*(.56+.44*tone));
   }
-  wood=autumn(wood,leaf*(.76+.34*seed))*(.70+seed*.63);
+  float crest=mix(smoothstep(.2,.97,position.y),.86,upView);
+  wood=autumn(wood,leaf*(.62+.23*seed+.16*crest+.19*rounded))*(.72+seed*.56);
+  // Copper tips and gold crowns are sparse amongst moss-green foliage.
+  // Keep the variation rooted in the tree, independent of camera and sun.
+  wood*=mix(vec3(1.),vec3(1.11,.64,.73),smoothstep(.57,.94,leaf)*seed);
+  wood*=mix(vec3(.83,.93,1.07),vec3(1.12,1.03,.89),crest);
   // Cool, waxy needles catch the skylight. Conifer groups retain their
   // own tint even where individual needles are smaller than a pixel.
   wood*=mix(vec3(.88,1.,1.23),vec3(1.11,1.,.84),fract(form.y*.38));
@@ -873,7 +970,7 @@ void main(){
     if(shape.x>0.){
       // Rotating a square can expose texels from its neighbours. The
       // projected plan is round, so clip against the empty outer gutter.
-      vec2 edge=abs(topUV-vec2(topCenter,.9))*vec2(20.,10.);
+      vec2 edge=abs(topUV-vec2(topCenter,.9))*vec2(${2*atlasColumns}.0,10.);
       float inside=1.-smoothstep(.94,.993,max(edge.x,edge.y));
       tree=mix(tree,textureGrad(firs,topUV,dx.zw,dy.zw)*inside,shape.x);
     }
@@ -912,7 +1009,7 @@ const talusVertex=`
 attribute vec4 root,form;
 attribute vec2 grade;
 uniform float rangeM;
-varying vec3 surface;
+varying vec3 surface,slab;
 varying vec4 lighting;
 varying vec2 strata;
 varying float coverage;
@@ -921,7 +1018,7 @@ void main(){
   float reach=rangeM*(root.w<${chipSize}?${chipReach}:root.w<${blockSize}?${blockReach}:1.);
   coverage=1.-smoothstep(.77*reach,reach,d);
   if(coverage==0.){
-    surface=vec3(0.);lighting=vec4(0.);strata=vec2(0.);
+    surface=slab=vec3(0.);lighting=vec4(0.);strata=vec2(0.);
     gl_Position=vec4(2.,2.,2.,1.);
     return;
   }
@@ -943,15 +1040,21 @@ void main(){
               (q.x+.29*q.z+.17*q.y)*root.w/(1.9+1.4*seed))+joint;
   q.xz=axis*(q.xz*vec2(root.w,form.y));
   q.y=(q.y-.218)*form.x+mix(.68,.39,cap)*dot(q.xz,grade);
+  // One 8–10 m granite plate with an independent offset on each axis.
+  // Isotropic scale preserves the face normal reconstructed below.
+  slab=q*(.096+.027*seed)+vec3(joint,seed);
   surface=root.xyz+q;
   float blocked=field(root.xz+sun.xz*282.,1.25)-root.y-sun.y*282.;
   float hill=field(root.xz+sun.xz*710.,2.)-root.y-sun.y*710.;
-  lighting=vec4(seed,form.w,1.-smoothstep(-23.,20.,max(blocked,hill*.4)),q.y/form.x);
+  // Decode before interpolation so tiny perspective errors cannot turn
+  // individual dry pixels into whitewater on an upland rock.
+  float datum=form.w>=${seaDatum}.0 ? -1. : form.w;
+  lighting=vec4(seed,datum,1.-smoothstep(-23.,20.,max(blocked,hill*.4)),q.y/form.x);
   gl_Position=projectionMatrix*vec4(mat3(viewMatrix)*(surface-cameraPosition),1.);
 }`;
 const talusFragment=`
 uniform sampler2D graniteMap;
-varying vec3 surface;
+varying vec3 surface,slab;
 varying vec4 lighting;
 varying vec2 strata;
 varying float coverage;
@@ -959,27 +1062,44 @@ void main(){
   // Fade only the outermost pixels with a stable screen-door pattern.
   // Even the first visible silhouette has its final position and size.
   if(coverage<1.&&coverage<fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715)))))discard;
-  vec3 n=normalize(cross(dFdx(surface),dFdy(surface)));
+  // Keep millimetre-scale derivatives local to the block even at the
+  // survey limits. The wet line and weathering still span whole banks.
+  vec3 n=normalize(cross(dFdx(slab),dFdy(slab)));
   vec3 planes=n*n;
   planes*=planes;
   planes/=dot(planes,vec3(1.));
-  vec3 q=surface/32.;
+  // Skew the mirrored edges across each face after finding its normal.
+  vec3 q=slab+.27*slab.zxy;
   vec2 uv=surface.xz+vec2(.44,-.71)*surface.y;
   vec4 grains=texture2D(earth,uv/19.);
-  vec4 stoneCut=texture2D(graniteMap,q.zy)*planes.x+
-    texture2D(graniteMap,q.xz)*planes.y+texture2D(graniteMap,q.xy)*planes.z;
+  vec3 stoneCut=texture2D(graniteMap,q.zy).rgb*planes.x+
+    texture2D(graniteMap,q.xz).rgb*planes.y+texture2D(graniteMap,q.xy).rgb*planes.z;
   float seam=stoneCut.g-.405;
   float vein=abs(grains.g-.33+seam*.77);
   float quartz=1.-smoothstep(.006,.052,vein);
   n=normalize(n+vec3(grains.b-.5,seam,grains.a-.5)*.72);
-  float height=surface.y-lighting.y+.65*(grains.r-.5);
+  bool upland=lighting.y<0.;
+  float height=surface.y-max(0.,lighting.y)+.65*(grains.r-.5);
   float dry=smoothstep(.33,4.46,height+2.3*(grains.r-.5));
   float occlusion=.25+.75*smoothstep(-.09,.83,lighting.w);
   vec3 stone=mix(vec3(.049,.063,.082),vec3(.292,.327,.348),lighting.x);
   stone*=clamp(.93+3.46*seam+.54*(grains.g-.5)+.365*quartz,.22,1.93)*(.24+.76*dry);
+  if(upland){
+    // Warm oxidized sandstone, darker island basalt, moss in the north
+    // and frost on exposed ledges. Share the terrain's biome transitions.
+    vec4 region=biomeAt(surface.xz);
+    stone*=mix(vec3(1.),vec3(1.71,1.02,.59),region.g);
+    stone*=mix(vec3(1.),vec3(.57,.61,.64),region.r);
+    float moss=region.a*dry*smoothstep(.35,.84,n.y+.57*seam)*smoothstep(.34,.67,grains.r);
+    stone=mix(stone,vec3(.113,.143,.055)*(.55+grains.g),.7*moss);
+    float frost=max(region.b,smoothstep(1360.,2280.,height));
+    float drift=smoothstep(.55,.95,n.y+.54*seam+.4*(grains.r-.5));
+    stone=mix(stone,vec3(.67,.74,.81)*(.75+.43*grains.g),frost*drift*dry);
+  }
   // Resolve fine edges only on approach. Use the existing stone samples
   // for variation so no extra texture lookups are needed along the river.
-  vec2 resolved=1.-smoothstep(vec2(.035,.016),vec2(.19,.093),fwidth(strata));
+  vec2 span=fwidth(strata);
+  vec2 resolved=1.-smoothstep(vec2(.035,.016),vec2(.19,.093),span);
   float closeRock=1.-smoothstep(145.,510.,distance(cameraPosition,surface));
   if(closeRock>0.){
     vec2 cut=fract(strata+vec2(.21*seam,.094*(grains.r-.5)))-.5;
@@ -987,10 +1107,20 @@ void main(){
     float lip=resolved.x*(1.-smoothstep(.01,.062,abs(cut.x-.092)));
     float split=resolved.y*(1.-smoothstep(.004,.031,abs(cut.y)))*
       (1.-smoothstep(.23,.67,grains.g));
+    // Short splinters peel off between the main joints. Fade out by
+    // their projected width before the cuts become a moving pinstripe.
+    if(fidelityTier>1.5){
+      float fine=1.-smoothstep(.048,.21,3.73*span.y+.17*span.x);
+      float chip=fract(3.73*strata.y-.17*strata.x+.39*seam+.22*grains.g)-.5;
+      float flake=fine*clamp(.48-4.2*seam,0.,1.);
+      split=max(split,.71*flake*(1.-smoothstep(.009,.078,abs(chip))));
+      lip=max(lip,.86*flake*(1.-smoothstep(.01,.094,abs(chip-.103))));
+    }
     stone*=1.+closeRock*(.23*lip-.37*bed-.49*split);
     // Iron staining in leached joints, a pale high-water mark and
     // crustose lichen confined to dry, sky-facing ledges.
-    float rust=smoothstep(.42,.79,grains.r)*max(bed,split);
+    float oxide=smoothstep(.023,.102,stoneCut.r-stoneCut.b);
+    float rust=max(.76*oxide,smoothstep(.42,.79,grains.r)*max(bed,split));
     stone*=mix(vec3(1.),vec3(1.38,.84,.61),closeRock*rust);
     float tide=1.-smoothstep(.038,.205,abs(height-.78-.28*seam));
     stone+=vec3(.045,.042,.032)*closeRock*tide*(1.-split);
@@ -1152,13 +1282,15 @@ export function createForest(scene,uniforms,common,ground){
   const talus=tier(scene,u,common,'TALUS',6400);
   const groups=tier(scene,{...u,firs:{value:groves(u.firs.value)}},common,'GROVES',54000);
   const cache=new Map(),gardens=new Map(),visible=[],order=[];
-  const outerCache=new Map(),waterfalls=new Map();
+  const outerCache=new Map(),waterfalls=new Map(),deposits=new Map();
   let sceneSize=-1,crossings,banks;
   const radius=Math.ceil(Math.max(crowns[4],woods[4]/3)/span+1.45);
-  for(let i=-radius;i<=radius;i++)for(let j=-radius;j<=radius;j++)order.push([i,j,Math.hypot(i,j)*span]);
+  const stoneRadius=Math.ceil(stoneRange[2]/span+1.75);
+  for(let i=-stoneRadius;i<=stoneRadius;i++)for(let j=-stoneRadius;j<=stoneRadius;j++)order.push([i,j,Math.hypot(i,j)*span]);
   order.sort((a,b)=>a[2]-b[2]);
   const frustum=new T.Frustum(),matrix=new T.Matrix4(),box=new T.Box3();
   function prepare(){
+    banks??=stoneBanks(u.runoff?.value?.image);
     // The cascades are constructed after terrain loading. A camera can
     // have populated its visible tiles while that load was in progress.
     if(crossings!==scene.userData.crossingLayouts){
@@ -1181,6 +1313,18 @@ export function createForest(scene,uniforms,common,ground){
       gardens.get(key).push(tree);
     }
   }
+  // The same immutable stone list feeds both long-range silhouettes and
+  // near collisions. Do not plant a forest to inspect a distant rock.
+  function bandsFor(i,j,id){
+    let bands=deposits.get(id);
+    if(bands===undefined){
+      const stones=banks.has(id)?
+        (cache.get(id)??plantTile(u,i,j,null,ground,false,true)).rocks:
+        scatterStones(u,i,j,span,ground);
+      deposits.set(id,bands=stoneBands(stones));
+    }
+    return bands;
+  }
   // Sampling an off-camera strike uses the exact same seeds, garden trees
   // and clearances as drawing it. Never edit a tile already held by a tier.
   function readTile(i,j,distant,changes){
@@ -1188,6 +1332,19 @@ export function createForest(scene,uniforms,common,ground){
     const existing=(changes.size&&changes.get(id))||pool.get(id);
     if(existing)return existing;
     const tile=plantTile(u,i,j,distant?null:gardens.get(id),ground,distant);
+    if(!distant){
+      if(!banks.has(id)){
+        const bands=bandsFor(i,j,id);
+        if(bands){
+          tile.rocks=bands.near.rocks;
+          tile.box.union(bands.box);
+        }
+      }
+      if(tile.data.length)for(let a=i-1;a<=i+1;a++)for(let b=j-1;b<=j+1;b++){
+        const key=a*65536+b;
+        if(!banks.has(key))clearStoneRoots(tile,bandsFor(a,b,key),i*span,j*span,span);
+      }
+    }
     for(const waterfall of waterfalls.values())clearSpillway(tile,waterfall);
     if(crossings)for(const crossing of crossings)if(crossing)clearCrossing(tile,crossing);
     tile.i=i;tile.j=j;
@@ -1201,7 +1358,8 @@ export function createForest(scene,uniforms,common,ground){
     const level=u.fidelityTier.value;
     const far=u.crownRange.value=crowns[level],limit=woods[level];
     damage.seek(time-(weather?.startTime||0),pos);
-    if(!u.relief.value||pos.y>forestCeiling+limit){
+    const reach=stoneRange[quality];
+    if(!u.relief.value||pos.y>max(forestCeiling+limit,3900+reach)){
       canopy.hide();branches.hide();shade.hide();talus.hide();groups.hide();return;
     }
     prepare();
@@ -1216,13 +1374,18 @@ export function createForest(scene,uniforms,common,ground){
         let tile=(changes.size&&changes.get(id))||pool.get(id);
         if(!tile){
           box.min.set(i*side-grovePad,0,j*side-grovePad);
-          box.max.set(i*side+side+grovePad,forestCeiling,j*side+side+grovePad);
+          // Above the treeline nearby rock contacts still use this batch.
+          const ceiling=!distant&&level&&dist<shadowReach[level]+span*1.75?3900:forestCeiling;
+          box.max.set(i*side+side+grovePad,ceiling,j*side+side+grovePad);
           if(!frustum.intersectsBox(box)||box.distanceToPoint(pos)>range)continue;
           tile=readTile(i,j,distant,changes);
         }
         if((!tile.data.length&&!tile.rocks.length)||!frustum.intersectsBox(tile.box))continue;
-        tile.distance=tile.box.distanceToPoint(pos);
-        if(tile.distance<range&&(!distant||tile.distance>far*.4-side*1.5))visible.push(tile);
+        const distance=tile.box.distanceToPoint(pos);
+        if(distance>=range||distant&&distance<=far*.4-side*1.5)continue;
+        tile=damage.trees(tile);
+        tile.distance=distance;
+        visible.push(tile);
       }
       if(pool.size>1103){
         for(const [key,tile] of pool){
@@ -1240,27 +1403,25 @@ export function createForest(scene,uniforms,common,ground){
     }else{
       branches.hide();shade.hide();
     }
-    const reach=stoneRange[quality],river=u.runoff?.value?.image;
-    if(!river||pos.x<10200-reach-50||pos.y>reach+300){
+    if(pos.y>reach+3900){
       talus.hide();return;
     }
-    banks??=stoneBanks(river);
     visible.length=0;
     const cx=floor(pos.x/span),cz=floor(pos.z/span);
-    for(const cell of banks){
-      if(cell.bands===null||(cell.x-pos.x)**2+(cell.z-pos.z)**2>(reach+span+25)**2)continue;
-      if(!cell.bands){
-        box.min.set(cell.x-120,-50,cell.z-120);
-        box.max.set(cell.x+120,300,cell.z+120);
+    for(const [dx,dz,dist] of order){
+      if(dist>reach+span*1.75)break;
+      const i=cx+dx,j=cz+dz,id=i*65536+j;
+      let bands=deposits.get(id);
+      if(bands===undefined){
+        box.min.set(i*span-42,-84,j*span-42);
+        box.max.set((i+1)*span+42,3900,(j+1)*span+42);
         if(!frustum.intersectsBox(box)||box.distanceToPoint(pos)>reach)continue;
-        const tile=cache.get(cell.id)??plantTile(u,cell.i,cell.j,null,ground,false,true);
-        cell.bands=stoneBands(tile.rocks);
-        if(!cell.bands)continue;
+        bands=bandsFor(i,j,id);
       }
+      if(!bands)continue;
       // Preserve the original long-range survey across rewind. Each
       // damaged tile lazily owns its own near, mid and far fragment lists.
-      const changed=damage.near.get(cell.id);
-      let bands=cell.bands;
+      const changed=damage.near.get(id);
       if(changed?.intactEnd!==undefined){
         if(changed.fractureBands===undefined)changed.fractureBands=stoneBands(changed.rocks);
         bands=changed.fractureBands;
@@ -1273,10 +1434,12 @@ export function createForest(scene,uniforms,common,ground){
       const tile=distance<chipReach*reach?near:distance<blockReach*reach?mid:far;
       if(!tile.rocks.length)continue;
       tile.distance=distance;
-      tile.priority=(cell.i-cx)**2+(cell.j-cz)**2;
       visible.push(tile);
     }
-    visible.sort((a,b)=>a.priority-b.priority);
+    if(deposits.size>4200)for(const id of deposits.keys()){
+      const i=round(id/65536),j=id-i*65536;
+      if(abs(i-cx)>stoneRadius||abs(j-cz)>stoneRadius)deposits.delete(id);
+    }
     talus.update(visible,reach);
   };
 }

@@ -146,8 +146,9 @@ export function createMountainPort(parent,uniforms,common,ground,batch,register,
   paint(-6,35,12,.36,ochre);
   for(let i=0;i<3;i++)for(let j=0;j<4-i;j++){
     const x=-10+i*4,z=31-j*6.1;
-    const done=track(lot(x,z,1.82,4.28,deck+1.47),deck,'car',[near]);
-    parkedCar(near,(u,y,v)=>P(x-u,deck+y,z-v),[ivory,red,steel,navy,0xb7b9b8][(2*i+j)%5]);
+    const car=lot(x,z,1.82,4.28,deck+1.47);
+    const done=track(car,deck,'car',[near]);
+    parkedCar(near,(u,y,v)=>P(x-u,deck+y,z-v),[ivory,red,steel,navy,0xb7b9b8][(2*i+j)%5],car);
     done();
   }
 

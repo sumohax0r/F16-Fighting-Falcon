@@ -2,7 +2,8 @@ import test,{before,afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import {solidHit} from '../dist/solids.js';
 import {readFile} from 'node:fs/promises';
-import {Scene,PerspectiveCamera,Vector3,Matrix4} from '../dist/three.module.js';
+import {Scene,PerspectiveCamera,Vector3,Matrix4,Frustum,InstancedMesh,BoxGeometry,Color} from '../dist/three.module.js';
+import {vehicleView} from '../dist/vehicle-damage.js';
 import {createTerrain,ground,resetTerrain} from '../dist/terrain.js';
 import {updateFree} from '../dist/practice.js';
 import {resetScenery} from '../dist/settlements.js';
@@ -29,6 +30,72 @@ function seek(time,x=1003,z=1260){
   terrain.update(camera,time,fronts[0],1);
 }
 
+test('traffic packs paint and poses together across a jittered main view and a reverse-facing pod',()=>{
+  const view=new PerspectiveCamera(60,1,1,5000),pod=view.clone();
+  const geometry=new BoxGeometry(),mesh=new InstancedMesh(geometry,undefined,4);
+  geometry.userData.closeStart=6;
+  geometry.setDrawRange(0,12);
+  const prepare=vehicleView(mesh,4,210),col=new Color();
+  for(const [i,z] of [35,-40,70,-700].entries()){
+    mesh.setMatrixAt(i,new Matrix4().makeTranslation(0,0,z));
+    mesh.setColorAt(i,col.setRGB(Math.abs(z)/1024,0,0));
+  }
+  prepare(view);
+  for(let i=0;i<4;i++){
+    mesh.getColorAt(i,col);
+    assert.equal(col.r,Math.abs(instance(mesh,i).z)/1024);
+  }
+  pod.rotation.y=Math.PI;pod.updateMatrixWorld();
+  mesh.onBeforeRender(null,scene,pod);
+  assert.equal(mesh.count,4,'pod retains the cars behind the pilot');
+  mesh.onAfterRender();
+  view.projectionMatrix.elements[8]+=.002;
+  view.projectionMatrix.elements[9]-=.002;
+  mesh.onBeforeRender(null,scene,view);
+  assert.equal(mesh.count,2);
+  assert.equal(instance(mesh).z,-40);
+  assert.equal(instance(mesh,1).z,-700);
+  assert.deepEqual(geometry.drawRange,{start:6,count:30});
+  mesh.onAfterRender();
+  assert.deepEqual(geometry.drawRange,{start:0,count:12});
+  assert.equal(mesh.count,4);
+});
+
+test('road vehicles share one index between a close pass, distant view and zoomed pod',()=>{
+  const scope=new PerspectiveCamera(60,1,1,50000);
+  for(const [name,budget] of [['Road traffic',450],['Delivery vans',588]]){
+    seek(4,1600,0);
+    const cars=mesh(name),p=instance(cars),g=cars.geometry,index=g.index;
+    camera.position.copy(p).y+=35;
+    camera.lookAt(p);camera.updateMatrixWorld();
+    terrain.update(camera,4,fronts[0],1);
+    const total=cars.count;
+    for(const a of Object.values(g.attributes))assert.ok(a.array.every(Number.isFinite));
+    function draw(view){
+      cars.onBeforeRender(null,scene,view);
+      const {start,count}=g.drawRange,instances=cars.count;
+      cars.onAfterRender(null,scene,view);
+      assert.equal(cars.count,total);
+      assert.equal(index,g.index);
+      assert.equal(index.version,0);
+      assert.ok(start+count<=index.count);
+      return {instances,start,triangles:count/3};
+    }
+    const near=draw(camera);
+    assert.ok(near.instances>0&&near.instances<total);
+    assert.ok(near.triangles>=3*budget&&near.triangles<=5*budget);
+    scope.position.copy(p).y+=720;
+    scope.fov=60;scope.lookAt(p);scope.updateProjectionMatrix();scope.updateMatrixWorld();
+    const far=draw(scope);
+    assert.ok(far.instances>0&&far.start===0&&far.triangles<=budget);
+    scope.fov=6;scope.updateProjectionMatrix();
+    assert.equal(draw(scope).triangles,near.triangles);
+    scope.lookAt(p.x,p.y+900,p.z);scope.updateMatrixWorld();
+    assert.equal(draw(scope).instances,0);
+    assert.deepEqual(draw(camera),near);
+  }
+});
+
 for(const name of ['Road traffic','Delivery vans','Skala traffic'])test(name+' uses rendered poses for hits and restores after a replay seek',()=>{
   const bridge=name==='Skala traffic';
   const draw=t=>seek(t,bridge?1850:1600,bridge?-7000:0);
@@ -47,6 +114,15 @@ for(const name of ['Road traffic','Delivery vans','Skala traffic'])test(name+' u
   assert.notEqual(drop(p,3)?.kind,'car');
   const wreck=mesh('Burnt vehicles');
   assert.ok(wreck.visible);
+  const scope=new PerspectiveCamera(60,1,.1,5000);
+  scope.position.copy(p).y+=30;
+  scope.lookAt(p);scope.updateMatrixWorld();
+  assert.equal(wreck.geometry.drawRange.count,250*3);
+  wreck.onBeforeRender(null,scene,scope);
+  assert.equal(wreck.count,1);
+  assert.ok(wreck.geometry.drawRange.count>=3*250*3);
+  wreck.onAfterRender();
+  assert.equal(wreck.geometry.drawRange.count,250*3);
   draw(4.3);
   const air=instance(wreck);
   const panel=air.clone().setY(air.y+.25);
@@ -58,6 +134,55 @@ for(const name of ['Road traffic','Delivery vans','Skala traffic'])test(name+' u
   resetWorld();draw(4);
   assert.equal(cars.count,count);
   assert.equal(drop(p,3)?.kind,'car');
+});
+
+test('freight detail reuses three draws and its frustum follows both ends of the siding',()=>{
+  const engine=mesh('Harbor locomotive'),carts=mesh('Container wagons'),track=mesh('Harbor siding');
+  const pieces=[engine,carts,track];
+  function triangles(height,t=0){
+    const z=1260+118*Math.sin(t*.056);
+    camera.position.set(1003,height,z);
+    camera.lookAt(1003,0,z);camera.updateMatrixWorld();
+    terrain.update(camera,t,fronts[0],1);
+    return pieces.map(({geometry:g})=>Math.min(g.index.count,g.drawRange.count)/3);
+  }
+  const close=triangles(80),buffers=pieces.map(m=>m.geometry);
+  const medium=triangles(400);
+  for(const [i,m] of pieces.entries()){
+    assert.equal(m.geometry,buffers[i]);
+    assert.equal(m.geometry.groups.length,0);
+    assert.ok(close[i]>=3*medium[i]&&close[i]<=5*medium[i]);
+  }
+  assert.deepEqual(pieces.map(m=>m.count),[1,5,1]);
+  const far=triangles(1900);
+  assert.ok(far.every((n,i)=>n>0&&n<medium[i]));
+  const scope=camera.clone();
+  scope.fov=4;scope.updateProjectionMatrix();
+  for(const [i,m] of pieces.entries()){
+    assert.equal(m.geometry,buffers[i]);
+    const range={...m.geometry.drawRange};
+    m.onBeforeRender(null,scene,scope);
+    assert.equal(m.geometry.drawRange.count/3,close[i]);
+    m.onAfterRender();
+    assert.deepEqual(m.geometry.drawRange,range);
+  }
+  const frustum=new Frustum(),clip=new Matrix4();
+  for(const t of [28,84,0]){
+    assert.deepEqual(triangles(100,t),close);
+    frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    for(const m of [engine,carts]){
+      assert.ok(m.frustumCulled&&frustum.intersectsObject(m));
+      const matrix=new Matrix4();
+      for(let i=0;i<m.count;i++){
+        m.getMatrixAt(i,matrix);
+        const bound=m.geometry.boundingSphere.clone().applyMatrix4(matrix);
+        assert.ok(m.boundingSphere.center.distanceTo(bound.center)+bound.radius<=m.boundingSphere.radius);
+      }
+    }
+  }
+  camera.lookAt(1003,500,1260);camera.updateMatrixWorld();
+  frustum.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  assert.ok(!frustum.intersectsObject(engine)&&!frustum.intersectsObject(carts));
 });
 
 test('a freight hit stops the consist, preserves surviving cars and reverses cleanly in replay',()=>{

@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import {Flight,NM,position} from '../dist/flight.js';
 import {PerspectiveCamera,Group} from '../dist/three.module.js';
 import {drawMap,miniMap} from '../dist/chart.js';
+import {drawChartRoads} from '../dist/chart-roads.js';
+import {carrier} from '../dist/airfields.js';
+import {chartPlaces} from '../dist/chart-places.js';
+import {campaignRoute} from '../dist/chart-campaign.js';
+import {sortieRoute} from '../dist/chart-sorties.js';
+import {missions,campaign,sortie} from '../dist/missions.js';
 import {drawHud} from '../dist/hud.js';
 import {projector} from '../dist/combiner.js';
 import {battleWeapon,baseTarget} from '../dist/battle-hud.js';
@@ -30,11 +36,11 @@ function install(t,globals){
   }
 }
 
-function chart(t,f,m={path:[],index:0}){
+function chart(t,f,m={path:[],index:0},device){
   const panel=new EventTarget(),canvas=new EventTarget(),ctx=pen(),tasks=new Map();
   let resize,dispose,closed=false;
   t.after(()=>dispose?.());
-  const tools=['in','out','clear','aircraft','fit'].map(chart=>Object.assign(new EventTarget(),{dataset:{chart}}));
+  const tools=['in','out','clear','aircraft','fit','overview'].map(chart=>Object.assign(new EventTarget(),{dataset:{chart}}));
   const status={classList:{toggle(){}},append(){}},info={children:[{},{},{}]};
   panel.querySelector=k=>({'#chartInfo':info,'#chartStatus':status,'#chartClear':tools[2],
     '#close':{click(){closed=true;dispose()}}}[k]);
@@ -45,7 +51,7 @@ function chart(t,f,m={path:[],index:0}){
   install(t,{document:{createElement:()=>({getContext:()=>ctx})},window:{devicePixelRatio:2},
     ResizeObserver:class{constructor(fn){resize=fn}observe(){}disconnect(){resize=null}},
     requestAnimationFrame:fn=>{tasks.set(1,fn);return 1},cancelAnimationFrame:k=>tasks.delete(k)});
-  dispose=drawMap(canvas,f,m);
+  dispose=drawMap(canvas,f,m,'',device);
   function paint(){const draw=tasks.get(1);tasks.clear();draw?.()}
   function send(type,x,y,id=0,data={}){
     const event=new Event(type,{cancelable:true});
@@ -59,10 +65,129 @@ function chart(t,f,m={path:[],index:0}){
     Object.defineProperty(event,'target',{value:canvas});
     panel.dispatchEvent(event);return event.defaultPrevented;
   }
-  return {canvas,send,tap,click,key,paint,status,ctx,dispose,resize:()=>resize?.(),closed:()=>closed};
+  return {canvas,send,tap,click,key,paint,status,clear:tools[2],fix:info.children[1],ctx,dispose,resize:()=>resize?.(),closed:()=>closed};
 }
 
-test('cursor zoom, drag and resize preserve world coordinates across the terrain repeat',t=>{
+test('End shows the whole survey once, Home restores the route and radar never tiles the edges',t=>{
+  const f=jet(),m={id:0,path:[],index:0};
+  const {ctx,key,click,paint}=chart(t,f,m);
+  assert.ok(key('End'));
+  // Before the asynchronous contour overlay arrives, only the survey is drawn.
+  paint();
+  assert.equal(ctx.calls.filter(k=>k==='drawImage').length,1);
+  for(const name of ['PORT ALDER','SOLANA','SUMMIT CITY']){
+    assert.equal(ctx.labels.filter(s=>s===name).length,1,name);
+  }
+  ctx.calls.length=ctx.labels.length=0;
+  click('in');
+  for(let i=0;i<12;i++)click('out');
+  paint();
+  assert.equal(ctx.calls.filter(k=>k==='drawImage').length,1);
+  ctx.labels.length=0;
+  assert.ok(key('Home'));paint();
+  assert.ok(!ctx.labels.includes('SUMMIT CITY'));
+  for(const x of [-40200,51200,62200,110500]){
+    f.pos.x=x;
+    const radar=pen();
+    miniMap(radar,f,m,0,0,90);
+    assert.equal(radar.calls.filter(k=>k==='drawImage').length,x===110500?0:1,'radar at '+x);
+  }
+});
+
+test('a zoomed deck accepts taps across the landing area while nearby water remains a distinct mark',t=>{
+  const f=jet(),m={id:0,path:[],index:0};
+  f.pos.set(carrier.x,500,carrier.z);
+  const ui=chart(t,f,m);
+  ui.click('aircraft');
+  for(let i=0;i<20;i++)ui.click('in');
+  ui.paint();
+  ui.tap(500,300+carrier.touchdown);
+  assert.deepEqual(waypoint(f).toArray(),[carrier.x,carrier.y,carrier.z]);
+  ui.tap(500,300+carrier.halfLength+12);
+  assert.equal(waypoint(f).z,carrier.z+carrier.halfLength+12);
+});
+
+test('the mobile world view stays uncluttered on drag and Atlas icons still select a join',t=>{
+  const f=jet();
+  f.pos.set(2000,1200,1000);
+  const tanker={id:1,name:'Atlas 2',pos:position(11000,7800,-10000),heading:0,speed:220,ias:280,
+    forward:f.forward.clone(),rot:f.rot.clone()};
+  const m={id:0,tankers:[tanker]},ui=chart(t,f,m);
+  ui.canvas.clientWidth=844;ui.canvas.clientHeight=294;ui.resize();
+  ui.click('overview');ui.paint();
+  const tags=ui.ctx.labels;
+  for(const name of ['PORT ALDER','SOLANA','SUMMIT CITY','CARRIER 72','NORTH COAST'])assert.ok(tags.includes(name),name);
+  assert.ok(!tags.includes('SUMMIT ORCHARDS'));
+  assert.ok(!tags.some(s=>s.startsWith('ATLAS 2')));
+  tags.length=0;
+  ui.send('pointerdown',150,120);ui.send('pointermove',130,120);ui.send('pointerup',130,120);
+  ui.paint();
+  assert.ok(!tags.some(s=>s.startsWith('ATLAS 2')));
+  // The tanker is at survey center, now 20 px left of the screen center.
+  ui.tap(402,147,1);ui.paint();
+  assert.equal(m.refueling.target,tanker);
+  assert.ok(tags.some(s=>s.startsWith('ATLAS 2')));
+});
+
+test('multiplayer updates a moving target label and bearing without a tanker',t=>{
+  let poll;
+  install(t,{setInterval:fn=>{poll=fn;return 1},clearInterval:id=>{if(id===1)poll=null}});
+  const f=jet(),target=position(f.pos.x,900,f.pos.z-1852);
+  const actor={id:2,name:'Alpha',pos:target.toArray(),alive:true};
+  const m={online:true,id:0,playerId:1,targetId:2,target,networkFrame:{actors:[actor]}};
+  const ui=chart(t,f,m);
+  ui.paint();assert.match(ui.fix.textContent,/ALPHA +000° +\/ +1.0 NM/);
+  target.set(f.pos.x+1852,900,f.pos.z);
+  actor.pos=target.toArray();actor.name='Bravo';
+  ui.ctx.labels.length=0;
+  poll();ui.paint();
+  assert.match(ui.fix.textContent,/BRAVO +090° +\/ +1.0 NM/);
+  assert.ok(ui.ctx.labels.includes('BRAVO'));
+  assert.ok(!ui.ctx.labels.includes('ALPHA'));
+  ui.dispose();assert.equal(poll,null);
+});
+
+test('the current objective is visible on opening and refitting each campaign and board chart',async t=>{
+  for(const id of [...campaign,21,20,22,23,24,18,25])await t.test(missions[id].name,t=>{
+    const m=sortie(id),f=new Flight(missions[id].start,()=>0,()=>{});
+    const {points,index}=campaignRoute(m)||sortieRoute(m);
+    const name=points[index].label,ui=chart(t,f,m);
+    ui.paint();
+    assert.ok(ui.ctx.labels.includes(name),name);
+    assert.ok(ui.fix.textContent.startsWith(name+'  '),ui.fix.textContent);
+    ui.ctx.labels.length=0;
+    ui.canvas.clientWidth=375;ui.canvas.clientHeight=668;
+    ui.resize();ui.click('fit');ui.paint();
+    assert.ok(ui.ctx.labels.includes(name),'portrait · '+name);
+  });
+});
+
+test('the Skala span remains visible between offscreen abutments and never repeats',()=>{
+  const ctx=pen();
+  const paint=x=>drawChartRoads(ctx,(u,v)=>[u-x+150,v+7000+90],1,300,180);
+  paint(1850);
+  assert.ok(ctx.calls.includes('lineTo'));
+  ctx.calls.length=0;
+  paint(1850+102400);
+  assert.ok(!ctx.calls.includes('lineTo'));
+});
+
+test('each named place has a readable label when centered at close range',t=>{
+  const f=jet(),ui=chart(t,f);
+  for(let i=0;i<12;i++)ui.click('in');
+  for(const [w,h] of [[1000,600],[375,668],[740,240]]){
+    ui.canvas.clientWidth=w;ui.canvas.clientHeight=h;ui.resize();
+    for(const {name,x,z} of chartPlaces()){
+      f.pos.set(x,1200,z);
+      ui.ctx.labels.length=ui.ctx.calls.length=0;
+      ui.click('aircraft');ui.paint();
+      const tag=name.toUpperCase();
+      assert.equal(ui.ctx.labels.filter(s=>s===tag||s.startsWith(tag+'  ·  ')).length,1,name+' '+w+'×'+h);
+    }
+  }
+});
+
+test('cursor zoom, drag and resize preserve world coordinates beyond survey boundaries',t=>{
   const f=jet(),ui=chart(t,f);
   ui.paint();
   assert.equal(ui.canvas.width,2000);
@@ -97,6 +222,22 @@ test('touch pinch anchors the midpoint and neither pinch nor cancellation places
   click('fit');paint();
 });
 
+test('chart commands follow the active input in the footer without changing the route',t=>{
+  const f=jet(),ui=chart(t,f,undefined,'keyboard');
+  assert.match(ui.status.innerHTML,/<kbd>Enter<\/kbd>Set waypoint/);
+  assert.match(ui.clear.innerHTML,/<kbd>Del<\/kbd>Clear/);
+  ui.send('wheel',610,140,0,{deltaY:-20});
+  assert.match(ui.status.innerHTML,/<kbd>Click<\/kbd>Set waypoint/);
+  assert.match(ui.status.innerHTML,/<kbd>Scroll<\/kbd>Zoom/);
+  ui.send('pointerdown',140,80,1);ui.send('pointercancel',140,80,1);
+  assert.match(ui.status.innerHTML,/<kbd>Tap<\/kbd>Set waypoint/);
+  assert.match(ui.status.innerHTML,/<kbd>Pinch<\/kbd>Zoom/);
+  assert.equal(ui.clear.innerHTML,'Clear');
+  ui.key('ArrowLeft');
+  assert.match(ui.status.innerHTML,/<kbd>Arrows<\/kbd>Pan/);
+  assert.equal(waypoint(f),undefined);
+});
+
 test('keyboard pans the center marker, forwards M and Escape, and closing cancels terrain work',t=>{
   const timers=new Map();
   let id=0;
@@ -114,6 +255,8 @@ test('keyboard pans the center marker, forwards M and Escape, and closing cancel
   while(timers.size)next();
   ui.paint();assert.ok(ui.ctx.calls.includes('putImageData'));
   ui.key('Delete');assert.equal(waypoint(f),undefined);
+  ui.key('Enter');assert.ok(waypoint(f));
+  assert.ok(ui.key('Backspace'));assert.equal(waypoint(f),undefined);
   ui.key('Home');next();ui.dispose();assert.equal(timers.size,0);
   assert.equal(ui.key('ArrowDown'),false);
 });
@@ -125,8 +268,13 @@ test('a controller can place and clear marks without the opening X or closing B 
   install(t,{navigator:{getGamepads:()=>[pad]},setInterval:fn=>{poll=fn;return 5},clearInterval:()=>{poll=null}});
   const f=jet(),ui=chart(t,f);
   const button=(i,on)=>{pad.buttons[i].pressed=on;poll()};
+  assert.match(ui.status.innerHTML,/<kbd>A<\/kbd>Set waypoint/);
+  assert.match(ui.clear.innerHTML,/<kbd>Y<\/kbd>Clear/);
   poll();button(2,false);assert.ok(!ui.closed());
+  ui.key('Home');
+  assert.match(ui.status.innerHTML,/<kbd>Enter<\/kbd>Set waypoint/);
   pad.axes[0]=1;poll();pad.axes[0]=0;
+  assert.match(ui.status.innerHTML,/<kbd>Left stick<\/kbd>Pan/);
   button(0,true);button(0,false);
   assert.ok(waypoint(f).x>f.pos.x);
   button(3,true);button(3,false);assert.equal(waypoint(f),undefined);

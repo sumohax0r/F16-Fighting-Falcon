@@ -6,6 +6,7 @@ import {Vector3,Scene,PerspectiveCamera} from '../dist/three.module.js';
 import {createTerrain,ground} from '../dist/terrain.js';
 import {along,direction} from '../dist/pass.js';
 import {crosswindEdge} from '../dist/field.js';
+import {groveSeason} from '../dist/forest-palette.js';
 
 const scene=new Scene(),camera=new PerspectiveCamera(60,16/9,1,74000);
 let terrain,maps;
@@ -67,6 +68,37 @@ test('individuals and distant groves have irregular spacing and matching evergre
   const near=stand(trees,144/22,144/32),far=stand(groves,432/16,432/23);
   assert.ok(near.short>.1&&near.tall>.1,'mixed canopy heights');
   assert.ok(Math.abs(near.tone-far.tone)<.02);
+});
+
+test('Port Alder keeps a mixed canopy and pockets of autumn colour across both draw distances',()=>{
+  const x=-28400,z=-30300;
+  const warmth=view(x,ground(x,z)+160,z).map(layer=>{
+    let needle=0,rounded=0,copper=0,green=0;
+    const count=layer.length/10;
+    assert.ok(count>1000,'woodland sample');
+    for(let i=0;i<layer.length;i+=10){
+      const species=layer[i+5],pigment=layer[i+7];
+      if(species<6)needle++;
+      if(species===6||species===7)rounded++;
+      if(pigment>=0)green++;
+      if(pigment<-.4&&pigment>=-1)copper++;
+    }
+    assert.ok(needle>count*.15&&rounded>count*.15,'varied crown profiles');
+    assert.ok(green>count*.33&&copper>count*.07,'patches of warm and cool foliage');
+    return copper/count;
+  });
+  assert.ok(Math.abs(warmth[0]-warmth[1])<.1,'warm foliage persists into the distance');
+});
+
+test('autumn favours low broadleaf stands and stays out of non-temperate regions',()=>{
+  const woods={tropical:0,frozen:0,desert:0,forest:1};
+  const tint=(y,up,leaf,zone=woods)=>groveSeason(y,up,zone,.55,.52,.47,leaf,1);
+  const estuary=tint(26,1,.9);
+  assert.ok(estuary>tint(206,1,.9)&&estuary>tint(26,1,.035));
+  assert.equal(tint(765,1,.9),0);
+  assert.equal(tint(26,.41,.9),0);
+  for(const climate of ['desert','tropical','frozen'])
+    assert.equal(tint(26,1,.9,{...woods,[climate]:1}),0);
 });
 
 test('wind-cut firs favour exposed slopes while alder stands favour sheltered ground',()=>{

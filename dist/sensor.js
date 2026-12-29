@@ -1,6 +1,7 @@
 import * as T from './three.module.js';
 import {clamp,DEG} from './flight.js';
 import {survey} from './payload.js';
+import {carrier} from './airfields.js';
 
 // The zoomed pod sees the ground tens of kilometres from the jet. Its
 // normal outer terrain rings can easily hide a small structure. Draw a
@@ -198,7 +199,7 @@ export function targetingCamera(renderer,landscape){
     if(screen.width!==resolution)screen.setSize(resolution,resolution);
     u.pod.value=pod?resolution:0;
     const d=f.pos.distanceTo(m.sensor);
-    const span=pod?s.span??560:m.id===7||m.sandbox&&!m.air&&m.ships?264:m.id===6?192:m.sandbox&&!m.air?(m.surfaceLabel==='CARRIER'?382:m.surfaceLabel==='HANGAR'?178:76):54;
+    const span=pod?s.span??560:m.id===7||m.sandbox&&!m.air&&m.ships?264:m.id===6?192:m.sandbox&&!m.air?(m.surfaceLabel==='CARRIER'?carrier.halfLength*2.4:m.surfaceLabel==='HANGAR'?178:76):54;
     const burst=m.blastAge<2.8?1+Math.min(2.5,m.blastAge*.88):1;
     optics.position.copy(f.pos).addScaledVector(f.up,-1.1);
     if(pod)optics.up.copy(s.screenUp??s.runIn);
@@ -225,16 +226,32 @@ export function targetingCamera(renderer,landscape){
     try{capture(renderer,pod&&s.plan?.kind!=='ship'?s.target:null,pod)}
     finally{renderer.setClearColor(previousColor);renderer.setRenderTarget(null)}
   }
-  function show(m,W,H){
+  function show(m,W,H,touch=false,bounds){
     if(!m.scope)return;
     if(m.strike?.optics&&!m.strike.pilotView){
       // Leave the task card and view selector reachable in both orientations.
       // A squarer tablet has room below the card, a phone fits between thumbs.
       const tall=H>=W,tablet=!tall&&W<1.56*H&&H>=580;
-      const size=Math.round(tall?Math.min(.92*W,.53*H):tablet?.66*H:
+      let size=Math.round(tall?Math.min(.92*W,.53*H):tablet?.66*H:
         Math.min(.41*W,.78*H,Math.max(120,.90*H-52)));
       const center=H*(tall?.445:tablet?.50:.467);
-      const x=Math.round((W-size)*.5),y=Math.round(Math.min(center-size*.5,H*.95-size-52));
+      let bottom=H*.95-52;
+      if(touch){
+        // The mobile stick and Release key stay visible in optics mode.
+        // Use the cached flight bounds. Rotating with the other controls
+        // hidden can leave only the layout defaults until the next run.
+        const edge=Math.max(bounds?.left??12,bounds?.right??12);
+        const between=W-2*(edge+(bounds?.columns??(W<=590?128:203))+6);
+        const bar=bounds?.bar??46;
+        const stick=clamp(Math.min(.35*W,.19*H),96,150);
+        const deck=(bounds?.bottom??12)+(bounds?.key??52)+bar+stick+28;
+        const above=H-deck-(bounds?.top??8)-bar-72;
+        if(tall&&above>between){
+          size=Math.min(size,Math.max(160,Math.floor(above)));
+          bottom=Math.max(size+6,H-deck);
+        }else size=Math.min(size,Math.max(160,Math.floor(between)));
+      }
+      const x=Math.round((W-size)*.5),y=Math.round(Math.min(center-size*.5,bottom-size));
       m.inset={x,y,size};
       inset.scale.set(size/W,size/H,1);
       inset.position.x=-1+(2*x+size)/W;

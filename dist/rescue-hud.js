@@ -1,5 +1,6 @@
 import {clamp,FT,KTS,headingText} from './flight.js';
 import {descentTime,rescueSurface} from './rescue.js';
+import {drawControlHint} from './control-hint.js';
 
 const {min,max,round,abs,sin,cos,PI}=Math;
 const white='#f1f8ff',muted='#c5d8e5',green='#96ffc9',gold='#ffcc68',red='#ff937b';
@@ -96,12 +97,29 @@ export function drawRescueHud(c,W,H,f,m,u,touch,ground){
     }
     label(free?'Automatic chute armed':under?hazards[under]+' below':'Land on clear, level ground',14,open||free?94:71,16,under?gold:muted,194);
     c.restore();
+    // The guidance stays aligned with the two 54 px holds, which stack
+    // beside the stick on compact phones. Both phases use the same row.
+    const width=294,controls=touch&&W<500?122:62;
+    function steering(){
+      const hint=(x,w,label,...keys)=>drawControlHint(c,x,free?43:70,w,15,label,...keys);
+      if(touch&&!u.gamepad){
+        hint(14,103,free?'Stick to steer':'Turn with stick');
+        hint(121,70,'Up dives');
+        hint(195,88,free?'Down slows':'Down brakes');
+      }else if(u.gamepad){
+        hint(14,119,'Turn','Left stick');
+        hint(137,62,'Dive','Up');
+        hint(203,80,free?'Slow':'Brake','Down');
+      }else{
+        hint(14,92,'Turn','←','→');
+        hint(116,69,'Dive','↑');
+        hint(197,82,free?'Slow':'Brake','↓');
+      }
+    }
     if(free){
-      const width=280,controls=touch&&W<500?122:62;
       panel(W-right-width*scale,H-bottom-controls-62*scale,width,62,gold);
       label('Steer toward clear ground',14,17,19,white,width-26);
-      label(u.gamepad||touch?'Stick to steer   ·   Up dives   ·   Down slows':
-        '←  →  Turn       ↑  Dive       ↓  Slow',14,42,16,muted,width-26);
+      steering();
       c.restore();
     }
     if(scan){
@@ -117,9 +135,7 @@ export function drawRescueHud(c,W,H,f,m,u,touch,ground){
       }else if(low&&(bank||fast)){
         tone=gold;cue=bank?'Level the canopy':'Brake for landing';
       }else if(low)cue='Hold steady for landing';
-      const width=294,height=85;
-      // Two 54 px holds sit below the guidance, stacked on compact phones.
-      const controls=touch&&W<500?122:62;
+      const height=88;
       panel(W-right-width*scale,H-bottom-controls-height*scale,width,height,tone);
       label(cue,14,18,21,tone,width-28);
       for(let i=0;i<9;i++){
@@ -137,9 +153,7 @@ export function drawRescueHud(c,W,H,f,m,u,touch,ground){
         c.strokeStyle=green;c.lineWidth=2;
         c.beginPath();c.moveTo(mark-5,54);c.lineTo(mark,49);c.lineTo(mark+5,54);c.stroke();
       }
-      label(u.gamepad?'Left stick   ·   Up dives   ·   Down brakes':touch?
-        'Turn with stick   ·   Up dives   ·   Down brakes':
-        '←  →  Turn       ↑  Dive       ↓  Brake',14,68,16,white,width-29);
+      steering();
       c.restore();
     }
     if(u.drag){

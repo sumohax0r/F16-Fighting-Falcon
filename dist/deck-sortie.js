@@ -5,8 +5,8 @@ import {weaponCode,refuel} from './payload.js';
 import {reloadWeapons} from './reload.js';
 import {actor,facing,nm,clock,burst} from './story-tools.js';
 
-const deck=[carrier.x,carrier.y+gearY,carrier.z+100];
-const final=[carrier.x,180,carrier.z+3100];
+const deck=[carrier.x,carrier.y+gearY,carrier.z+carrier.touchdown];
+const final=[carrier.x,deck[1]+(3100-carrier.touchdown)*.0524,carrier.z+3100];
 const runway=[airport.x,airport.y+gearY,1320];
 const spec={
   name:'The Empty Deck',call:'',icon:'flight',duration:'6–13 min',weather:2,mode:'Carrier escort',
@@ -185,7 +185,8 @@ function recover(f,m,dt,play,toast,s){
   if(lined&&dz<m.path[2].z-end.z+800){m.index=3;s.goAround=false}
   if(!s.divert&&f.arrest&&f.surface==='carrier')s.trapped=true;
   if(!f.grounded&&!f.settling)s.trapped=false;
-  if(!s.divert&&!s.trapped&&m.index===3&&dz< -45){
+  // The tail must clear the last wire before we call a missed approach.
+  if(!s.divert&&!s.trapped&&m.index===3&&f.pos.z+5.5<carrier.z+carrier.wires.at(-1)){
     s.bolters++;s.goAround=true;m.index=2;
     transmit(m,f,'Deck · Missed the wires. Power up and come around again.');
   }
@@ -195,6 +196,7 @@ function recover(f,m,dt,play,toast,s){
   m.ratio=.72+.24*(1-clamp(distance(f.pos,end)/8500));
   if(f.grounded&&serviceAt(f)===field&&(s.divert||s.trapped)){
     if(m.loadout){refuel(f);reloadWeapons(f,m,()=>{},()=>{})}
+    if(f.arrested)f.catReady=true; // Continue flight can go straight to the shuttle.
     m.done=true;m.ratio=1;s.flags.carrier=!s.divert;s.clean=!s.divert&&!s.bolters;
     m.text='Both jets home · Service complete';
     s.reward=s.divert?'Crew commendation earned. Both jets have fresh tanks at North Coast.':

@@ -1,7 +1,9 @@
 import {position,clamp,NM} from './flight.js';
 import {Quaternion} from './three.module.js';
 import {actor,burst,facing} from './story-tools.js';
-import {aimAt,launch,flyMissile,transmit,visible} from './operations.js';
+import {flyMissile,transmit,visible} from './operations.js';
+import {stepSalvo} from './air-salvo.js';
+import {scanSortie,nextTrack,cycleSortie,designate,releaseTrack} from './sortie-tracks.js';
 import {pilotSkill} from './difficulty.js';
 
 const start=[-23000,2850,37000];
@@ -120,7 +122,7 @@ function missiles(f,m,s,dt,ground,play,toast){
 
 function formation(f,m,s,dt,ground,play){
   const {finch,jets:[red,blue,gold,grey]}=s;
-  if(!s.role&&(red.hidden||red.pos.z>=f.pos.z||!m.rockets.length&&red.pos.distanceTo(f.pos)<NM||f.time>110)){
+  if(!s.role&&(red.hidden||red.pos.z>=f.pos.z||!m.rockets.some(shot=>shot.track===red)&&red.pos.distanceTo(f.pos)<NM||f.time>110)){
     s.role=red.hidden?'attack':'cover';
     if(s.role==='attack')transmit(m,f,'Finch · There’s my gap. I’ll take Gold. Get Blue off my tail!');
     else transmit(m,f,'Finch · Red got through. I’ll stay back and clear your tail. You take Blue.');
@@ -152,44 +154,45 @@ function formation(f,m,s,dt,ground,play){
   }
 }
 
-function weapons(f,m,s,alive,dt,ground,play,toast){
-  if(!m.rockets.length){
-    const [red,,gold]=s.jets;
-    const assigned=s.finch.hidden?null:s.role==='attack'?gold:s.role==='cover'?red:null;
-    const covered=jet=>jet===assigned&&(s.finch.rounds||s.flights.some(a=>a.victim===jet));
-    // A pilot who has overshot can turn onto another contact immediately.
-    // Never switch a round already in flight to a fresh target.
-    const inSight=alive.find(j=>!covered(j)&&f.pos.distanceTo(j.pos)<2*NM&&facing(f,j.pos)>.98);
-    const target=inSight||(!s.focus.hidden&&!covered(s.focus)?s.focus:alive.find(j=>!covered(j))||alive[0]);
-    if(target!==s.focus){s.focus=target;s.lock=0}
+const sight={cone:.98,minimum:320,reach:2*NM,seconds:.95};
+function weapons(f,m,s,alive,dt,ground,play){
+  const [red,,gold]=s.jets;
+  const assigned=s.finch.hidden?null:s.role==='attack'?gold:s.role==='cover'?red:null;
+  const covered=assigned&&(s.finch.rounds||s.flights.some(a=>a.victim===assigned));
+  const eligible=covered?alive.filter(j=>j!==assigned):alive;
+  const tracks=scanSortie(f,m,eligible,dt,ground,sight);
+  const current=tracks.find(t=>t.target===s.focus),cycle=m.switchTarget;
+  const manual=cycleSortie(m,s,tracks);
+  const t=manual||(current?.valid?current:nextTrack(tracks)||current||tracks[0]);
+  if(!t){
+    s.lock=0;s.tracking=null;s.lockReady=false;
+    s.focus=alive[0];m.target=s.focus.pos;s.label=s.focus.label;
+    m.text='Cover Finch  ·  '+s.label;
+    return;
   }
-  const jet=s.focus;
-  m.target=jet.pos;s.label=jet.label;
-  const range=f.pos.distanceTo(jet.pos);
-  if(!m.rockets.length){
-    const centered=facing(f,jet.pos)>.98;
-    const clear=range<=2*NM&&visible(f.pos,jet.pos,ground);
-    m.aim=s.lock;
-    aimAt(f,m,dt,clear&&centered&&range>320,.95,play);
-    s.lock=m.aim;
-    m.button='Fire';
-    const order=!s.role?'Split Red':jet===s.jets[1]&&s.role==='attack'&&!s.finch.hidden?'Save Finch':'Hunt '+jet.label;
-    m.text=order+'  ·  '+(m.ready?'Fire on '+jet.label:range<320?'Extend and turn back':!centered?'Center '+jet.label:!clear?'Close to 2 NM':'Hold for lock');
-    if(m.ready&&m.action){
-      launch(f,m,true,play);
-      s.lock=m.aim=0;
-    }
+  const jet=s.focus=t.target;
+  const fire=designate(f,m,s,t,play);
+  const order=!s.role&&jet===red?'Split Red':jet===s.jets[1]&&s.role==='attack'&&!s.finch.hidden?'Save Finch':'Hunt '+jet.label;
+  m.text=order+'  ·  '+(m.ready?'Fire on '+jet.label:t.range<=sight.minimum?'Extend and turn back':
+    !t.centered?'Center '+jet.label:!t.clear?'Close to 2 NM':t.lock===1?'Next shot':'Hold for lock');
+  if(fire&&!cycle){
+    const next=releaseTrack(f,m,s,t,play);
+    if(next){s.focus=next.target;m.text='Next  ·  '+next.id}
   }
-  if(m.rockets.length){
-    m.text='Missile away  ·  '+jet.label;
-    const result=flyMissile(f,m,dt,ground);
-    if(!result)return;
-    m.rockets.length=0;
+  if(t.away&&t.selected)m.text='Missile away  ·  '+jet.label;
+}
+
+function playerMissiles(f,m,s,dt,ground,play,toast){
+  stepSalvo(f,m,dt,ground,(shot,result)=>{
+    const jet=shot.track;
     if(result==='hit'){
-      jet.hidden=true;s.kills++;burst(m,f,jet.pos);play('splashDrone');
-      toast(jet.label+' down');
-    }else{play('airBurst');toast('Miss  ·  Reacquire '+jet.label)}
-  }
+      jet.hidden=true;s.kills++;burst(m,f,jet.pos);
+      const index=m.airTracks.findIndex(t=>t.target===jet);
+      if(index>=0)m.airTracks.splice(index,1);
+      m.impacts.at(-1).serial=shot.serial;
+      play('splashDrone');toast(jet.label+' down');
+    }else if(result==='miss'){play('airBurst');toast('Miss  ·  Reacquire '+jet.label)}
+  });
 }
 
 function tick(f,m,dt,play,toast,ground,s){
@@ -200,7 +203,7 @@ function tick(f,m,dt,play,toast,ground,s){
   formation(f,m,s,dt,ground,play);
   missiles(f,m,s,dt,ground,play,toast);
   if(f.failure)return;
-  if(s.focus.hidden)m.rockets.length=0;
+
   const alive=s.jets.filter(j=>!j.hidden);
   const [,blue,gold,grey]=s.jets;
   if(blue.hidden&&!grey.hidden&&!s.crossing&&!gold.hidden&&!s.finch.hidden){
@@ -216,15 +219,19 @@ function tick(f,m,dt,play,toast,ground,s){
     const distance=f.pos.distanceTo(s.finch.pos)/NM;
     const spacing=distance.toFixed(1)+' / 2 NM';
     if(distance>=2&&!grey.hidden&&facing(f,grey.pos)>.9){
-      weapons(f,m,s,alive,dt,ground,play,toast);
+      weapons(f,m,s,alive,dt,ground,play);
       if(!m.rockets.length&&!m.ready)m.text='Finch exposed  ·  '+spacing;
     }else{
+      if(m.airTracks)m.airTracks.length=0;
+      s.manualTrack=null;m.switchTarget=false;
+      s.tracking=null;s.lock=0;s.lockReady=false;
       m.target=s.join.copy(s.finch.pos);
       m.target.x+=420;
       s.label='Finch wing';
       m.text=(distance<2?'Cover Finch  ·  375 kt':'Rejoin Finch')+'  ·  '+spacing;
     }
-  }else if(alive.length)weapons(f,m,s,alive,dt,ground,play,toast);
+  }else if(alive.length)weapons(f,m,s,alive,dt,ground,play);
+  if(m.rockets.length)playerMissiles(f,m,s,dt,ground,play,toast);
   const left=s.jets.filter(j=>!j.hidden).length;
   m.ratio=1-left/4;
   m.index=4-left;

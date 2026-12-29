@@ -4,8 +4,9 @@ import {clamp,DEG,RAD,FT,NM,rangeLabel,headingText,position} from './flight.js';
 import {direction,gateStations,gateHalfWidth} from './pass.js';
 import {miniMap} from './chart.js';
 import {guidance,waypointCue} from './navigation.js';
+import {aircraftStatus} from './aircraft-status.js';
 import {activeTanker,drawTankerGuide} from './atlas-hud.js';
-import {weaponLabel,weaponCode} from './payload.js';
+import {activeWeaponLabel,weaponLabel,weaponCode} from './payload.js';
 import {baseTarget,battleWeapon,battleCue} from './battle-hud.js';
 const {round,floor,sin,cos,abs,PI,min,max,tan}=Math;
 const temp=position(),up=position(),right=position(),dir=position();
@@ -46,9 +47,10 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
   const tanker=activeTanker(f,m);
   const showTanker=tanker&&!warning&&!m.incoming&&!m.rescue&&!f.crashed&&!input.weaponCamera;
   if(cockpit&&showTanker)drawTankerGuide(c,W,H,f,tanker,camera,{
-    cockpit,bounds:touch&&input.bounds,scale,readability,contact:m.target
+    cockpit,input,touch,bounds:touch&&input.bounds,scale,readability,contact:m.target
   });
-  if(cockpit&&!actors&&!contacts&&!lock){if(input.drag)stickCue(c,input.drag);return}
+  const surface=cockpit&&!f.grounded&&m.sandbox&&!m.site?.disabled&&!m.site?.friendly&&m.site?.aim;
+  if(cockpit&&!surface&&!actors&&!contacts&&!lock&&!m.foe&&!m.airTracks?.length){if(input.drag)stickCue(c,input.drag);return}
   c.save();
   const ink='#9fffb4',amber='#ffca57',danger='#ff7652';
   // A thin underprint keeps symbols legible over snow. Blurring every
@@ -111,31 +113,90 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
   // ally chevron or hostile diamond. Keep names apart in tight formations.
   const base=baseTarget(m);
   const labels=[];
+  const tracks=m.airTracks;
+  const primary=tracks?.find(t=>t.selected);
+  // The combiner is fixed to the nose. The helmet cue follows the view,
+  // so a target stays identifiable through the canopy during freelook.
   if(lock){
-    // Keep other callsigns off the selected contact and its range.
     const [x,y]=screen(m.target);
-    if(temp.z>=-1&&temp.z<=1){
+    const r=max(10,S(14)),inFront=temp.z>=-1&&temp.z<=1;
+    const onVisor=inFront&&x>safe+r&&x<W-safe-r&&y>H*.1&&y<H*.66;
+    if(inFront&&(!cockpit||onVisor)){
       const half=max(37,S(54));
       for(const dy of [-1,0,1])labels.push({x,y:y+dy*max(18,S(21)),half});
-      // A helmet cue stays over the selected aircraft during turns,
-      // even in modes without a separate list of nearby actors.
-      const r=max(10,S(14));
-      if(cockpit&&!camera.userData.seekerOnGlass&&x>r&&x<W-r&&y>H*.1&&y<H*.62)
-        drawSeeker(c,x,y,r,m,m.ready?ink:amber,ink);
+    }
+    if(cockpit){
+      const color=m.ready?ink:amber;
+      if(onVisor){
+        // Don't paint over the physical reticle. A high-contrast pointer
+        // and range stay visible even when the combiner is washed out.
+        if(!camera.userData.seekerOnGlass)drawSeeker(c,x,y,r,m,color,ink);
+        const h=y-r*1.65;
+        path([x-r*.47,h-r*.34,x,h,x+r*.47,h-r*.34],color,2.7);
+        const title=lock+'  '+rangeLabel(f.pos.distanceTo(m.target));
+        const size=max(12,S(14));
+        const line=y>H*.12+3*r?h-size-2:y+2.5*r;
+        const w=measure(title,size)/2+6,cx=clamp(x,safe+w,W-safe-w);
+        caption(title,cx,line,size,color);
+        labels.push({x:cx,y:line,half:w});
+      }else{
+        temp.copy(m.target).applyMatrix4(camera.matrixWorldInverse);
+        // Clip to the visible canopy rather than drawing through the
+        // instruments. Aim the pointer using the current camera axes.
+        const angle=temp.z>=0?(temp.x<0?PI:0):Math.atan2(-temp.y,temp.x);
+        const vx=cos(angle),vy=sin(angle);
+        const k=min((mid-safe-r*2)/max(.001,abs(vx)),H*(vy>0?.13:.35)/max(.001,abs(vy)));
+        c.save();c.translate(mid+k*vx,H*.5+k*vy);c.rotate(angle);
+        path([-r,-r*.68,0,0,-r,r*.68],color,2.8);c.restore();
+      }
     }
   }
   function contactName(name,x,y,size,color){
     if(readability===2)size=round(size*1.15);
     const half=measure(name,size)/2+4;
     if(x<half||x>W-half)return;
+    // Move above the velocity vector before attempting the second row.
+    // Otherwise both rows can fall inside the glass's protected area.
+    if(lock&&cockpit&&abs(x-mid)<H*.107+half&&y>H*.44&&y<H*.54)y=H*.44-size*.6;
     // A second row keeps short callsigns visible in a compact formation.
     for(let row=0;row<2;row++,y-=size+5){
       if(y<H*.12+size)return;
-      if(lock&&cockpit&&abs(x-mid)<H*.107+half&&y>H*.44&&y<H*.54)continue;
       if(labels.some(p=>abs(p.x-x)<p.half+half&&abs(p.y-y)<size+4))continue;
       labels.push({x,y,half});
       text(name,x,y,size,color);
       return;
+    }
+  }
+  // Secondary locks retain their own progress. A hollow diamond indicates
+  // the contact, a complete ring a lock, and a muted mark a shot in flight.
+  function hostile(p,t){
+    if(!p||p.distanceToSquared(camera.position)>20000**2)return;
+    if(m.target&&(lock||!cockpit)&&(p===m.target||p.distanceToSquared(m.target)<1))return;
+    const [x,y]=screen(p),r=max(6,S(8));
+    if(!(temp.z>=-1&&temp.z<=1&&x>safe+r&&x<W-safe-r&&y>H*.12&&y<H*(cockpit?.66:.84)))return;
+    const away=t?.away,progress=t?.lock||0;
+    const color=away?'#cedce8':progress>=1?ink:progress>0?amber:danger;
+    // The open centre stays on the airframe as the player looks around.
+    path([x,y-r,x+r,y,x,y+r,x-r,y,x,y-r],color,1.9);
+    if(!away&&progress>0){
+      c.beginPath();c.arc(x,y,r*1.45,-PI*.5,PI*(2*progress-.5));
+      c.strokeStyle=edge;c.lineWidth=3.8;c.stroke();
+      c.strokeStyle=ink;c.lineWidth=2.1;c.stroke();
+    }
+    const label=away?'AWAY':progress>=1?'LOCK':t?.label?.slice(0,13);
+    if(label)contactName(label,x,y-r*1.6-max(8,S(10)),max(12,S(13)),color);
+  }
+  if(tracks?.length){
+    for(const t of tracks)hostile(t.pos,t);
+  }else if(!actors&&m.foe)hostile(m.foe.pos);
+  if(surface){
+    const [x,y]=screen(surface),r=max(8,S(11));
+    if(abs(temp.z)<=1&&x>safe+r&&x<W-safe-r&&y>H*.12&&y<H*.66){
+      const chosen=!m.air&&!m.freeAim&&m.target;
+      const color=chosen?(m.ready?ink:amber):danger;
+      path([x-r,y-r*.6,x-r,y+r,x+r,y+r,x+r,y-r*.6],color,1.9);
+      contactName((m.surfaceLabel||'SITE')+(chosen?'  '+rangeLabel(f.pos.distanceTo(surface)):''),
+        x,y-r-max(8,S(10)),max(12,S(14)),color);
     }
   }
   let selected;
@@ -144,6 +205,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
     for(const actor of actors){
       if(actor.kind==='missile'||actor.kind==='tracer'||!actor.alive||actor.id===m.playerId)continue;
       if(!base&&actor.id===m.targetId&&m.target&&!f.grounded){selected=actor;continue}
+      if(tracks?.some(t=>t.id===actor.id))continue;
       const p=right.fromArray(actor.pos),range=p.distanceToSquared(camera.position);
       if(range>20000**2)continue;
       const [x,y]=screen(p);
@@ -161,6 +223,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
     const r=max(5,S(7));
     for(const actor of contacts.actors){
       if(actor.kind==='missile'||actor.kind==='tracer'||actor.hidden||actor.kind==='beacon'&&actor!==contacts.beacons?.[m.index])continue;
+      if(actor.hostile&&tracks?.some(t=>t.pos===actor.pos||t.pos.distanceToSquared(actor.pos)<1))continue;
       const [x,y]=screen(actor.pos);
       if(!(temp.z>=-1&&temp.z<=1&&x>r&&x<W-r&&y>H*.15&&y<H*(cockpit?.62:.84)))continue;
       const color=actor.hostile?danger:'#74eaff';
@@ -348,7 +411,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
     if(stores||m.id===5||m.id===7||m.strike&&!story||m.sandbox||m.freeAim){
       const tx=x+2,ty=y-S(59);
       const air=stores?sortieMissiles(m):m.id===5||m.air||m.baseMode==='missile',ammo=m.loadout?.[air?'missiles':'bombs']??max(0,(m.id===5?4:2)-m.shots);
-      const label=stores||onlineWeapon||(m.loadout?weaponLabel(m.loadout,air):weaponCode(null,air)+' × '+ammo);
+      const label=stores||onlineWeapon||(m.loadout?(m.sandbox?activeWeaponLabel:weaponLabel)(m.loadout,air):weaponCode(null,air)+' × '+ammo);
       path([tx,ty,tx+8,ty-3,tx+41,ty-3,tx+46,ty-7,tx+46,ty+7,tx+41,ty+3,tx+8,ty+3,tx,ty]);
       text(label,W-pad,ty,max(14,S(18)),ammo&&(!m.online||!m.cooldown)?ink:amber,'right');
     }
@@ -368,10 +431,6 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
     }
     c.restore();
   }
-  const flags=[f.gear>.01||f.gearTarget?(f.gear===1?'GEAR DN':'GEAR'):null,f.brake>.12?'BRAKE':null,input.level?'LEVEL':null].filter(Boolean);
-  const fault=f.damage>.002||f.flameout||f.load>.94;
-  if(flags.length&&!radio&&(!bounds||!fault&&(!m.sandbox||f.grounded)))
-    text(flags.join('  '),mid,statusY,font,amber);
   const clearY=statusY-(radio?34:0);
   const bottomRow=bounds||actionTop<H;
   const below=bottomRow?min(.295*H,max(.06*H,clearY-H*.5-16)):.295*H;
@@ -415,7 +474,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
     if(active){
       const offset=lock?max(34,S(43)):max(28,S(36)),flip=bottomRow&&y+offset>clearY-12;
       if(lock){
-        const name=story?.label||selected?.name?.slice(0,16)||'';
+        const name=story?.label||selected?.name?.slice(0,16)||primary?.label||'';
         const cue=lock+'  '+rangeLabel(f.pos.distanceTo(p));
         if(name&&!far&&!flip)caption(name,x,y-offset,max(12,S(14)),ink);
         caption((name&&(far||flip)?name+'  ':'')+cue,x,y+(flip?-offset:offset),max(13,S(16)),m.ready?ink:amber);
@@ -434,7 +493,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
   // A personal waypoint has its own heading bug and a cyan ring. Draw it
   // below weapon, route and warning symbols, without changing selection.
   if(showTanker)drawTankerGuide(c,W,H,f,tanker,camera,{
-    cockpit,bounds,scale,readability,contact:m.target,headingY,headingTape
+    cockpit,input,touch,bounds,scale,readability,contact:m.target,headingY,headingTape
   });
   if(nav){
     const color='#74efff',r=max(9,S(13));
@@ -499,9 +558,9 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
     target(m.target,true);
   }else if(m.freeAim&&m.lead&&!f.grounded)target(m.lead,false);
   if(status)caption(status,mid,storyY,max(14,S(17)),m.ready?ink:amber);
+  const stats=[];
   if(m.sandbox&&!f.grounded){
-    const stats=[];
-    if(touch)stats.push(onlineWeapon||weaponLabel(m.loadout,m.air));
+    if(touch)stats.push(onlineWeapon||activeWeaponLabel(m.loadout,m.air));
     if(m.online&&m.scores){
       stats.push('K '+m.kills+'   D '+(m.deaths||0));
     }else{
@@ -510,13 +569,8 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
       if(m.dodges)stats.push('DODGED '+m.dodges);
       if(m.tags)stats.push('HITS TAKEN '+m.tags);
     }
-    if(!radio&&(!touch||!fault))
-      text(stats.join('   '),mid,bounds?statusY:touch?H*.729:scoreY,max(12,S(15)));
   }
-  if(fault){
-    const state=f.flameout?(f.relight>0?'AUTO RELIGHT':'ENGINE OUT'):f.damage>.002?'AIRFRAME  '+round(100*(1-f.damage))+'%':'HIGH LOAD';
-    text(state,mid,bounds?clearY:min(H*.738,statusY-17),font,danger);
-  }
+  aircraftStatus(c,W,H,f,m,input,{bounds,scale,readability,compact,pad,rail,cyTape,radio,stats,touch});
   if(warning==='LOW ALTITUDE'&&!small){
     const x=W-rail-max(39,S(52)),y=cyTape-H*.193-max(17,S(26));
     box(x,y,max(92,S(120)),max(19,S(24)),amber);

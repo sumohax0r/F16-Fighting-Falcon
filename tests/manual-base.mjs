@@ -19,9 +19,10 @@ const blue=()=>base(p(airport.x+400,airport.y+200,-613));
 
 test('a swept deck hit uses the asymmetric flight deck at the crossing, never the bounding rectangle or splash',()=>{
   const m=red();
-  assert.equal(baseContact(m.site,deck(38,40,0),deck(38,-20,0)),2/3);
-  assert.equal(baseContact(m.site,deck(-38,40,0),deck(-38,-20,0),80),Infinity);
-  assert.equal(baseContact(m.site,deck(38,40,149),deck(38,-20,149)),Infinity);
+  const edge=38*carrier.scale,stern=149*carrier.scale;
+  assert.equal(baseContact(m.site,deck(edge,40,0),deck(edge,-20,0)),2/3);
+  assert.equal(baseContact(m.site,deck(-edge,40,0),deck(-edge,-20,0),80),Infinity);
+  assert.equal(baseContact(m.site,deck(edge,40,stern),deck(edge,-20,stern)),Infinity);
   assert.equal(baseContact(m.site,deck(0,40,0),deck(0,1,0)),Infinity);
   assert.equal(baseContact(m.site,deck(-40,10,0),deck(60,-10,0)),.5);
   const a=deck(-40,10,0),b=deck(60,-10,0);

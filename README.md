@@ -1,6 +1,6 @@
 # F-16 Fighting Falcon
 
-[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.5](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
+[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.6](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
 
 F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and WebGL 2. Protect an airlift, thread a glacial gorge, strike a moving ship at night or dogfight with up to 10 players. Dynamic weather, customizable loadouts, and a detailed cockpit bring the jet to life on desktop and mobile.
 
@@ -36,7 +36,7 @@ Select a profile to hold its effects fixed. Adaptive scenery and adaptive clouds
 
 Choose **Port Alder**, **Summit City** or **Solana** as the Free Flight starting point. Fly out from the towers along the main roads to see suburban courts, longer country drives and working yards. Fast passes can shatter windows. Leave room for balconies and rooftop equipment.
 
-Select a weapon with **Q** and hold **Space** through release to follow the impact. Missiles can strike a facade before reaching a target behind it. A bomb can bring down several buildings. Houses, detached farm buildings and parked cars can be destroyed separately. Rewind to before the impact in replay to see the original street again.
+Press **Q** to cycle through each loaded weapon type. Switch targets with **T** in solo flights or **Y** in multiplayer. Hold **Space** through release to follow the impact. Missiles can strike a facade before reaching a target behind it. A bomb can bring down several buildings. Houses, detached farm buildings and parked cars can be destroyed separately. Rewind to before the impact in replay to see the original street again.
 
 ### Fuel and return flights
 
@@ -45,6 +45,8 @@ The fuel readout estimates remaining time at your current power. A clean jet has
 For a quick introduction to air refueling, choose **Tanker rendezvous** on the Free Flight start menu. Hold **B** until you slow to about **292 kt**, then release. Approach from behind with gear up, match heading and speed, and hold steady. Formation assist closes the last gap. Watch the boom lower and the fuel counter climb. Steer away, brake, change power or press **N** to break contact. Tankers refill only the tanks still on your jet.
 
 In Free Flight and multiplayer, press **N** or tap the fuel readout while airborne to track a passing Atlas tanker. You can also select one on the map. The navigation cue leads the moving aircraft. Press **N** again before joining for a ground stop, then once more to restore your previous waypoint. Stop on the runway or carrier landing strip with gear down for five seconds to refuel and rearm. In team matches Blue uses the airport and Red uses the carrier.
+
+Approach the carrier from the stern with the gear fully down to deploy the tailhook. After a wire catch, the crew services your jet and tows it to the catapult. Release the brakes and throttle. The engine stays off until you hold **W** or **Shift** for 0.75 seconds. On a controller, hold **D-pad up** or **RT**. On touch, hold **+** or **A/B**.
 
 Free Flight fighters and multiplayer interceptors need fuel and missiles too. The lead fighter breaks pursuit after 90 seconds or 27 km of chasing, whichever comes first. Other interceptors stagger their returns. Low fuel or an empty rack can send them home earlier. You can intercept a returning fighter before it lands, or use that time to refuel yourself.
 

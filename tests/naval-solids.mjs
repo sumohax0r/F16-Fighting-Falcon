@@ -25,12 +25,13 @@ test('carrier fittings share the wing and camera sweeps without blocking launch 
     assert.match(sweep(deck(x,1.8,z+18),deck(x,1.8,z-18)),/tug/);
   }
   for(const {x,z} of catapults){
-    assert.equal(sweep(deck(x,1.92,z),deck(x,1.92,-180)),'');
-    assert.equal(solidHit(deck(x,2,z),deck(x,2,-180),1.3),Infinity);
+    assert.equal(sweep(deck(x,1.92,z),deck(x,1.92,-carrier.halfLength-20)),'');
+    assert.equal(solidHit(deck(x,2,z),deck(x,2,-carrier.halfLength-20),1.3),Infinity);
   }
   assert.equal(solidHit(deck(0,10,0),deck(0,-10,0)),.5);
-  assert.ok(inside(deck(35,45,-12))&&!inside(deck(38,45,-12)));
-  assert.equal(solidHit(deck(-33,-1,145),deck(-33,-1,160)),Infinity);
+  const mast=deck(35+carrier.islandShift.x,45,-12+carrier.islandShift.z);
+  assert.ok(inside(mast)&&!inside(mast.clone().add(point(3,0,0))));
+  assert.equal(solidHit(deck(-33*carrier.scale,-1,145*carrier.scale),deck(-33*carrier.scale,-1,carrier.halfLength)),Infinity);
 });
 
 test('sinking sections follow the ship pose, split, submerge and restore on replay',()=>{

@@ -27,6 +27,7 @@ const wing=[
 const tail=[[.64,14.4,19,1.5,.3],[3.8,16.58,20.04,1.73,.215],[7.22,18.94,21.17,1.97,.108],[7.6,19.2,21.3,2,.09]];
 const fin=[[1.35,9.65,20.8,0,.47],[2.45,13,21,0,.37],[4.4,14.74,21.23,0,.285],
   [6.5,16.62,21.47,0,.19],[7.62,17.62,21.6,0,.135],[8.05,18,21.65,0,.12]];
+const doors=[[-15.24,.92,1.18,1.04],[-13.35,3.37,.99,1.08],[6.42,1.01,1.19,.99]];
 
 function section(table,q){
   let i=1;
@@ -60,9 +61,74 @@ function lettering(b,text,paint,pixel){
   }
 }
 
-function fuselage(b,close){
+// Work in metres in the tangent plane of each panel. The callback projects
+// the rings back onto the skin, including the twist along swept panels.
+function inset(b,project,rings,n=16){
+  b.surface(steel,n,rings.length-1,(u,v,i,j)=>{
+    const [r,h,c]=rings[j];
+    return [...project(r*Math.cos(u*tau),r*Math.sin(u*tau),h),c];
+  });
+}
+const screw=[[.022,0,seam],[.014,.006,lip],[.001,.006,steel]];
+
+function bodyDetail(b,s,patch){
+  // Lightning diverters on the radome and two short air-data probes.
+  for(const a of [.29,.93,1.6,2.3,2.85]){
+    b.surface(steel,8,1,(u,v)=>onBody(-20.89+1.4*u,s*(a+.026*v),.014));
+  }
+  for(const z of [-17.01,-16.18]){
+    const [x,y]=onBody(z,s*1.62);
+    b.hull(steel,x,[[z-.42,y,.018,.018,1,lip,.16*s],[z-.18,y,.031,.034,1,steel,.16*s],
+      [z-.04,y,.096,.089,1,seam,.104*s],[z+.13,y,.118,.096],[z+.34,y,.035,.02]],12);
+  }
+  for(const z of [-14.04,-9.85,-6.86,-2.37,2.62,6.17,10.78,14.97,18.84]){
+    const h=section(body,z)[3];
+    // Keep the rows clear of glazing, the tail vents and the belly stripe.
+    for(const a of [.25,.4,.55,.7,.85,2.24,2.39,2.54,2.69,2.84,2.99]){
+      inset(b,(x,t,d)=>onBody(z+x,s*(a+t/h),.012+d),screw,6);
+    }
+  }
+  // Lap joints on the crown and flanks follow the actual body sections.
+  for(const a of [.43,.83,1.929,2.344]){
+    b.surface(steel,body.length-10,1,(u,v,i)=>onBody(body[i+6][0],s*(a+.011*v),.009));
+  }
+  // Forward avionics covers and paired aft pressure relief shutters.
+  for(const [z,a,r] of [[-17.44,2.05,.209],[-9.3,2.03,.275],[7.97,1.82,.253],[11.64,2.2,.318]]){
+    const h=section(body,z)[3];
+    const point=(x,t,d)=>onBody(z+x,s*(a+t/h),.012+d);
+    inset(b,point,[[r,0,graphite],[r*.92,.018,lip],[r*.84,.012,steel],[.001,.012,lower]],20);
+    for(let j=-2;j<=2;j++){
+      b.surface(seam,5,2,(u,v)=>point((u-.5)*r*(1.24-.103*Math.abs(j)),r*(j*.232+v*.149),.021+.021*v));
+    }
+  }
+  // The dark rails frame the amber centre stripe. Breaks leave room for
+  // paired alignment chevrons visible from the receiver's cockpit.
+  const belly=(z,x,d)=>onBody(z,s*(Math.PI-x/section(body,z)[2]),d);
+  for(const [z,end] of [[-14,-6],[-6,6],[6,9],[9,11],[11,12.65]]){
+    b.surface(graphite,4,1,(u,v)=>belly(mix(z,end,u),.078+.062*v,.024));
+  }
+  for(const z of [6.43,7.38,8.33,9.28,10.23,11.18,12.13]){
+    for(const [offset,col] of [[0,graphite],[.055,amber]]){
+      b.surface(col,9,1,(u,v)=>belly(z+.41*u+offset+v*(.19-2*offset),.177+.621*u,.027+offset*.12));
+    }
+  }
+  // Door locks, doubled sill plates and warning paint.
+  for(const [z,w,a,h] of doors){
+    patch(steel,z+.141,w-.282,a+h+.015,.044,.023,8,1);
+    for(let j=0;j<(w>2?8:3);j++){
+      const p=z+.181+j*(w-.39)/(w>2?7:2);
+      patch(graphite,p,.078,a+h-.091,.062,.024);
+      patch(lip,p+.018,.042,a+h-.081,.037,.029);
+    }
+    for(const t of [.23,.72])patch(ice,z+.055,.056,a+h*t,.111,.031);
+    patch(red,z+w-.163,.042,a+.076,.13,.029);
+  }
+}
+
+function fuselage(b,close,detail){
   const rows=close?body:body.filter((_,i)=>[0,2,4,7,9,12,14,16,18,20,22,24].includes(i));
-  b.surface(skin,close?48:10,rows.length-1,(u,v,i,j)=>{
+  const steps=detail?96:close?48:10;
+  b.surface(skin,steps,rows.length-1,(u,v,i,j)=>{
     const [z,y,w,h]=rows[j],a=u*tau;
     return [w*Math.sin(a),y+h*Math.cos(a),z,
       z<=-19.42?seam:Math.cos(a)>.45?upper:Math.cos(a)<-.45?lower:skin];
@@ -73,7 +139,7 @@ function fuselage(b,close){
 
   // Join lines, pressure bulkheads, nose radome and APU exhaust ring.
   for(const z of [-19.39,-14.1,-10.46,-6.97,-2.5,2.5,6,10.95,15.1,18.96,20.98]){
-    b.surface(seam,48,1,(u,v)=>onBody(z+v*.031,u*tau,.009));
+    b.surface(seam,steps,1,(u,v)=>onBody(z+v*.031,u*tau,.009));
   }
   b.tube(steel,0,1.4,21.97,.114,.186,.171,20);
   b.tube(graphite,0,1.4,22,.089,.157,.155,20);
@@ -82,6 +148,7 @@ function fuselage(b,close){
   for(const s of sides){
     const patch=(col,z,l,a,h,lift=.02,n=2,m=2)=>
       b.surface(col,n,m,(u,v)=>onBody(z+u*l,s*(a+h*v),lift));
+    if(detail)bodyDetail(b,s,patch);
     // Faceted glazing curves around the nose. The upper lip picks up sky.
     const panes=[
       [[-17.27,.04],[-17.18,.69],[-18.24,.042],[-17.97,.762]],
@@ -99,7 +166,7 @@ function fuselage(b,close){
     b.surface(black,4,1,(u,v)=>onBody(-18.04+.56*u,s*(.53-.3*u+.026*v),.048));
     // Cargo hatch and access doors have rounded corners, gasket edges,
     // handles, hinge plates and emergency release paint.
-    for(const [z,w,a,h] of [[-15.24,.92,1.18,1.04],[-13.35,3.37,.99,1.08],[6.42,1.01,1.19,.99]]){
+    for(const [z,w,a,h] of doors){
       for(const k of sides){
         patch(graphite,z+.123,w-.246,a+h*.5+k*h*.5-.009,.018,.019,6,1);
         patch(graphite,z+w*.5+k*w*.5-.02,.04,a+.06,h-.12,.019,1,9);
@@ -152,9 +219,58 @@ function fuselage(b,close){
   b.hull(upper,0,[[-3.84,1.939,.092,.104],[-3,1.931,.35,.297],[-1.79,1.96,.362,.29],[-.74,1.967,.063,.08]],16);
 }
 
+function controlDetail(b,rows,pt,a,d,k,j){
+  if(d-a<.7)return;
+  const main=rows===wing;
+  // Narrow spanwise recess and raised trim tab. Keep the tab inside
+  // the original trailing edge, even on the short outer wing sections.
+  const span=[.055,.067,.082,.918,.933,.945];
+  const chord=[.843,.854,.87,.972,.978];
+  b.surface(seam,5,4,(u,v,i,r)=>{
+    const rim=!i||i===5||!r||r===4;
+    return [...pt(mix(a,d,span[i]),chord[r],k,rim?.007:.022),
+      rim?graphite:r===1?steel:r===3?lip:j%2?skin:lower];
+  });
+  for(const f of [.19,.8]){
+    const q=mix(a,d,f);
+    b.surface(steel,4,5,(u,v,i,r)=>{
+      const h=[0,.032,.055,.055,.032,0][r]*Math.sin(Math.PI*u);
+      return [...pt(q+.117*(u-.5),.794+.133*v,k,.023+h),!i||i===4?seam:r===3?lip:steel];
+    });
+  }
+  if(!main)return;
+  // Reinforcing straps and removable leading-edge panels.
+  for(const f of [.072,.489,.906]){
+    const q=mix(a,d,f);
+    b.surface(steel,2,8,(u,v,i)=>[...pt(q+.052*(u-.5),.011+.107*v,k,.013),i===1?lip:seam]);
+  }
+  for(const t of [.165,.51]){
+    const length=section(rows,(a+d)/2);
+    for(let i=0;i<5;i++){
+      const q=mix(a,d,(i+.5)/5);
+      inset(b,(x,y,h)=>pt(q+x,t+y/(length[2]-length[1]),k,.012+h),screw,6);
+    }
+  }
+  // Underside hydraulic fairing, actuator rod, retaining sleeves and
+  // two covers that wrap around the spar behind the slat.
+  if(k>0)return;
+  for(const f of [.24,.74]){
+    const q=mix(a,d,f);
+    const [x,y,z]=pt(q,.645,-1);
+    const l=section(rows,q),travel=.15*(l[2]-l[1]);
+    b.hull(steel,x,[[z-.28*travel,y+.01,.024,.019],[z,y,.106,.103],
+      [z+.18*travel,y,.093,.098,1,seam],[z+.24*travel,y,.074,.084,1,steel],
+      [z+.33*travel,y,.049,.07,1,graphite]],12);
+    b.tube(lip,x,y-.017,z+.29*travel,.44*travel,.044,.044,10);
+    b.hull(steel,x,[[z+.68*travel,y-.017,.066,.067,1,seam],
+      [z+.74*travel,y-.017,.084,.085,1,lip],[z+.81*travel,y,.09,.087],
+      [z+.94*travel,y+.085,.083,.089],[z+1.1*travel,y+.121,.026,.024]],12);
+  }
+}
+
 // Chord sampling follows the slat, front spar and moving control surfaces.
 // The thickness peaks forward of the quarter chord then tapers to a lip.
-function foil(b,rows,side,close){
+function foil(b,rows,side,close,detail){
   const vertical=rows===fin,main=rows===wing;
   const stations=close?rows:[rows[0],rows.at(-1)];
   const ts=close?[0,.009,.035,.108,.116,.124,.252,.466,.542,.553,.564,.701,.708,.715,.84,.97,1]:[0,.27,1];
@@ -176,6 +292,7 @@ function foil(b,rows,side,close){
       });
       if(!close)continue;
       if(j>1)b.surface(seam,ts.length-1,1,(u,v,i)=>pt(a+.025*v,ts[i],k,.006));
+      if(detail&&j>1)controlDetail(b,rows,pt,a,d,k,j);
       if(main&&j>1&&j<9){
         // Spoiler wells, hinge plates and a narrow outer walkway.
         b.surface(seam,5,3,(u,v,i,r)=>{
@@ -227,6 +344,22 @@ function foil(b,rows,side,close){
     for(const t of [.182,.488])b.surface(k>0?lip:steel,24,1,(u,v)=>pt(2.21+16.38*u,t+.007*v,k,.009));
     for(const q of [3.09,4.85,6.63,8.36,10.39,12.36,14.44,16.22,18.37]){
       const [,start,end]=section(rows,q);
+      if(detail){
+        // Undo sweep in the cap's local plane so the seal is circular.
+        const center=mix(start,end,.356);
+        function cap(x,z,h){
+          const [,a,d]=section(rows,q+x);
+          return pt(q+x,(center+z-a)/(d-a),k,.011+h);
+        }
+        inset(b,cap,[[.215,0,seam],[.199,.008,lip],[.142,.008,steel],
+          [.128,.003,graphite],[.106,.007,lower],[.001,.007,skin]],20);
+        for(let i=0;i<6;i++){
+          const a=tau*i/6;
+          inset(b,(x,z,h)=>cap(x+.17*Math.cos(a),z+.17*Math.sin(a),.009+h),screw,6);
+        }
+        b.surface(graphite,2,1,(u,v)=>cap(.157*(u-.5),.031*(v-.5),.011));
+        continue;
+      }
       b.surface(steel,12,3,(u,v,i,j)=>{
         const r=[.002,.112,.15,.168][j];
         return [...pt(q+r*Math.cos(u*tau),.356+r*Math.sin(u*tau)/(end-start),k,.014),[skin,seam,lip,steel][j]];
@@ -241,7 +374,55 @@ function foil(b,rows,side,close){
   }
 }
 
-function engine(b,x,y,z,close){
+function turbineDetail(b,x,y,z){
+  const ring=(a,r,d)=>[x+r*Math.cos(a),y+r*Math.sin(a),z+d];
+  // Through the aft openings the inner turbine and the outer bypass
+  // stator sit at different depths. Both are clear of the exhaust lips.
+  for(const [count,r0,r1,d,pitch] of [[32,.318,.551,1.568,.64],[24,.713,.925,.565,-.36]]){
+    for(let i=0;i<count;i++){
+      b.surface(seam,3,3,(u,v,j)=>{
+        const a=tau*(i+u*.48+v*pitch)/count;
+        return [...ring(a,mix(r0,r1,v),d+.124*u-.036*v*v),
+          [black,seam,steel,0x968770][j]];
+      });
+    }
+  }
+  // Segmented heat shield with a rolled rim and overlapping plates.
+  for(let i=0;i<24;i++){
+    b.surface(steel,4,4,(u,v,k,j)=>{
+      const [d,r]=[[1.596,.668],[1.657,.66],[1.691,.656],[1.858,.63],[1.91,.604]][j];
+      return [...ring(tau*(i+.975*u)/24,r+.011*(1-u),d),
+        !k?graphite:k===4?0xa89b83:j===1?0x544f4d:i%3?0x837f76:0x767673];
+    });
+  }
+  // The longitudinal cowl joints, service plates and latch screws run
+  // around the full circumference, including the underside seen in trail.
+  for(let j=0;j<8;j++){
+    const a=tau*(j+.5)/8;
+    b.surface(seam,6,1,(u,v)=>ring(a+.021*v,1.082-.005*u,-1.502+1.08*u));
+    b.surface(steel,5,4,(u,v,i,h)=>{
+      const edge=!i||i===5||!h||h===4;
+      return [...ring(a+.065+.275*u,1.071+(edge?.009:.026),-1.343+.612*v),
+        edge?seam:h===3?steel:upper];
+    });
+    for(const t of [.107,.298]){
+      for(const d of [-1.247,-.838]){
+        inset(b,(x,z,h)=>ring(a+t+x,1.099+h,d+z),screw,6);
+      }
+    }
+    for(let i=0;i<4;i++){
+      b.surface(seam,2,2,(u,v,k)=>[...ring(a+.418+.175*u,1.061-.004*i+.019*v,-.22+i*.125+.069*v),
+        k===1?black:steel]);
+    }
+  }
+  // Bright spinner index spiral and bolted inlet collar.
+  b.surface(ice,27,1,(u,v)=>ring(tau*1.24*u,.026+.219*u+.017*v,-2.228+.226*u*u));
+  for(let i=0;i<28;i++){
+    inset(b,(x,z,h)=>ring(tau*i/28+x,1.067+h,-2.169+z),screw,6);
+  }
+}
+
+function engine(b,x,y,z,close,detail){
   function rotor(rows,n){
     b.surface(steel,n,rows.length-1,(u,v,i,j)=>{
       const [d,r,col]=rows[j];
@@ -264,12 +445,14 @@ function engine(b,x,y,z,close){
     [.883,.958,graphite],[.417,.918,black],[.41,.722,black],[.647,.701,seam],
     [1.45,.672,0x595b5e],[1.6,.666,0x867e70],[1.67,.644,0x474341],
     [1.87,.612,0x7a7972],[1.902,.592,graphite],[1.53,.553,black],
-    [1.49,.315,black],[1.88,.294,steel],[2.18,.17,0x696868],[2.43,.01,graphite]],28);
-  rotor([[-1.89,.271,graphite],[-1.99,.245,steel],[-2.17,.148,lip],[-2.224,.015,seam]],16);
+    [1.49,.315,black],[1.88,.294,steel],[2.18,.17,0x696868],[2.43,.01,graphite]],detail?48:28);
+  rotor([[-1.89,.271,graphite],[-1.99,.245,steel],[-2.17,.148,lip],[-2.224,.015,seam]],detail?32:16);
+  if(detail)turbineDetail(b,x,y,z);
   for(let j=0;j<22;j++){
-    b.surface(steel,2,2,(u,v,i)=>{
+    b.surface(steel,detail?4:2,detail?5:2,(u,v,i)=>{
       const a=tau*(j+u+.62*v*v)/22,r=mix(.232,.845,v);
-      return [x+r*Math.cos(a),y+r*Math.sin(a),z-1.951+.11*u+.02*v,[steel,seam,black][i]];
+      const c=detail?[lip,steel,seam,graphite,black][i]:[steel,seam,black][i];
+      return [x+r*Math.cos(a),y+r*Math.sin(a),z-1.951+.11*u+.02*v,c];
     });
   }
   // Cooling slots, access latches, pylon shadow and hot-section seams.
@@ -315,21 +498,21 @@ function lights(){
   return mesh;
 }
 
-function build(close){
+function build(close,detail){
   const group=new T.Group(),b=metalwork();
   group.name=close?'Atlas · refuelling aircraft':'Atlas · distant aircraft';
-  fuselage(b,close);
-  foil(b,fin,1,close);
+  fuselage(b,close,detail);
+  foil(b,fin,1,close,detail);
   for(const s of sides){
-    foil(b,wing,s,close);
-    foil(b,tail,s,close);
+    foil(b,wing,s,close,detail);
+    foil(b,tail,s,close,detail);
     for(const [q,y,z] of [[6.7,-2.6,-1.9],[12.5,-2,2.3]]){
       const deck=section(wing,q)[3];
       if(close)b.wing(s,[[y+.777,z-1.12,z+2.05,q,.179],[y+1.123,z-.76,z+2.39,q,.191],
         [y+1.22,z-.627,z+2.46,q,.151],[deck-.596,z+.256,z+2.92,q,.115],
         [deck,z+.896,z+3.21,q,.186]],[lower,seam,steel,lower],true);
       else b.panel(steel,[s*q,y+.55,z-1],[s*q,y+.55,z+2.18],[s*q,deck,z+3.11],[s*q,deck,z+.825]);
-      engine(b,s*q,y,z,close);
+      engine(b,s*q,y,z,close,detail);
     }
     if(close)b.hull(steel,21.428*s,[[9.33,.994,.02,.028],[9.59,.994,.094,.101],
       [10.39,.994,.11,.107],[11.03,.994,.083,.077],[11.25,.994,.024,.022]],12);
@@ -344,8 +527,8 @@ function build(close){
 // All tankers use the same immutable skin and lamp buffers. Each instance
 // still has its own transform, visibility, and separately mounted boom.
 const masters=[];
-export function createAtlas(close=true){
-  const i=close?1:0;
-  masters[i]??=build(close);
+export function createAtlas(close=true,detail=false){
+  const i=!close?0:detail?2:1;
+  masters[i]??=build(close,i===2);
   return masters[i].clone();
 }

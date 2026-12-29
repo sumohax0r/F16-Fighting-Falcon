@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Box3,Scene,Vector3} from '../dist/three.module.js';
+import {Box3,Quaternion,Scene,Vector3} from '../dist/three.module.js';
 import {connectForestDamage,damageTrees,resetTrees} from '../dist/blowdown.js';
-import {solidHit} from '../dist/solids.js';
+import {traceScenery} from '../dist/ruins.js';
+import {beginSweep,solidHit,sweepJet} from '../dist/solids.js';
 
 test('a river blast splits the bed and scatters crown chips once, with reversible collisions',()=>{
   const p=new Vector3(10300,12,-18300),span=144;
@@ -35,4 +36,76 @@ test('a river blast splits the bed and scatters crown chips once, with reversibl
   assert.equal(state.near.get(id),broken);
   resetTrees();
   assert.equal(solidHit(crown,crown),0);
+});
+
+for(const [region,x,y,z] of [['west coast',-153,0,87],['alpine ridge',263,3250,-97]]){
+  test(region+' boulders and their chips collide, fracture and rewind beyond the parent tile',()=>{
+    const span=144,id=x*65536+z;
+    // A slide settled 28 m outside its source tile. A blast with a 6 m
+    // radius must reach it even without the glacier runoff texture.
+    const p=new Vector3((x+1)*span+28,y,(z+.5)*span);
+    const crown=p.clone().setY(y+7);
+    const tile={box:new Box3().setFromCenterAndSize(p,new Vector3(42,44,42)),
+      data:new Float32Array(),rocks:new Float32Array([p.x,y,p.z,12,10,8,0,4096,0,0])};
+    const empty={box:new Box3(),data:new Float32Array(),rocks:new Float32Array()};
+    let reads=0;
+    const state=connectForestDamage(new Scene(),{relief:{value:1}},'',()=>y,span,()=>{},(i,j,far,map)=>{
+      reads++;
+      const key=i*65536+j;
+      return map.get(key)??(key===id?tile:empty);
+    });
+    const a=crown.clone().setZ(p.z+24),b=crown.clone().setZ(p.z-24);
+    const t=solidHit(a,b);
+    assert.ok(t>0&&t<1);
+    assert.ok(solidHit(a,b,1)<t);
+    const projectile=traceScenery(a,b);
+    assert.equal(projectile.kind,'rock');
+    assert.equal(projectile.z,a.z+t*(b.z-a.z));
+    const f={pos:a.clone(),rot:new Quaternion(),aoa:0,losses:0,gear:0,sync(){}};
+    reads=0;
+    beginSweep(f);
+    f.pos.copy(b);
+    assert.equal(sweepJet(f),true);
+    assert.equal(f.failure,'Collision with a rock.');
+    assert.ok(reads<=8,'scan tiles once per airframe, never once per wing and fuselage station');
+    assert.equal(solidHit(crown,crown),0);
+    damageTrees(p,6,2);
+    const broken=state.near.get(id);
+    assert.equal(broken.rocks.length,60);
+    assert.equal(solidHit(crown,crown),Infinity);
+    assert.equal(traceScenery(a,b),null);
+    for(let n=0;n<broken.rocks.length;n+=10){
+      const root=new Vector3().fromArray(broken.rocks,n);
+      assert.equal(solidHit(root,root),0);
+      assert.equal(traceScenery(root,root)?.kind,'rock');
+    }
+    damageTrees(p,6,3);
+    assert.equal(state.near.get(id),broken);
+    state.seek(1,p);
+    assert.equal(solidHit(crown,crown),0);
+    assert.deepEqual(traceScenery(a,b),projectile);
+    state.seek(4,p);
+    assert.equal(solidHit(crown,crown),Infinity);
+    resetTrees();
+    assert.equal(solidHit(crown,crown),0);
+  });
+}
+
+test('high-altitude sweeps and airbursts do not generate forest tiles over low ground',()=>{
+  const relief={value:{image:{data:new Uint8Array(4096*4096*4)}}};
+  let prepares=0;
+  connectForestDamage(new Scene(),{relief},'',()=>0,144,()=>prepares++,()=>{
+    assert.fail('no planting or tile fetches above the local survey ceiling');
+  });
+  const p=new Vector3(-27600,3950,9200);
+  assert.equal(solidHit(p,p),Infinity);
+  assert.equal(traceScenery(p,p),null);
+  damageTrees(p,30,2);
+  assert.equal(prepares,0);
+  for(const y of [3250,900]){
+    p.y=y;
+    assert.equal(solidHit(p,p.clone().setX(p.x+220)),Infinity);
+    assert.equal(traceScenery(p,p.clone().setX(p.x+220)),null);
+    damageTrees(p,30,3);
+  }
 });

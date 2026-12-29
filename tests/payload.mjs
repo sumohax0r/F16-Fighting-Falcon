@@ -49,14 +49,15 @@ test('saved choices are sanitized and campaign requirements never replace compat
   for(const tip of rails.tip)for(const outer of rails.outer)for(const inner of rails.inner){
     const plan=Object.freeze({tip,outer,inner,missiles:54,bombs:-1,droppedAt:3,extra:250});
     const kit=configure(plan),chase=configure(plan,5),strike=configure(plan,7);
+    const missionInner=inner==='bombNova'?'tank':inner;
     assert.equal(chase.missiles,(outer==='rocketPod'?14:4)+(catalog[inner].type==='missile'?2:0));
-    assert.equal(chase.bombs,catalog[inner].type==='bomb'?2:0);
+    assert.equal(chase.bombs,catalog[missionInner].type==='bomb'?2:0);
     assert.equal(chase.tip,tip==='empty'?'missile':tip);
     assert.equal(chase.outer,catalog[outer].type==='missile'?outer:'missile');
     assert.equal(strike.outer,catalog[outer].type==='bomb'?outer:'bomb');
     assert.equal(strike.tip,tip);
-    assert.equal(strike.bombs,catalog[inner].type==='bomb'?4:2);
-    assert.equal(chase.inner,inner);assert.equal(strike.inner,inner);
+    assert.equal(strike.bombs,catalog[missionInner].type==='bomb'?4:2);
+    assert.equal(chase.inner,missionInner);assert.equal(strike.inner,missionInner);
     assert.equal(capacity(kit),coreFuel+2*catalog[inner].fuel);
     assert.equal(kit.droppedAt,-1);
     assert.deepEqual(configure(JSON.parse(JSON.stringify(kit))),kit);

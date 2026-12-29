@@ -13,10 +13,20 @@ function track(batch){
     trackBoxes.push([x+u-w/2,grade+h,z-d/2,x+u+w/2,grade+h+height,z+d/2]);
   }
   const g=batch(),rail=(u,h,z)=>[x+u,grade+h,z];
-  member(0,-.68,1260,3.62,.45,351,0x554f49);
   const start=g.vertexCount;
+  // The spring clips sit below the rail head. Two bent faces and a
+  // raised fixing catch the light on close passes over the siding.
+  for(let z=1085;z<1435;z+=1.05)for(const s of sides)for(const k of sides){
+    const p=(u,h,d)=>rail(.74*s+u*k,h,z+d);
+    const strip=(a,h,b,v,col)=>g.face(col,[p(a,h,-.056),p(b,v,-.056),p(b,v,.056),p(a,h,.056)]);
+    strip(.045,-.108,.093,-.074,0x947259);
+    strip(.093,-.074,.139,-.106,0x795540);
+    strip(.139,-.106,.168,-.135,0x594235);
+    g.face(0xb4a398,[p(.105,-.079,-.03),p(.159,-.079,-.03),p(.159,-.079,.03),p(.105,-.079,.03)]);
+  }
+  const sleepers=g.cursor;
   for(let z=1085;z<1435;z+=1.05){
-    member(0,-.25,z,2.54,.11,.23,0x463e36);
+    member(0,-.25,z,2.54,.11,.23,0x463e36,0,Math.sin(z*13)>.4?0x514539:0x463e36);
     // Flush bearing plates are painted onto the sleepers, so they don't
     // add hundreds of extra collision tests along the quay.
     for(const s of sides){
@@ -26,6 +36,10 @@ function track(batch){
     }
   }
   const end=g.vertexCount;
+  // Keep the continuous bed, rails and stops at the end of the index
+  // buffer. Drop the individual sleepers when they become subpixel.
+  const bed=g.cursor;
+  member(0,-.68,1260,3.62,.45,351,0x554f49);
   for(const side of sides){
     const u=side*.74;
     member(u,-.14,1260,.17,.03,351,0x57392b);
@@ -69,10 +83,189 @@ function track(batch){
     }
     color.needsUpdate=true;
   }
-  return {geometry,scorch};
+  return {geometry,scorch,bed,sleepers};
 }
-function chassis(batch,engine,close){
-  const g=batch(),iron=0x302f30,grey=0x5a5c5f,orange=0xe18838,cream=0xe0dbbf;
+
+// A lathed profile in the local plane of a fan, journal or brake wheel.
+// Profiles run from the outside in, with an optional cap at radius zero.
+function turn(g,point,segments,profile){
+  let last;
+  for(const [radius,depth,paint] of profile){
+    const ring=[];
+    for(let i=0;i<segments;i++){
+      const a=i*2*Math.PI/segments;
+      ring.push(point(radius*Math.cos(a),radius*Math.sin(a),depth));
+    }
+    if(last)for(let i=0;i<segments;i++){
+      const j=(i+1)%segments;
+      g.face(paint,radius?[last[i],last[j],ring[j],ring[i]]:[last[i],last[j],ring[i]]);
+    }
+    last=ring;
+  }
+}
+function runningGear(g){
+  const steel=0x8c8c83,iron=0x484342,black=0x242323;
+  for(const s of sides){
+    // Flanged side sill with a line of light-catching tie-down sockets.
+    for(const h of [.64,1.05])g.solid(P,s*1.43,h,0,.054,.05,13.14,iron,0,steel);
+    for(let i=-5;i<=5;i++){
+      const z=1.16*i;
+      g.solid(P,s*1.434,.7,z,.028,.35,.069,0x686464);
+      g.solid(P,s*1.431,.82,z+.22,.022,.087,.23,i%3?black:0xefa943);
+      g.solid(P,s*1.414,1.1,z,.068,.036,.16,0x77746c);
+    }
+    // Tapered cast bearing housings, grease caps and spring packs.
+    for(const end of sides){
+      const bogie=end*4.47;
+      for(const k of sides){
+        const axle=bogie+k*.83;
+        turn(g,(u,v,d)=>[s*(1.37+d),.467+v,axle+u],12,[
+          [.174,0],[.174,.038,iron],[.132,.067,steel],[.096,.067,iron],
+          [.096,.076,black],[.071,.086,steel],[0,.086,0x5d5854]
+        ]);
+        for(let j=0;j<5;j++)
+          g.solid(P,s*1.38,.306+j*.059,bogie+k*.282,.091,.033,.14,iron,0,steel);
+        for(const h of [.338,.546])
+          g.solid(P,s*1.371,h,axle+.24*k,.039,.06,.06,steel);
+      }
+      // Circular buffer faces leave clearance at the coupling.
+      turn(g,(u,v,d)=>[s*.9+u,.835+v,end*(6.86+d)],12,[
+        [.195,0],[.195,.022,iron],[.164,.03,steel],[0,.03,0x4b4949]
+      ]);
+    }
+  }
+}
+
+function locomotive(g){
+  const cream=0xe0dbbf,steel=0x969793,iron=0x3f4042,black=0x1e2325;
+  // Two fan wells with pitched vanes under steel guards. The fan decks
+  // sit above the ventilation bars which remain in the middle LOD.
+  for(const z of [3.39,4.96]){
+    const roof=(u,v,d)=>[u,d,z+v];
+    turn(g,roof,24,[[.745,2.77],[.745,2.9,iron],[.69,2.9,steel],
+      [.66,2.853,iron],[0,2.853,black]]);
+    turn(g,roof,16,[[.153,2.853],[.153,2.914,iron],[0,2.914,steel]]);
+    const vane=(r,t,h)=>roof(r*Math.cos(t),r*Math.sin(t),h);
+    for(let j=0;j<12;j++){
+      const a=j*Math.PI/6;
+      g.face(0x727579,[vane(.148,a,2.875),vane(.647,a+.12,2.86),
+        vane(.647,a+.41,2.886),vane(.148,a+.365,2.889)]);
+      const u=(j-5.5)*.116;
+      g.solid(P,u,2.915,z,.027,.024,2*Math.sqrt(.51-u*u),iron,0,steel);
+    }
+    for(const k of sides)g.solid(P,0,2.939,z+.31*k,1.3,.023,.035,iron);
+  }
+  // Cab hatch, rain rail and a louvred air intake on the roof.
+  g.solid(P,0,4.12,-3.88,1.57,.024,2.27,iron,0,0xc7c5b4);
+  g.solid(P,0,4.144,-3.47,1.16,.025,.86,iron);
+  for(let i=0;i<7;i++)g.solid(P,0,4.169,-3.82+i*.114,1.11,.028,.067,steel);
+  for(const s of sides){
+    g.solid(P,s*1.398,4.12,-3.84,.065,.043,3.27,iron);
+    g.solid(P,s*.611,4.144,-4.45,.052,.039,.68,steel);
+    // Reflective, gasketed side panes, a sliding sash and a drip rail.
+    for(const z of [-4.62,-3.14]){
+      g.solid(P,s*1.399,2.937,z,.018,.9,1.218,0x1f3742,8);
+      g.solid(P,s*1.415,2.92,z,.067,.053,1.288,steel);
+    }
+    g.solid(P,s*1.407,2.95,-4.41,.038,.87,.04,iron);
+    const wind=(u,v)=>[s*u,v,-5.445];
+    g.face(0x273e4c,[wind(.093,2.877),wind(1.31,2.877),wind(1.31,3.95),wind(.093,3.95)],8);
+    g.face(black,[[s*.35,2.93,-5.46],[s*.404,2.93,-5.46],[s*1.259,3.32,-5.46],[s*1.212,3.33,-5.46]]);
+    g.solid(P,s*.96,3.145,-5.471,.692,.033,.03,black);
+    // Split hood access doors and shaded louvres over the radiator bank.
+    for(let j=0;j<8;j++){
+      const z=2+j*.44;
+      for(let k=0;k<5;k++)
+        g.solid(P,s*1.371,1.686+k*.143,z,.063,.052,.269,iron,0,steel);
+      g.solid(P,s*1.344,1.372,z,.038,.063,.26,black);
+    }
+    for(let j=0;j<4;j++){
+      const z=-2.14+j*.958;
+      g.solid(P,s*1.331,1.38,z,.016,1.247,.03,iron);
+      g.solid(P,s*1.351,2.32,z+.15,.062,.076,.201,cream);
+      g.solid(P,s*1.34,1.574,z+.483,.035,.172,.704,cream);
+    }
+    // Handrail stanchions, high-visibility nose and tail warning stripes.
+    for(const z of [-5.93,-2.66,0,2.53,5.97]){
+      g.solid(P,s*1.43,1.12,z,.042,1.1,.044,cream);
+      g.solid(P,s*1.4,1.116,z,.117,.159,.096,iron);
+    }
+    g.solid(P,s*1.43,2.211,1.649,.051,.051,8.703,cream);
+    g.solid(P,s*1.43,2.211,-5.621,.051,.051,.683,cream);
+    for(const h of [1.415,1.732])g.solid(P,s*1.43,h,1.649,.034,.034,8.703,steel);
+    for(let j=-5;j<=5;j++){
+      const u=.211*j,z=s*6.41;
+      g.face(iron,[[u-.127,1.72,z],[u-.019,1.72,z],[u+.147,2.09,z],[u+.039,2.09,z]]);
+    }
+    for(const k of sides){
+      g.solid(P,s*.967,1.296,k*6.336,.386,.272,.136,iron);
+      turn(g,(u,v,d)=>[s*.967+u,1.432+v,k*(6.404+d)],12,
+        [[.118,0],[.118,.035,black],[.087,.035,steel],[0,.035,k<0?0xffdf87:0xb33323]]);
+    }
+  }
+}
+
+function container(g){
+  const steel=0x97988e,iron=0x494541,cream=0xeee4cd,black=0x252626;
+  for(const s of sides){
+    // Folded shoulder on each roof rib and grime in the troughs. Use
+    // surface 7 so the weathering follows each wagon's paint.
+    for(let i=-10;i<=10;i++){
+      const z=i*.55;
+      g.face(0xd2d0c5,[[-1.055,3.778,z+s*.07],[1.055,3.778,z+s*.07],
+        [1.055,3.733,z+s*.132],[-1.055,3.733,z+s*.132]],7);
+      g.face(0xb4ac9f,[[s*.96,3.732,z+.14],[s*1.094,3.732,z+.098],
+        [s*1.094,3.732,z+.456],[s*(.82+.11*Math.sin(i*47)),3.732,z+.387]],7);
+      for(const k of sides){
+        const x=s*1.265;
+        g.face(k>0?0xccc9bd:0x878679,[[x,1.22,z+k*.047],[x,3.63,z+k*.047],
+          [s*1.231,3.63,z+k*.108],[s*1.231,1.22,z+k*.108]],7);
+      }
+      for(const h of [1.186,3.636])g.solid(P,s*1.257,h,z,.046,.07,.121,0xe4e1d8,7,0xe4e1d8,0,7);
+    }
+    for(const h of [1.13,3.64])g.solid(P,s*1.24,h,0,.074,.077,11.86,0xaba59c,7,0xe2ddd0,0,7);
+    // Painted chevrons on the raised waybill panel, inspection label and
+    // reflective corner strips. The loading end changes between wagons.
+    g.solid(P,s*1.266,2.07,-4.12,.028,1.12,2.47,0xb5b9b4,7,steel);
+    const logo=(u,v)=>[s*1.285,v,u];
+    for(const z of [-4.77,-4.17,-3.57])for(const k of sides){
+      g.face(cream,[logo(z-.37,2.62+.37*k),logo(z-.11,2.62+.37*k),
+        logo(z+.278,2.62),logo(z+.01,2.62)]);
+    }
+    g.solid(P,s*1.256,2.63,4.87,.046,.68,.79,cream);
+    for(let j=0;j<5;j++)g.solid(P,s*1.282,2.74+j*.105,4.91,.018,j===4?.09:.043,.58,black);
+    for(const k of sides){
+      g.solid(P,s*1.271,3.25,k*5.71,.03,.352,.096,0xe7ad3a);
+      g.solid(P,s*1.161,3.734,k*5.971,.132,.025,.156,black);
+      // Twist lock sockets at deck level.
+      g.solid(P,s*1.318,1.12,k*6.031,.157,.194,.249,iron);
+      g.solid(P,s*1.314,1.314,k*6.031,.124,.055,.163,0xc7953e);
+    }
+    for(const bar of [.26,.74])for(const y of [1.46,2.18,2.95,3.38]){
+      g.solid(P,s*bar,y,6.147,.14,.085,.065,steel);
+      g.solid(P,s*bar,y+.029,6.188,.183,.029,.043,iron);
+    }
+    for(const y of [1.24,2.45,3.54]){
+      g.solid(P,s*1.147,y-.036,6.161,.06,.178,.049,steel);
+      g.solid(P,s*.975,y+.035,6.158,.046,.046,.035,black);
+    }
+    for(let j=0;j<4;j++)g.solid(P,s*.992,1.2+j*.268,-6.242,.39,.048,.14,steel);
+    for(const k of sides)g.solid(P,s*.992+k*.194,1.12,-6.22,.053,1.27,.079,iron);
+  }
+  // Deck-mounted hand brake and spoked wheel at the ladder end.
+  g.solid(P,0,1.12,-6.32,.196,.828,.151,iron);
+  const wheel=(u,v,d)=>[u,1.949+v,-6.398-d];
+  turn(g,wheel,20,[[.354,0],[.354,.071,iron],[.309,.071,0xc98b38],[.309,0,iron]]);
+  turn(g,wheel,10,[[.082,0],[.082,.095,iron],[0,.095,steel]]);
+  for(let i=0;i<6;i++){
+    const a=i*Math.PI/3;
+    const spoke=(r,w)=>wheel(Math.cos(a)*r-Math.sin(a)*w,Math.sin(a)*r+Math.cos(a)*w,.045);
+    g.face(0xcb9647,[spoke(.078,-.025),spoke(.324,-.025),spoke(.324,.025),spoke(.078,.025)]);
+  }
+}
+
+function chassis(g,engine,close){
+  const iron=0x302f30,grey=0x5a5c5f,orange=0xe18838,cream=0xe0dbbf;
   g.solid(P,0,.64,0,2.86,.48,13.16,iron,0,grey);
   g.solid(P,0,.38,0,2.41,.43,6,0x272728);
   for(const s of sides){
@@ -104,7 +297,7 @@ function chassis(batch,engine,close){
   if(engine){
     g.solid(P,0,1.12,0,2.66,1.59,12.63,orange,0,grey);
     g.solid(P,0,2.71,-3.84,2.79,1.31,3.17,0x26353f);
-    g.solid(P,0,4.02,-3.84,2.93,.18,3.32,cream);
+    g.solid(P,0,4.02,-3.84,2.93,close?.1:.18,3.32,cream);
     g.solid(P,0,2.71,1.25,.73,.94,1.22,iron);
     if(close){
       g.solid(P,0,3.61,1.25,.82,.08,1.31,grey);
@@ -159,21 +352,60 @@ function chassis(batch,engine,close){
       for(const k of sides)g.solid(P,k*.74,1.23,s*6.1,.086,2.42,.074,grey);
     }
   }
-  return g.geometry();
+  const basic=g.cursor;
+  if(close){
+    runningGear(g);
+    if(engine)locomotive(g);
+    else container(g);
+  }
+  return basic;
+}
+
+// Keep all three levels in a single index buffer. A magnified targeting
+// pod selects its own range during the draw, then restores the main view.
+function perView(mesh,select){
+  const g=mesh.geometry;
+  let start=0,count=g.index.count;
+  mesh.onBeforeRender=(_renderer,_scene,camera)=>{
+    start=g.drawRange.start;count=g.drawRange.count;
+    select(camera);
+  };
+  mesh.onAfterRender=()=>g.setDrawRange(start,count);
+  return select;
+}
+function viewDistance(camera,along){
+  const scale=camera.projectionMatrix?.elements[5]??Math.sqrt(3),p=camera.position;
+  return camera.isOrthographicCamera?1/(scale*scale):
+    ((p.x-x)**2+(p.y-grade)**2+along*along)*3/(scale*scale);
 }
 export function harborTrain(scene,batch,material,damage){
-  const {geometry,scorch}=track(batch);
+  const {geometry,scorch,bed,sleepers}=track(batch);
   const rails=new T.Mesh(geometry,material);rails.name='Harbor siding';scene.add(rails);
+  const railDetail=perView(rails,camera=>{
+    const z=Math.abs(camera.position.z-1260);
+    const start=viewDistance(camera,Math.max(0,z-175))<145**2?0:
+      viewDistance(camera,z)<1350**2?sleepers:bed;
+    geometry.setDrawRange(start,geometry.index.count-start);
+  });
   const paint=[0xffffff,0x9f4134,0x306271,0xc2bfac,0x315281,0xc8822e];
   const bodies=paint.map((color,i)=>({
     color:new T.Color(color),target:damage.body('train',2.9,i?3.78:4.2,13.2)
   }));
   const fleet=[true,false].map(engine=>{
-    const far=chassis(batch,engine,false),near=chassis(batch,engine,true);
-    const mesh=new T.InstancedMesh(far,material,engine?1:bodies.length-1);
-    mesh.name=engine?'Harbor locomotive':'Container wagons';mesh.frustumCulled=false;
+    const g=batch(),far=chassis(g,engine,false),medium=chassis(g,engine,true);
+    const model=g.geometry(),mesh=new T.InstancedMesh(model,material,engine?1:bodies.length-1);
+    mesh.name=engine?'Harbor locomotive':'Container wagons';
+    // The consist moves while the meshes stay at the world origin. Keep
+    // both frustum bounds in sync, even when replay restores lost wagons.
+    const middle=engine?0:bodies.length*spacing/2;
+    mesh.boundingSphere=new T.Sphere(new T.Vector3(x,grade+2,0),engine?7.5:middle-spacing+7.5);
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
-    scene.add(mesh);return {mesh,near,far};
+    const detail=perView(mesh,camera=>{
+      const distance=viewDistance(camera,camera.position.z-mesh.boundingSphere.center.z);
+      if(distance>=650**2)model.setDrawRange(0,far);
+      else model.setDrawRange(far,(distance<260**2?model.index.count:medium)-far);
+    });
+    scene.add(mesh);return {mesh,detail,middle};
   });
   return (camera,time)=>{
     // If one wagon derails, the entire consist stops. The rest of the
@@ -183,17 +415,20 @@ export function harborTrain(scene,batch,material,damage){
     const z=1260-(bodies.length-1)*spacing/2+118*Math.sin(clock*.056);
     const p=camera.position;
     rails.visible=(p.x-x)**2+(p.y-grade)**2+(p.z-1260)**2<4300**2;
-    const detailed=(p.x-x)**2+(p.y-grade)**2+(p.z-z-(bodies.length-1)*spacing/2)**2<650**2;
-    for(const {mesh,near,far} of fleet){
+    railDetail(camera);
+    for(const {mesh,detail,middle} of fleet){
       mesh.count=0;
-      mesh.geometry=detailed?near:far;
+      mesh.boundingSphere.center.z=z+middle;
+      detail(camera);
     }
     let mask=0;
     for(let i=0;i<bodies.length;i++){
       const {target,color}=bodies[i];
       target.ready=time<target.hit;
       if(!target.ready){mask|=1<<i;continue}
-      target.matrix.makeTranslation(x,grade,z+i*spacing);
+      // A half turn swaps loading ends without changing the contact box.
+      const facing=i%2?-1:1;
+      target.matrix.makeScale(facing,1,facing).setPosition(x,grade,z+i*spacing);
       if(!rails.visible)continue;
       const {mesh}=fleet[i?1:0];
       mesh.setMatrixAt(mesh.count,target.matrix);

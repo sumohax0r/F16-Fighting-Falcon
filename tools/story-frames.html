@@ -29,7 +29,9 @@ c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';
 for(const shot of p.get('frames').split(',')){
   const {f,m,input,w,flash}=compose(shot,g,settings);
   g.camera.userData.hideGlass=true;
-  for(let n=0;n<5;n++)g.draw(f,m,input,n===0?0:1/60,0,w,flash);
+  g.draw(f,m,input,0,0,w,flash);
+  await g.settleScenery();
+  for(let n=1;n<5;n++)g.draw(f,m,input,1/60,0,w,flash);
   if(canvas.getContext('webgl2').isContextLost())throw Error('Lost renderer at '+shot);
   c.drawImage(canvas,0,0,width,height);
   const image=await new Promise(r=>output.toBlob(r,'image/webp',proof?.90:.91));

@@ -1,5 +1,5 @@
 import * as T from './three.module.js';
-import {assembly,dish,iron,alloy,ivory,ochre,vermilion,glass,red,warm,sea,sides,halfPi} from './ground-kit.js';
+import {assembly,block,dish,iron,alloy,ivory,ochre,vermilion,glass,red,warm,sea,sides,halfPi} from './ground-kit.js';
 
 const tau=2*Math.PI, teal=0x396365, zinc=0xb4bdba, rust=0x915134, navy=0x24343b;
 const flat=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),-halfPi);
@@ -199,12 +199,41 @@ export function station(){
   drum(iron,27,25,0,.117,.63);
   drum(alloy,27,25.33,0,.25,.13);
   drum(red,27,25.5,0,.19,.22,0,0,true);
+  raftCradles(kit);
   const model=finish();
   const services=assembly('Rescue landings, bridge and gallery services');
   rescueGear(services);
   gallery(services);
   model.add(fittings(services),deckHardware());
   return model;
+}
+
+// Roll-off canisters flank the rescue doors. The outboard cradle beam
+// sits lower than the inboard one so a released raft clears the landing.
+function raftCradles({box,drum,part,bar}){
+  const roll=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,0,1),halfPi);
+  const caseShell=new T.LatheGeometry([
+    [0,-1.12],[.23,-1.12],[.344,-1.046],[.39,-.946],[.39,.946],
+    [.344,1.046],[.23,1.12],[0,1.12]
+  ].map(p=>new T.Vector2(...p)),16);
+  for(const s of sides)for(const d of sides){
+    const x=3.94*d,z=9.66*s;
+    part(caseShell,ivory,x,10.19,z,1,1,1,roll);
+    box(iron,x,9.46,10.15*s,2.45,.13,.14);
+    box(ochre,x,9.58,10.15*s,2.44,.104,.145);
+    box(navy,x,10.19,10.052*s,.65,.244,.032);
+    box(ivory,x,10.19,10.076*s,.43,.071,.028);
+    for(const t of sides){
+      drum(vermilion,x+t*.87,10.19,z,.4,.197,0,halfPi);
+      const u=x+t*.59;
+      drum(navy,u,10.19,z,.409,.078,0,halfPi);
+      box(ochre,u,10.15,10.087*s,.156,.196,.082);
+      box(iron,u,10.15,10.14*s,.077,.091,.034);
+      bar(iron,[u,9.77,9*s],[u,9.49,10.15*s],.142);
+      bar(navy,[u,8.49,8*s],[u,9.45,10.15*s],.118);
+      bar(alloy,[u,10.09,10.09*s],[u,9.54,10.15*s],.061);
+    }
+  }
 }
 
 // Keep the two fine assemblies separate from the structural steel. At a
@@ -301,7 +330,20 @@ function rescueGear(kit){
 
 function deckHardware(){
   const kit=assembly('Helideck drains and tie downs');
-  const {box,drum,part}=kit;
+  const {box,drum,part,bar}=kit;
+  const face=new T.PlaneGeometry();
+  // Paint and the tops of drain slats need just one upward-facing quad.
+  const paint=(c,x,z,w,d,q=flat)=>part(face,c,x,14.009,z,w,d,1,q);
+  // Split stencil on the approach side of the touchdown circle.
+  for(const [i,letter] of [...'BELL'].entries()){
+    const x=(i-1.5)*1.43;
+    paint(ivory,x-.43,6.51,.24,1.81);
+    paint(ivory,x+.12,7.295,.78,.24);
+    if(letter==='L')continue;
+    paint(ivory,x+.12,5.725,.78,.24);
+    paint(ivory,x+.064,6.51,.668,.189);
+    if(letter==='B')for(const d of sides)paint(ivory,x+.395,6.51+d*.402,.23,.665);
+  }
   for(let i=0;i<24;i++){
     const a=i*tau/24,x=27+3.79*Math.sin(a),z=3.79*Math.cos(a);
     drum(iron,x,19.537,z,.129,.068);
@@ -311,6 +353,24 @@ function deckHardware(){
   for(let i=0;i<32;i++){
     const a=(i+.5)*tau/32,sn=Math.sin(a),cs=Math.cos(a);
     const point=(r,u)=>[r*sn+u*cs,r*cs-u*sn];
+    const q=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),a).multiply(flat);
+    // Recessed panel fasteners, flush inspection covers and witness marks.
+    for(const d of sides){
+      for(const r of [8.83,9.89,13.93]){
+        const t=d*(r*.098-.15);
+        paint(navy,...point(r,t),.11,.11,q);
+        paint(zinc,...point(r+.092,t),.049,.056,q);
+      }
+    }
+    if(i%4===0){
+      const [u,v]=point(11.48,0);
+      box(navy,u,13.995,v,1.32,.021,.89,0,a);
+      paint(0x537578,u,v,1.24,.8,q);
+      for(const d of sides){
+        box(alloy,u+d*.463*cs,14.031,v-d*.463*sn,.077,.045,.269,0,a);
+        box(ochre,u+d*.57*cs,14.02,v-d*.57*sn,.065,.02,.746,0,a);
+      }
+    }
     // Perimeter catch drains straddle the ends of the deck panels.
     const [x,z]=point(15.38,0);
     box(navy,x,13.99,z,1.56,.026,.42,0,a);
@@ -320,8 +380,19 @@ function deckHardware(){
     }
     for(let j=-5;j<=5;j++){
       const [u,v]=point(15.38,j*.146);
-      box(iron,u,14.012,v,.073,.037,.428,0,a);
+      part(face,iron,u,14.031,v,.073,.428,1,q);
     }
+    // Drop edge catch net. Tie into the skirt below the lights, keeping the
+    // entire run below skid height and leaving a gap at each scupper.
+    const net=(r,h,t)=>[r*Math.sin(a+t),h,r*Math.cos(a+t)];
+    bar(ochre,net(16.36,13.63,-tau/64),net(16.36,13.63,tau/64),.071);
+    for(let j=-4;j<4;j++){
+      const t=j*tau/256;
+      if(!j&&i%2===0)continue;
+      const strong=j===-4;
+      bar(strong?iron:alloy,net(15.9,13.88,t),net(16.36,13.63,t),strong?.09:.024);
+    }
+    bar(alloy,net(16.14,13.75,-tau/64),net(16.14,13.75,tau/64),.03);
     // Low profile lashing eyes sit flush ahead of each drain.
     const [u,v]=point(12.84,0);
     drum(iron,u,14,v,.247,.032);
@@ -376,5 +447,30 @@ function gallery({bar,box,drum,part}){
     drum(iron,x,21.07,z,.056,3.47);
     bar(iron,at(3.49,22.77),at(3.22,22.77),.115);
     for(const y of [19.6,20.52,22.64])drum(alloy,x,y,z,.097,.114);
+  }
+  // Two lightning conductors run from the finial to the footing. Carry
+  // them around the cantilever on stand-offs, clear of the panes.
+  for(const d of sides){
+    const route=[[.19,24.83],[.64,24.65],[3.4,22.92],[3.68,22.62],
+      [3.94,20.55],[4.092,19.48],[4.092,19.02],[2.779,18.43],
+      [3.132,13],[3.534,7],[3.753,4],[4.39,3],[4.62,1.48]];
+    const point=([r,h])=>[27+r*d*.383,h,r*d*.924];
+    for(let j=1;j<route.length;j++){
+      const p=point(route[j]);
+      bar(0x986644,point(route[j-1]),p,.062);
+      box(j%2?zinc:iron,...p,.188,.103,.231,0,Math.PI/8);
+    }
+  }
+  // Flashed skylights on the conical roof, each aligned to a gap in the
+  // raised ribs. The raised sill follows the roof's actual slope.
+  for(let i=0;i<4;i++){
+    const a=(i+.125)*halfPi;
+    const at=(r,y,u=0)=>[27+r*Math.sin(a)+u*Math.cos(a),y,r*Math.cos(a)-u*Math.sin(a)];
+    const q=new T.Quaternion().setFromEuler(new T.Euler(.544,a,0,'YXZ'));
+    part(block,iron,...at(2.14,23.627),.663,.114,.91,q);
+    part(block,zinc,...at(2.18,23.694),.578,.063,.843,q);
+    part(block,glass,...at(2.199,23.73),.483,.025,.74,q);
+    part(block,alloy,...at(2.219,23.762),.041,.048,.804,q);
+    for(const d of sides)part(block,iron,...at(2.219+d*.149,23.762-d*.09),.55,.05,.042,q);
   }
 }

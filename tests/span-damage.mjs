@@ -10,6 +10,7 @@ import {crossingHit,openBridge} from '../dist/landmarks.js';
 import {buildCrossings,crossingImpact,crossingLayout,crossingSpecs} from '../dist/crossings.js';
 import {spanShadow} from '../dist/span-damage.js';
 
+const shade=i=>(spanShadow[i>>5]>>(i&31))&1;
 const scene=new Scene(),camera=new PerspectiveCamera(55,1,1,50000);
 const crossings=buildCrossings(scene);
 let terrain,line,bridge;
@@ -51,8 +52,8 @@ test('Skala loses selected bays, lights, deck shadow, traffic and collision on t
   assert.ok(openBridge(u-310,2));
   draw(5);
   assert.ok(cars.count<36&&cars.count>20);
-  assert.equal(spanShadow.image.data[48],0);
-  assert.equal(spanShadow.image.data[17],255);
+  assert.equal(shade(48),0);
+  assert.equal(shade(17),1);
   const falling=beam.array.slice();
   assert.notDeepEqual(falling,original);
   for(let i=1;i<50;i++)draw(5+i*.05);
@@ -62,7 +63,7 @@ test('Skala loses selected bays, lights, deck shadow, traffic and collision on t
   assert.ok(crossingHit(jet)&&openBridge(u));
   assert.ok(solidHit(a,b,.2)<1);
   assert.equal(cars.count,36);
-  assert.equal(spanShadow.image.data[48],255);
+  assert.equal(shade(48),1);
   assert.deepEqual(beam.array,original);
   draw(5);
   assert.deepEqual(beam.array,falling);
@@ -85,7 +86,7 @@ test('a nearby hit breaks the Glacier viaduct even before the first visible fram
   assert.equal(traceWorld(a,b),null);
   assert.equal(solidHit(a,b,.2),Infinity);
   assert.equal(crossingImpact(flight(s,77,y)),'bridge');
-  assert.equal(spanShadow.image.data[144],0);
+  assert.equal(shade(144),0);
   const obj=scene.getObjectByName('Glacier Pass bridge');
   const buf=obj.children[0].geometry.attributes.position.data;
   const start=buf.array.slice(),draw=t=>crossings({position:s.origin},t);
@@ -96,7 +97,7 @@ test('a nearby hit breaks the Glacier viaduct even before the first visible fram
   assert.equal(crossingImpact(jet),'bridge');
   assert.ok(solidHit(a,b,.2)<.46);
   assert.deepEqual(buf.array,start);
-  assert.equal(spanShadow.image.data[144],255);
+  assert.equal(shade(144),1);
   draw(12);
   assert.equal(crossingImpact(jet),null);
   resetWorld();

@@ -116,6 +116,9 @@ export function launch(f,m,air,play){
     shot.launchSpeed=f.speed;
     shot.previous=m.target.clone();
     shot.motion=position();
+    if(m.id===0&&m.wingman&&m.target===m.foe?.pos){
+      shot.track=m.foe;shot.targetId=m.foe.id;
+    }
     if(m.id===0&&!m.online&&m.ready&&store!=='rocketPod'&&m.target===m.foe?.pos)
       shot.assist=launchAssist[difficultyTier(m.difficulty)];
     shot.arc=0;
@@ -126,14 +129,16 @@ export function launch(f,m,air,play){
   }
   if(m.loadout)spendWeapon(m.loadout,key,f.time);
   weaponReleased(m,shot);
+  if(store==='bombNova')f.queue.push('NOVA away  ·  Clear 10 km');
   if(air){m.code='AWAY';m.aim=0}
   m.shots++;m.ready=false;m.button='';play(air?'missile':'storeRelease');
 }
 // Game projectiles get one pass. Resolve contact between consecutive
 // positions so the same crossing counts at 30, 60 and 240 Hz.
 const drift=position(),goal=position(),sweep=position(),steer=position(),segmentStart=position();
-export function flyMissile(f,m,dt,ground){
-  const shot=m.rockets[0];
+// A salvo supplies each round and its own target. The HUD can designate
+// another contact without moving the aim point of a missile in flight.
+export function flyMissile(f,m,dt,ground,shot=m.rockets[0],target=m.target){
   if(shot.result||dt<=0)return shot.result;
   const {pos,previous,dir,assist}=shot;
   const first=shot.age===0;
@@ -141,7 +146,7 @@ export function flyMissile(f,m,dt,ground){
   const spec=missileSpec(shot.store);
   const speed=shot.launchSpeed+spec.boost*clamp(shot.age*(spec.ramp??1.61));
   const step=dt*speed;
-  drift.subVectors(m.target,previous);
+  drift.subVectors(target,previous);
   ray.subVectors(previous,pos);
   // A steady track lets the seeker lead the target. A fast change of
   // direction leaves it leading the old course until the track settles.
@@ -154,7 +159,7 @@ export function flyMissile(f,m,dt,ground){
   // measured displacement and shorten the lead for a closing pass.
   const follow=assist&&first?1:1-Math.exp(-dt/response);
   shot.motion.lerp(steer.copy(drift).multiplyScalar(1/dt),follow);
-  goal.subVectors(m.target,pos);
+  goal.subVectors(target,pos);
   const closing=assist?-shot.motion.dot(dir):0;
   const ahead=clamp(goal.length()/(speed+20+max(-speed*.35,closing)),0,1.2);
   const lead=learned!=null ? .64+.22*learned : assist ? .98 : .83;
@@ -171,7 +176,7 @@ export function flyMissile(f,m,dt,ground){
   sweep.copy(drift).addScaledVector(dir,-step);
   const fraction=clamp(-ray.dot(sweep)/max(1e-10,sweep.lengthSq()));
   const separation=ray.addScaledVector(sweep,fraction).lengthSq();
-  previous.copy(m.target);
+  previous.copy(target);
   segmentStart.copy(pos);
   pos.addScaledVector(dir,step);
   const wall=m.sandbox&&traceObstacle(segmentStart,pos);
@@ -181,7 +186,7 @@ export function flyMissile(f,m,dt,ground){
     pos.copy(wall);shot.object=wall.kind;shot.groundHit=true;shot.result='miss';
     m.burst=pos.clone();m.burstTime=f.time;m.burstWater=m.bombMiss=false;m.burstGround=true;
   }else if(pos.y>surface&&separation<radius**2)shot.result='hit';
-  else if(pos.y<=surface||shot.age>spec.guidedLife||shot.arc>1.48||goal.subVectors(m.target,pos).dot(dir)<=0||
+  else if(pos.y<=surface||shot.age>spec.guidedLife||shot.arc>1.48||goal.subVectors(target,pos).dot(dir)<=0||
           (shot.age>.48&&goal.dot(sweep)>=0)){
     if(pos.y<=surface){pos.y=surface;shot.groundHit=true}
     m.burst=pos.clone();

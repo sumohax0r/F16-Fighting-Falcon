@@ -49,8 +49,31 @@ function sortieAt(team='blue'){
     camera.after(f,m,dt);
   }
   draw();
-  return {f,m,me,game,draw,net,camera,targets,launches,sounds,messages};
+  return {f,m,me,game,draw,pose,net,camera,targets,launches,sounds,messages};
 }
+
+test('team matches ignore Free Flight NOVA stores and client-supplied blast claims',()=>{
+  for(const offset of [0,95]){
+    const {f,m,me,game,draw,pose}=sortieAt();
+    const saved={...presets.Dogfight,inner:'bombNova'};
+    attach(f,m,saved);
+    f.pos.x+=offset;
+    m.chooseWeapon=true;draw();
+    assert.equal(m.loadout.inner,'bomb');
+    assert.equal(saved.inner,'bombNova');
+    const release={...pose(f,'base:bomb'),loadout:saved,store:'bombNova',damageScale:2};
+    assert.equal(game.fire(me.id,'base:bombNova',me.life,release),false);
+    assert.equal(me.bombs,2);
+    assert.ok(game.fire(me.id,'base:bomb',me.life,release));
+    draw();
+    assert.equal(m.manualShots[0].store,'bomb');
+    assert.equal(m.loadout.bombs,1);
+    for(let i=0;i<100;i++)draw();
+    assert.equal(m.battle.hp.red,offset?60:56);
+    assert.equal(m.scores.blue,offset?0:2);
+    assert.equal(m.novaBlasts?.length??0,0);
+  }
+});
 
 test('team bomb sight releases over a real carrier, follows the round and consumes one confirmation',()=>{
   const {f,m,draw,camera,targets,launches,sounds,messages}=sortieAt();

@@ -153,6 +153,9 @@ test('the Port road overlay uses the same excavation mask as the terrain below i
   assert.ok(texel(Math.round(hit.x/6.25)*6.25,Math.round(hit.z/6.25)*6.25)[1]>.9);
   for(const key of ['craterBounds','craterAtlas','craterPages'])
     assert.equal(road.material.uniforms[key],land.material.uniforms[key]);
-  assert.match(road.material.fragmentShader,/burn=craterSample\(p\.xz\)\.y/);
+  // Decks are removed by structural damage. Only the underlying pavement
+  // should tear through when the ground below a bridge is excavated.
+  assert.match(road.material.fragmentShader,/bool bridge=kind>6\.37&&kind<6\.39;/);
+  assert.match(road.material.fragmentShader,/burn=bridge\?0\.:craterSample\(p\.xz\)\.y/);
   assert.match(road.material.fragmentShader,/burn>.*discard/);
 });

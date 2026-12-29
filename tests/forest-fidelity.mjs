@@ -55,12 +55,22 @@ test('the five forest presets share roots and atlas, refining only range and nea
     forest(camera,level*5,{storm:.7},[0,0,1,2,2][level]);
     assert.ok(trees.visible&&groups.visible);
     assert.equal(trees.geometry.attributes.root.data,buffer);
+    assert.equal(trees.material.uniforms.firs.value,atlas);
     assert.equal(limbs.material.uniforms.firs.value,atlas);
+    assert.equal(shadow.material.uniforms.firs.value,atlas);
     assert.equal(trees.material.uniforms.fidelityTier,fidelityTier);
     assert.deepEqual(scene.children,original);
-    reference??=roots();
+    const current=roots();
+    reference??=current;
     assert.ok(reference.length>1000);
-    assert.deepEqual(roots(),reference);
+    assert.deepEqual(current,reference);
+    // The immutable instance seed selects the same growth form on all
+    // three passes. Each preset should show all three in the near stand.
+    const forms=new Set();
+    for(let i=6;i<current.length;i+=10){
+      forms.add(Math.floor(Math.fround(current[i]*29)%1*3));
+    }
+    assert.equal(forms.size,3);
     const near=trees.material.uniforms.rangeM.value;
     assert.equal(groups.material.uniforms.crownRange.value,near);
     ranges[level]=[near,groups.material.uniforms.rangeM.value];
@@ -85,4 +95,27 @@ test('the five forest presets share roots and atlas, refining only range and nea
     else if(b/a<.14)dense++;
   }
   assert.ok(tips>10000&&bark>10000&&dense>10000);
+  // Each planting ID has three independently grown silhouettes in
+  // profile, side and plan view. Compare masks rather than leaf tint.
+  const {width,height}=atlas.image;
+  assert.deepEqual([width,height],[30*128,640]);
+  for(const [start,end] of [[0,256],[256,512],[512,640]]){
+    for(let column=0;column<30;column++){
+      const next=(column+10)%30;
+      let filled=0,union=0,different=0;
+      for(let y=start;y<end;y++){
+        const row=4*(y*width+128*column)+3;
+        assert.equal(data[row]+data[row+4*127],0,'branch crosses a column gutter');
+        for(let x=1;x<127;x++){
+          const index=row+4*x;
+          const a=data[index]>100,b=data[index+4*128*(next-column)]>100;
+          if(a)filled++;
+          if(a||b)union++;
+          if(a!==b)different++;
+        }
+      }
+      assert.ok(filled>1200,'empty crown projection');
+      assert.ok(different>union*.2,'repeated crown silhouette');
+    }
+  }
 });

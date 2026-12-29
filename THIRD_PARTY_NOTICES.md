@@ -26,6 +26,10 @@ The Latin WOFF2 files in `dist/fonts/` use the [SIL Open Font License 1.1](https
 
 [Artwork notes](ARTWORK.md) document the generated title lettering, concept studies, rock texture and rendered menu images. The [terrain generator](tools/fjord.cpp) combines procedural terrain with modified public-domain elevation data from the U.S. Geological Survey [3D Elevation Program](https://www.usgs.gov/3d-elevation-program/about-3dep-products-services) and waterways adapted from [Natural Earth 1:10m rivers and lake centerlines](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-rivers-lake-centerlines/). Coastlines and waterways have been rescaled, repositioned and joined to create a fictional landscape.
 
-The voices in The Ninth Channel, Switchback, Night Shift, Whitewater, Dead Air and the earlier Final Approach were generated with OpenAI Sound from original dialogue, edited, filtered and mixed for the game. The two music cues, *First Light* and *Slipstream*, and the six sound effects in `dist/sfx/` were prepared from the project’s local audio sources.
+The voices in The Ninth Channel, Free Flight, Switchback, Night Shift, Breakwater, Double or Nothing, Whitewater, Dead Air and the earlier Final Approach were generated with OpenAI Sound from original dialogue, edited, filtered and mixed for the game. The two music cues, *First Light* and *Slipstream*, and the six sound effects in `dist/sfx/` were prepared from the project’s local audio sources.
 
 Server operators supply any [GeoIP country databases](server/regions.md) separately. The optional [PlayCanvas benchmark](tests/renderer/README.md) requires a separate engine install.
+
+## Satellite imagery and forest measurements
+
+The [scenery attribution](dist/scenery/NOTICE.txt) covers the derived WebP pages and forest data in `dist/scenery/`. The sources are ESA WorldCover, Copernicus Sentinel-2 and Meta/WRI CHMv2, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The [artwork notes](ARTWORK.md) describe processing and reproduction.

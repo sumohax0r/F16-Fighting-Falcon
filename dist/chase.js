@@ -87,6 +87,13 @@ export function cameraMotion(out,f,storm,enabled){
   out.side=.26*wheel+.67*flex*lateral+.59*wind*flutter(3.13*t+81)
     +.47*plume*sin(t*39+1.8*flutter(t*1.85+72));
   out.twist=.023*wheel+(.027*flex+.039*wind+.018*plume)*flutter(6.1*t+967);
+  const wake=t-f.novaTime;
+  if(wake>=0&&wake<2.2){
+    const strength=(abs(f.novaKick)||1)*exp(-1.55*wake);
+    out.bump+=strength*(.41*flutter(22*wake+77)+.18*sin(29*wake));
+    out.side+=strength*.38*flutter(18*wake+211);
+    out.twist+=strength*.052*flutter(11*wake+351);
+  }
   const shock=t-f.waveTime;
   if(shock>=0&&shock<.9){
     const impulse=f.wavePower*exp(-5.7*shock);

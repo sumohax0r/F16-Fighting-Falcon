@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.1.6 · Alpha
+
+- The tailhook deploys on a gear-down approach from the stern. After refueling and tow, hold W or Shift for 0.75 seconds to launch.
+- Press Q to cycle through every weapon type on board. Switch targets with T in solo flights or Y in multiplayer.
+- Track fighters beyond the cockpit glass. After a shot, the sight can move to the next fighter in view.
+- Follow the steering and speed cues to refuel in flight. Gear and damage notices now sit clear of the jet.
+- Navigate one continuous island chart with labeled towns, cities, mission targets and waypoints.
+- Fly low over Glacier Pass and Port Alder for new rock, forest, shoreline and building detail.
+- The flight tools fold into one button. On-screen prompts now match your active controls.
+
 ## 0.1.5 · Alpha
 
 - Play The Ninth Channel, a 15-chapter campaign, or choose from seven standalone missions.

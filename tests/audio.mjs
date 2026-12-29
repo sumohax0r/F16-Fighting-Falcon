@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSound,receiverCue,missileTarget} from '../dist/sound.js';
+import {NOVA_SOUND} from '../dist/nova.js';
 import {actor} from '../dist/story-tools.js';
 import {flightRadio} from '../dist/flight-radio.js';
 import {playMissionFilm} from '../dist/mission-film.js';
@@ -290,6 +291,37 @@ test('a parked engine starts once on first throttle input and ramps through idle
   assert.equal(shots().length,start);
 });
 
+test('carrier service re-arms one turbine wind-up only after the pilot releases the shuttle',async t=>{
+  const {sound,nodes,context,played}=await graph(t);
+  const frame=(time,state)=>{
+    context.currentTime=time;
+    sound.update(.04,{grounded:true,...state});
+  };
+  const rotor=nodes.find(n=>n.loop&&n.offset===.5);
+  const engines=rotor.to.to.to,flight=engines.to;
+  const shots=()=>nodes.filter(n=>n.buffer&&n.stopTime).length;
+  sound.play('launch');
+  frame(0,{grounded:false,speed:82,throttle:.3});
+  assert.equal(engines.gain.targets.at(-1)[0],1);
+  const before=shots();
+  frame(1,{deckParked:true,engine:0});
+  frame(6,{deckParked:true,engine:0,speed:18});
+  frame(8,{deckParked:true,engine:0,lever:1,burner:1,throttle:1});
+  frame(12,{deckParked:true,engine:0});
+  assert.equal(shots(),before,'no starter, ignition or compressor puffs during service and tow');
+  assert.equal(engines.gain.targets.at(-1)[0],0);
+  assert.equal(flight.gain.targets.at(-1)[0],1,'leave deck sounds audible');
+  assert.equal(played.filter(p=>p.file==='ignition.mp3').length,0);
+  frame(13,{deckParked:false,engine:.04,lever:1});
+  const start=shots();
+  assert.ok(start>before&&rotor.playbackRate.targets.at(-1)[0]<.2);
+  frame(13.7,{speed:24,throttle:.65,engine:.68});
+  assert.ok(engines.gain.targets.at(-1)[0]>0&&engines.gain.targets.at(-1)[0]<.68);
+  frame(16,{grounded:false,speed:95,throttle:1});
+  assert.equal(engines.gain.targets.at(-1)[0],1);
+  assert.equal(shots(),start,'the shuttle stroke and liftoff must not retrigger the starter');
+});
+
 test('intermittent restarts follow the relight window and stop when dry',async t=>{
   const {sound,nodes,context,played}=await graph(t);
   const frame=(time,relight,dry=false)=>{
@@ -398,6 +430,41 @@ test('follow-camera blast retains its open-air transient and the distant arrival
   const distant=shot('blastWave',1360,.6);
   assert.ok(distant.to.frequency.value<1800);
   assert.ok(distant.gain.value<close.gain.value*.4);
+});
+
+test('NOVA keeps a single pressure crack, distant bass and a finite tail on both camera paths',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  sound.update(.05,{cockpit:true});
+  function shot(time,...args){
+    context.currentTime=time;
+    const first=nodes.length;
+    sound.play(...args);
+    const starts=nodes.slice(first).filter(n=>n.startTime!==undefined);
+    const fronts=starts.filter(n=>n.buffer&&!n.loop);
+    assert.equal(fronts.length,1,'one pressure transient, no layered conventional explosion');
+    const [front]=fronts;
+    assert.equal(front.buffer.file,undefined);
+    assert.ok(front.startTime-time<.01);
+    const air=front.to.to;
+    for(let n of starts){
+      if(n!==front)assert.ok(n.stopTime>n.startTime&&n.stopTime<time+7);
+      while(n&&n!==air)n=n.to;
+      assert.equal(n,air,'all layers share attenuation and filtering');
+    }
+    assert.ok(air.to.to.to.to.curve,'NOVA must pass through the shared output limiter');
+    const tail=Math.max(...starts.map(n=>n.stopTime||0))-time;
+    return {level:air.gain.value,hz:air.to.frequency.value,tail};
+  }
+  const close=shot(1,'cameraImpact',NOVA_SOUND);
+  assert.ok(close.hz>11000&&close.tail>6);
+  const first=nodes.length;
+  sound.play('cameraImpact',NOVA_SOUND);
+  assert.equal(nodes.length,first,'a duplicate must not leave a second tail');
+  const distant=shot(9,'blastWave',16000,NOVA_SOUND);
+  assert.ok(distant.hz<1800&&distant.tail>6);
+  assert.ok(distant.level>close.level*.5&&distant.level<close.level*.65);
+  const standard=shot(17,'blastWave',16000,2.4);
+  assert.ok(standard.tail<3.5&&standard.level<distant.level*.4);
 });
 
 test('rescue effects play after the aircraft bus is muted, with finite one-shot envelopes',async t=>{
@@ -766,11 +833,96 @@ test('each campaign check-in, flight beat, scene and alternate rescue line has a
 test('standalone radio loads for voiced crews alone, and never downloads a campaign',async t=>{
   const {sound,played}=await graph(t);
   const packs=()=>fetch.mock.calls.filter(c=>c.arguments[0].pathname.includes('/radio/'));
-  for(const i of [21,23,24])await sound.prepareRadio(i);
   assert.equal(packs().length,0);
   const {sortieVoices}=await import('../dist/sortie-voices.js');
   for(const i of [20,22,25])await sound.prepareRadio(i);
   for(const name of Object.keys(sortieVoices))sound.speak(name);
   assert.equal(packs().length,1);
   assert.equal(played.filter(p=>p.file==='sorties.mp3').length,20);
+});
+
+test('each new crew loads on demand and speaks every matching subtitle once',async t=>{
+  const {sound,played}=await graph(t);
+  const {tugVoices,finchVoices,overwatchVoices}=await import('../dist/crew-voices.js');
+  for(const [id,file,cues] of [[21,'tug',tugVoices],[23,'finch',finchVoices],[0,'overwatch',overwatchVoices]]){
+    const radio=flightRadio(sound);
+    await sound.prepareRadio(id);
+    const m={id,sandbox:id===0,until:5},f={time:1};
+    for(const [line,[offset,duration]] of Object.entries(cues)){
+      m.transmission=line;
+      const n=played.length;
+      radio.update(f,m);radio.update(f,m);
+      assert.equal(played.length,n+1,line);
+      assert.equal(played.at(-1).file,file+'.mp3');
+      assert.equal(played.at(-1).offset,offset);
+      assert.equal(played.at(-1).n.duration,duration);
+    }
+  }
+  assert.equal(played.length,18);
+  assert.equal(fetch.mock.calls.filter(c=>c.arguments[0].pathname.includes('/radio/')).length,3);
+});
+
+test('late current speech survives a terrain warning and incidental controller calls',async t=>{
+  const {sound,played,context}=await graph(t);
+  const {relayText}=await import('../dist/relay-voices.js');
+  const m={id:18,transmission:relayText.relay3,until:5},f={time:0};
+  const radio=flightRadio(sound);
+  sound.play('terrain');
+  const alarm=played.at(-1);
+  radio.update(f,m);
+  sound.play('gearDown');
+  await sound.prepareRadio(18);
+  assert.equal(played.at(-1),alarm);
+  f.time=context.currentTime=3.25;
+  alarm.n.onended();
+  assert.equal(played.at(-1).file,'relay.mp3');
+  assert.equal(played.at(-1).offset,18.50);
+  assert.ok(m.captionUntil>5);
+  sound.play('airborne');
+  assert.equal(played.at(-1).file,'relay.mp3');
+});
+
+test('a slow download speaks only the line still on screen, starting at the first word',async t=>{
+  const {sound,context,played}=await graph(t);
+  const {finchVoices}=await import('../dist/crew-voices.js');
+  const [first,second]=Object.keys(finchVoices);
+  let active=first;
+  const request=line=>({current:()=>active===line,started:()=>{}});
+  assert.equal(sound.speak(first,0,request(first)),true);
+  active=second;
+  assert.equal(sound.speak(second,0,request(second)),true);
+  context.currentTime=4.15;
+  await sound.prepareRadio(23);
+  assert.equal(played.length,1);
+  assert.equal(played[0].offset,finchVoices[second][0]);
+  sound.radio(false);
+  assert.equal(sound.speak(second),false);
+});
+
+test('a missing file releases the caption clock and can recover on the next flight',async t=>{
+  const {sound,played}=await graph(t);
+  const {tugVoices}=await import('../dist/crew-voices.js');
+  const line=Object.keys(tugVoices)[0];
+  let failed=0;
+  fetch.mock.mockImplementationOnce(async()=>new Response(null,{status:404}));
+  assert.equal(sound.speak(line,0,{current:()=>true,failed:()=>failed++}),true);
+  await sound.prepareRadio(21);
+  assert.equal(failed,1);
+  assert.equal(sound.speechPosition(),null);
+  await sound.prepareRadio(21);
+  assert.equal(sound.speak(line),true);
+  assert.equal(played.at(-1).file,'tug.mp3');
+});
+
+test('the cable and launch shuttle each play a bounded mechanical cue',async t=>{
+  const {sound,nodes,played}=await graph(t);
+  for(const cue of ['wireCatch','shuttleLaunch']){
+    const first=nodes.length;
+    sound.play(cue,2.1);
+    const sources=nodes.slice(first).filter(x=>x.startTime!=null);
+    assert.ok(sources.length>=4);
+    assert.ok(sources.every(x=>x.stopTime>0&&x.stopTime<3));
+    assert.ok(sources.some(x=>x.startTime>1.6));
+  }
+  assert.equal(played.length,0);
 });

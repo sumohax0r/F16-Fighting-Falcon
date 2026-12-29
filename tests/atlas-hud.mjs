@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {PerspectiveCamera} from '../dist/three.module.js';
 import {Flight,position} from '../dist/flight.js';
 import {setWaypoint,waypoint,clearWaypoint} from '../dist/navigation.js';
-import {activeTanker,drawTankerGuide} from '../dist/atlas-hud.js';
+import {activeTanker,drawTankerGuide,tankerDirector} from '../dist/atlas-hud.js';
 import {startTankers,requestTanker} from '../dist/tankers.js';
 import {drawHud} from '../dist/hud.js';
 
@@ -48,27 +48,32 @@ function draw({f,m},w=1280,h=720,bounds=null,cockpit=false){
   assert.equal(c.depth,0);return c;
 }
 
-test('the selected route shows indicated knots and a lead bearing, then yields to a manual mark',()=>{
+test('the selected route shows range and indicated knots with visual steering and yields to a manual mark',()=>{
   const s=flight(),view=draw(s);
-  assert.match(view.text.join(' / '),/ATLAS 1.*26247 FT.*282 KT.*016°.*3.2 NM.*Join from behind/);
-  assert.equal(view.arcs.length,2);
+  assert.match(view.text.join(' / '),/ATLAS 1.*3.2 NM.*26247 FT.*282 KT.*W.*POWER/);
+  assert.ok(!view.text.includes(s.r.command));
+  const d=tankerDirector(s.f,s.r);
+  assert.ok(d.x>0&&d.y>0&&d.offset<0);
+  assert.equal(d.direction,1);
   setWaypoint(s.f,500,100,0);assert.equal(activeTanker(s.f,s.m),null);
   clearWaypoint(s.f);assert.equal(activeTanker(s.f,s.m),null);
 });
 
-test('the fly-to dot moves up and right for an upward correction to starboard, then clears on contact',()=>{
+test('the fly-to diamond moves up and right for a correction to starboard, then gives way to fuel progress',()=>{
   const s=flight();
   Object.assign(s.r,{phase:'deploying',distance:32,dx:6,dy:3,command:'Hold speed · Stabilizing'});
   const a=draw(s);
-  assert.ok(a.text.includes('HDG 090°'));
+  assert.ok(a.text.includes('BOOM'));
   assert.equal(a.bars.at(-1).width,.5*a.bars.at(-2).width);
+  const dot=tankerDirector(s.f,s.r);
   s.r.dx=s.r.dy=0;
-  const centre=draw(s).arcs[0];
-  assert.ok(a.arcs[0].x>centre.x&&a.arcs[0].y<centre.y);
+  const centre=tankerDirector(s.f,s.r);
+  assert.ok(dot.x>centre.x&&dot.y>centre.y);
+  assert.equal(centre.x,0);assert.equal(centre.y,0);
   Object.assign(s.r,{phase:'connected',delivered:413,command:'Fuel flowing · Hold formation'});
   const b=draw(s);
-  assert.equal(b.arcs.length,0);
-  assert.match(b.text.join(' / '),/Fuel flowing.*\+413 KG.*50%/);
+  assert.ok(tankerDirector(s.f,s.r).docked);
+  assert.match(b.text.join(' / '),/\+413 KG.*FUEL.*50%/);
   assert.equal(b.bars.at(-1).width,.5*b.bars.at(-2).width);
   s.r.phase='complete';s.f.fuel=s.f.fuelCapacity-.1;
   assert.match(draw(s).text.join(' / '),/100%/);
@@ -83,10 +88,13 @@ test('tanker guidance fits a compact landscape or portrait viewport in both came
   ]){
     for(const cockpit of [true,false]){
       const s=flight();
+      s.r.target.heading=s.f.heading;
+      s.r.delta=30;
       for(const phase of ['intercept','match','connected']){
         Object.assign(s.r,{phase,dx:4,dy:-1,distance:phase==='intercept'?5800:72});
         const p=draw(s,w,h,bounds,cockpit);
-        assert.ok(p.text.some(x=>x.includes('282 KT')));
+        assert.ok(p.text.some(x=>x.includes(phase==='connected'?'+0 KG':'282 KT')));
+        if(phase==='match')assert.deepEqual(p.text.filter(v=>v.toUpperCase()==='BRAKE'),['BRAKE']);
         const panel=p.bars[0];
         assert.ok(panel.y>=bounds.top&&panel.y+panel.height<h*.45);
         if(panel.y<bounds.top+bounds.bar)assert.ok(w-panel.x<w-bounds.right-bounds.nav);
@@ -118,4 +126,26 @@ test('chase and cockpit suppress duplicate WP cues and yield to warnings, camera
   drawHud(c,1280,720,f,m,cam,{},0,0,{},false,0,true);
   assert.match(c.text.join(' / '),/\bWP\b/);
   assert.doesNotMatch(c.text.join(' / '),/ATLAS 1/);
+});
+
+test('closure rail, controls and visual action agree on both sides of the refuelling window',()=>{
+  const {r,f}=flight();
+  r.target.heading=f.heading;
+  Object.assign(r,{phase:'match',dx:4,dy:0,dz:100,distance:100,delta:23});
+  const fast=tankerDirector(f,r);
+  assert.equal(fast.action,'BRAKE');assert.equal(fast.cap,'B');
+  assert.ok(fast.offset>.2&&fast.direction===-1);
+  assert.equal(tankerDirector(f,r,{gamepad:true}).cap,'LT');
+  assert.equal(tankerDirector(f,r,{},true).cap,'Brake');
+  r.delta=-19;
+  const slow=tankerDirector(f,r);
+  assert.ok(slow.offset<-.2&&slow.direction===1);
+  assert.equal(slow.action,'POWER');
+  r.delta=0;
+  assert.equal(tankerDirector(f,r).action,'HOLD');
+  assert.equal(tankerDirector(f,r,{brake:true}).action,'RELEASE');
+  r.dz=-15;
+  assert.equal(tankerDirector(f,r).action,'REJOIN');
+  f.gearTarget=1;
+  assert.equal(tankerDirector(f,r,{gearKey:'K'}).cap,'K');
 });

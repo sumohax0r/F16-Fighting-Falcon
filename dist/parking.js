@@ -136,8 +136,8 @@ function standShadows(scene){
   };
 }
 
-// Paired rubber wheel chocks, their yellow safety stripes, and a soft
-// fabric intake blank that follows the D-shaped lip of the parked jet.
+// All safety gear shares a single draw. Only cold stands have blanks and
+// probe sleeves. Aircraft being refuelled retain just the wheel restraints.
 function safetyKit(plug,close=false){
   const p=[],colors=[],index=[],color=new T.Color();
   function face(a,b,c,d,tint){
@@ -147,37 +147,117 @@ function safetyKit(plug,close=false){
     index.push(i,i+1,i+2);
     if(d)index.push(i,i+2,i+3);
   }
+  // Cross sections are ordered from one end of the fitting to the other.
+  // Each interval has a colour and, for pleated fabric, an alternating inset.
+  function turned(point,rows,n=10){
+    for(let i=0;i<n;i++){
+      const edge=(j,k)=>{
+        const [d,r,,inset=0]=rows[j],a=2*Math.PI*k/n;
+        return point(d-(k%2)*inset,r*Math.sin(a),r*Math.cos(a));
+      };
+      for(let j=1;j<rows.length;j++){
+        const a=edge(j-1,i),b=edge(j,i),c=edge(j,i+1),d=edge(j-1,i+1);
+        if(!rows[j-1][1])face(a,b,c,null,rows[j][2]);
+        else if(!rows[j][1])face(a,b,d,null,rows[j][2]);
+        else face(a,b,c,d,rows[j][2]);
+      }
+    }
+  }
   for(const side of [-1,1])for(const end of [-1,1]){
     const x=1.177*side;
     const P=(u,h,d)=>[x+u,-gearY+h,.506+end*d];
     for(const k of [-.173,.173]){
       face(P(k,0,.188),P(k,.137,.312),P(k,.137,.408),P(k,0,.408),0x333635);
     }
-    face(P(-.173,0,.188),P(-.173,.137,.312),P(.173,.137,.312),P(.173,0,.188),0x323230);
+    if(!close)face(P(-.173,0,.188),P(-.173,.137,.312),P(.173,.137,.312),P(.173,0,.188),0x323230);
     face(P(-.173,.137,.312),P(-.173,.137,.408),P(.173,.137,.408),P(.173,.137,.312),0xdba134);
     face(P(-.173,.137,.408),P(-.173,0,.408),P(.173,0,.408),P(.173,.137,.408),0xe5aa36);
     if(!close)continue;
     // Transverse grip ribs follow the sloping tread face. Warning slashes
     // wrap over the crown so they remain legible from the cockpit.
+    const grip=(u,v,d=0)=>P(u,v,.188+.124*v/.137-d);
+    let prev=0;
     for(const h of [.034,.069,.104]){
-      const grip=(u,v)=>P(u,v,.188+.124*v/.137-.006);
-      face(grip(-.161,h),grip(.161,h),grip(.161,h+.014),grip(-.161,h+.014),0x171917);
+      face(grip(-.173,prev),grip(.173,prev),grip(.173,h),grip(-.173,h),0x323230);
+      face(grip(-.173,h),grip(.173,h),grip(.173,h+.007,.008),grip(-.173,h+.007,.008),0x171917);
+      face(grip(-.173,h+.007,.008),grip(.173,h+.007,.008),grip(.173,h+.014),grip(-.173,h+.014),0x484844);
+      for(const k of [-.173,.173])face(grip(k,h),grip(k,h+.007,.008),grip(k,h+.014),null,0x30322f);
+      prev=h+.014;
     }
+    face(grip(-.173,prev),grip(.173,prev),grip(.173,.137),grip(-.173,.137),0x323230);
     for(const u of [-.157,-.052,.053]){
       face(P(u,.008,.41),P(u+.043,.008,.41),P(u+.114,.137,.41),P(u+.071,.137,.41),0x252728);
       face(P(u+.071,.139,.408),P(u+.114,.139,.408),P(u+.114,.139,.312),P(u+.071,.139,.312),0x252728);
     }
-    // Outboard ferrules and a flat retrieval strap linking each pair.
-    for(const [u,r,tint] of [[.175,.034,0xb7aca0],[.177,.022,0x171816]]){
-      face(P(side*u,.07-r,.36-r),P(side*u,.07+r,.36-r),P(side*u,.07+r,.36+r),P(side*u,.07-r,.36+r),tint);
-    }
-    const strap=[[.177,.07,.36],[.24,.055,.36],[.294,.012,.29],[.32,.012,0]];
+    // Flanged metal eyelet with a rubber inset and a flat retrieval strap.
+    // The webbing twists from vertical at the fitting to flat on the apron.
+    turned((d,u,v)=>P(side*d,.07+u,.36+v),[
+      [.173,.038],[.18,.034,0x74726a],[.18,.021,0xcac1a8],
+      [.176,.017,0x5b5042],[.176,0,0x191716]
+    ]);
+    const strap=[[.176,.07,.36,0],[.226,.067,.36,.16],[.278,.038,.332,.45],
+      [.307,.017,.28,.76],[.323,.009,.2,.95],[.32,.008,0,1]];
     for(let j=1;j<strap.length;j++){
-      const edge=(k,s)=>P(side*strap[k][0],strap[k][1]+s*.009,strap[k][2]+s*.01*(1-k/3));
-      face(edge(j-1,-1),edge(j-1,1),edge(j,1),edge(j,-1),0xe6ae48);
+      const edge=(k,s)=>{
+        const [u,h,d,t]=strap[k];
+        return P(side*(u+s*.017*t),h+s*.013*(1-t),d+s*.008*(1-t));
+      };
+      face(edge(j-1,-1),edge(j-1,1),edge(j,1),edge(j,-1),j===2?0x695843:0xe6ae48);
+    }
+    for(const sign of [-1,1]){
+      const u=sign*.175;
+      face(P(u,.012,.23),P(u,.012,.39),P(u,.03,.39),P(u,.03,.246),0x202121);
     }
   }
   if(plug){
+    // A sewn warning streamer twists around the anchor, with reflective
+    // bands woven into the strip to avoid coplanar decals on either side.
+    function streamer(x,y,z,length,yaw){
+      const edge=(t,s)=>{
+        const a=yaw+.52*Math.sin(t*5),w=s*(.025+.014*Math.min(t*7,1));
+        return [x+w*Math.cos(a)+.045*Math.sin(t*4),y-length*t,z+w*Math.sin(a)+.085*t*t];
+      };
+      const bands=[[0],[.1,0x88271f],[.34,0xe4452e],[.58,0xc53325],
+        [.65,0xffe4b9],[.72,0xe74532],[.79,0xffe4b9],[.94,0xe4452e],[1,0x9d2420]];
+      for(let i=1;i<bands.length;i++){
+        const a=bands[i-1][0],b=bands[i][0];
+        face(edge(a,-1),edge(a,1),edge(b,1),edge(b,-1),bands[i][1]);
+      }
+    }
+    // Snug pitot sock and two shorter angle-of-attack probe covers.
+    if(close){
+      turned((d,u,v)=>[u,-.275+v,d],[
+        [-8.39,0],[-8.381,.028,0x9d281e],[-8.347,.033,0xd63824],[-8.31,.033,0xffddad],
+        [-7.921,.042,0xd8402c],[-7.89,.042,0xffddad],[-7.802,.045,0xc83023],
+        [-7.791,.054,0x752721],[-7.73,.055,0xed5236],[-7.701,.049,0x8e3023]
+      ]);
+      streamer(0,-.3,-8.15,.626,1.12);
+      for(const s of [-1,1]){
+        turned((d,u,v)=>[s*.586+u,-.111+v,d],[
+          [-5.936,0],[-5.931,.031,0x9b2726],[-5.90,.036,0xeb502d],[-5.88,.036,0xffdcab],
+          [-5.805,.036,0xd53c2c],[-5.8,0,0x8d2b24]
+        ],8);
+        streamer(s*.586,-.131,-5.863,.411,s*1.3);
+      }
+    }
+    // Barrel blank seats inside the open nozzle. Keep the red disk at the
+    // next level, where the pleats, pull loop and bindings are sub-pixel.
+    turned((d,u,v)=>[u,v-.055,d],close?[
+      [6.36,.598],[6.399,.59,0x722b25],[6.411,.568,0xe36843],[6.402,.54,0x8c2b21],
+      [6.419,.382,0xb43d2a,.022],[6.433,.111,0xbc432d],[6.436,0,0x8f2c23]
+    ]:[[6.39,.562],[6.41,0,0x9a3526]],32);
+    if(close){
+      // Two tension straps sewn to the rim and raised into a grab loop.
+      for(const s of [-1,1]){
+        const path=[[-.57,6.41],[-.375,6.426],[-.19,6.439],[-.115,6.508],
+          [.048,6.508],[.12,6.439],[.265,6.426],[.46,6.41]];
+        const at=(i,u)=>[.159*s+u,...path[i]];
+        for(let i=1;i<path.length;i++){
+          face(at(i-1,-.031),at(i-1,.031),at(i,.031),at(i,-.031),i===4?0xf98753:0x6a2820);
+        }
+      }
+      streamer(.159,-.54,6.421,.654,.21);
+    }
     const rim=i=>{
       const a=i*Math.PI/14,c=Math.cos(a),s=Math.sin(a);
       const v=Math.sign(c)*Math.abs(c)**.795;
@@ -273,21 +353,24 @@ export function parking(scene,jet){
   // hierarchy to every distant stand would traverse thousands of hidden
   // objects per frame. Discard unused pilot and flame subtrees on each copy.
   const pool=[];
-  function detailed(load){
+  function detailed(load,plug){
     let entry=pool.pop();
     if(!entry){
-      const model=empty.clone(),tanks=[],tips=[],remove=[];
+      const model=empty.clone(),tanks=[],tips=[],ducts=[],remove=[];
       model.traverse(o=>{
         if(!o.visible)remove.push(o);
         else if(o.name.endsWith('drop tank'))tanks.push(o);
         else if(o.name.endsWith('wingtip missile'))tips.push(o);
+        else if(o.material?.name==='inlet duct'||o.material?.name==='burner heat')ducts.push(o);
         o.updateMatrix();o.matrixAutoUpdate=false;
       });
       for(const o of remove)o.removeFromParent();
-      entry={model,tanks,tips};
+      entry={model,tanks,tips,ducts};
     }
     for(const tank of entry.tanks)tank.visible=load===2;
     for(const tip of entry.tips)tip.visible=load!==0;
+    // Reset both surfaces each time a covered model returns to active service.
+    for(const duct of entry.ducts)duct.visible=!plug;
     return entry;
   }
   const jets=parked.map((z,i)=>{
@@ -295,12 +378,13 @@ export function parking(scene,jet){
     const load=role==='fuel'?2:role==='tow'?0:[2,1,0,1,2][i%5];
     const holder=new T.Group();holder.position.set(airport.x+284,airport.y+.07+gearY,z);holder.rotation.y=Math.PI/2;
     holder.name='North Coast stand '+(i+1);
-    const kit=role==='tow'?new T.Group():(!role&&i%3!==1?covered:chocks).clone();
+    const plug=!role&&i%3!==1;
+    const kit=role==='tow'?new T.Group():(plug?covered:chocks).clone();
     const medium=new T.Mesh(mid[load],paint),low=new T.Mesh(far[load],paint);
     holder.add(kit,medium,low);scene.add(holder);
     holder.updateMatrixWorld(true);
     holder.traverse(o=>{o.matrixAutoUpdate=false});
-    return {holder,kit,medium,low,load,target:damage.add(284,z,'parked jet')};
+    return {holder,kit,plug,medium,low,load,target:damage.add(284,z,'parked jet')};
   });
   const hulls=mid.map(parkedHull);
   const inverse=new T.Matrix4(),a=new T.Vector3(),b=new T.Vector3();
@@ -326,12 +410,12 @@ export function parking(scene,jet){
     const reach=quality===0?79:quality===1?119:148;
     let mask=0;
     for(let i=0;i<jets.length;i++){
-      const jet=jets[i],{holder,kit,medium,low,target}=jet;
+      const jet=jets[i],{holder,kit,plug,medium,low,target}=jet;
       const d=cam.position.distanceTo(holder.position);
       holder.visible=d<6400;
       const near=!target.broken&&d<reach;
       if(near&&!jet.full){
-        jet.full=detailed(jet.load);holder.add(jet.full.model);
+        jet.full=detailed(jet.load,plug);holder.add(jet.full.model);
         jet.full.model.updateMatrixWorld(true);
       }else if(!near&&jet.full){
         holder.remove(jet.full.model);pool.push(jet.full);jet.full=null;
@@ -340,8 +424,7 @@ export function parking(scene,jet){
       if(!target.broken&&d<2100)mask|=1<<i;
       kit.visible=!target.broken&&d<255;
       if(kit.visible&&kit.isMesh){
-        const plug=kit.geometry===covered.geometry||kit.geometry===fineCover.geometry;
-        kit.geometry=(plug?(d<reach?fineCover:covered):(d<reach?fineChocks:chocks)).geometry;
+        kit.geometry=(plug?(near?fineCover:covered):(near?fineChocks:chocks)).geometry;
       }
       if(target.broken){
         medium.visible=low.visible=false;
