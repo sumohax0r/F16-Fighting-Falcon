@@ -1,5 +1,11 @@
 # Release notes
 
+## 0.1.8 · Alpha
+
+- Fixed a thin bright ring that appeared around the horizon at high altitude.
+- At friendly airfields and carriers, fuel and repairs now progress together while weapons mount one at a time. Stay five seconds for full service or leave early with what’s ready.
+- Track fuel, ammunition and repairs in both cockpit and chase views. After a wire catch, hold throttle to request an early tow, then release and hold again to launch.
+
 ## 0.1.7 · Alpha
 
 - Open Settings → Graphics → Advanced graphics to adjust 20 effects individually or leave them on Auto.

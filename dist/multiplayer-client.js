@@ -303,9 +303,9 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
       pos:release?pos:pos.map(x=>Math.round(x*10)/10),
       rot:release?rot:rot.map(x=>Math.round(x*10000)/10000),
       speed:release?f.speed:Math.round(f.speed),gear:f.gear??0,burner:f.burner??0,crashed:!!(f.crashed||f.failure||rescue)};
-    // The automatic tow and the subsequent wait on the shuttle are a
+    // The tow and the subsequent wait on the shuttle are a
     // continuation of this stop, never a second request for supplies.
-    if(f.arrested&&f.catReady)body.onShuttle=true;
+    if(f.catReady)body.onShuttle=true;
     // Localized reason text stays on this device. Keep the aircraft's
     // last pose separate from the pilot during a canopy descent.
     // Repeat a completed release until the room acknowledges it. The

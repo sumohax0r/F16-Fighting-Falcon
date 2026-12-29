@@ -39,7 +39,7 @@ export function battleBrief(show=true,weapon='Q'){
     '<span><b>'+maxHp/bombDamage+'</b> Bombs destroy a base</span></div>'+
     '<p><strong>Red</strong> defends the carrier. <strong>Blue</strong> defends North Coast. '+
     'Use <kbd>'+weapon+'</kbd> to switch between dogfighting, bombing and base missiles. '+
-    bombDamage/missileDamage+' missile hits do as much damage as one bomb. Stop at your own base for 5 seconds to rearm.</p></section>';
+    bombDamage/missileDamage+' missile hits do as much damage as one bomb. Stop at your own base to rearm. Each weapon mounts separately over five seconds.</p></section>';
 }
 
 export function contestBrief(mode,show=true,fire='Space'){

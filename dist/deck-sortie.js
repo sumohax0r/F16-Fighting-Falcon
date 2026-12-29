@@ -1,8 +1,8 @@
 import {airport,carrier,gearY,serviceAt} from './airfields.js';
 import {clamp,NM,FT} from './flight.js';
 import {launch,flyMissile,transmit,aimAt,visible} from './operations.js';
-import {weaponCode,refuel} from './payload.js';
-import {reloadWeapons} from './reload.js';
+import {weaponCode} from './payload.js';
+import {endStop,serviceRecovery} from './service.js';
 import {actor,facing,nm,clock,burst} from './story-tools.js';
 
 const deck=[carrier.x,carrier.y+gearY,carrier.z+carrier.touchdown];
@@ -194,14 +194,28 @@ function recover(f,m,dt,play,toast,s){
   s.label=s.divert?'North Coast':'Carrier';
   s.status=m.index===2?'Join final · 360°':'Gear down · 145–165 kt';
   m.ratio=.72+.24*(1-clamp(distance(f.pos,end)/8500));
-  if(f.grounded&&serviceAt(f)===field&&(s.divert||s.trapped)){
-    if(m.loadout){refuel(f);reloadWeapons(f,m,()=>{},()=>{})}
-    if(f.arrested)f.catReady=true; // Continue flight can go straight to the shuttle.
+  const stopped=f.grounded&&serviceAt(f)===field&&(s.divert||s.trapped);
+  const earlyTow=stopped&&!s.divert&&f.arrested&&f.catReady&&m.parking?.active;
+  if(m.parking&&(!stopped||earlyTow))endStop(f,m);
+  if(earlyTow||stopped&&serviceRecovery(f,m,dt,play,toast)){
     m.done=true;m.ratio=1;s.flags.carrier=!s.divert;s.clean=!s.divert&&!s.bolters;
-    m.text='Both jets home · Service complete';
-    s.reward=s.divert?'Crew commendation earned. Both jets have fresh tanks at North Coast.':
+    m.text=earlyTow?'Both jets home · Early tow':'Both jets home · Service complete';
+    s.reward=earlyTow?'Crew commendation earned. Both jets are back aboard.':
+      s.divert?'Crew commendation earned. Both jets have fresh tanks at North Coast.':
       'Crew commendation earned. Both jets are back aboard and refueled.';
     play('gate');return;
+  }
+  if(m.parking?.active){
+    s.status=s.divert?'Ground crew':'Deck crew';
+    m.text='Both jets home · Servicing';
+    m.ratio=.96+.04*m.parking.progress;
+    return;
+  }
+  // A catch on a closed deck grants a tow back out, never supplies.
+  if(!stopped&&f.arrested&&!f.arrest&&!f.speed&&!f.settling){
+    f.catReady=true;
+    m.text=s.divert?'Deck closed · Launch for North Coast':'Launch and rejoin final';
+    return;
   }
   if(f.grounded||f.settling){
     m.text=s.trapped?'Wire caught · Idle throttle':s.divert&&f.surface!=='carrier'?'Brake to a stop on the runway':'Add power and go around';

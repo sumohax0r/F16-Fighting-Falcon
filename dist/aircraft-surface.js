@@ -1,4 +1,5 @@
 import * as T from './three.module.js';
+import {crewWash} from './ground-repair.js';
 
 const unit=x=>Math.max(0,Math.min(1,x));
 const maps=new Map();
@@ -103,16 +104,21 @@ export function panelProfile(w,h){
 // Accumulate distance-dependent soil separately from salt/mineral residue.
 // Use elapsed flight time so a frozen inspector cannot bake on more dirt.
 function soilState(){
-  let time=-1,fuel,dust=0,salt=0;
+  let time=-1,fuel,dust=0,salt=0,wash,washed=0;
   const amounts=new T.Vector2();
   return (f,w,dt,spray)=>{
     const now=f.time??time+dt;
     if(now<time)dust=salt=0;
     const elapsed=time<0?dt:Math.min(dt,now-time);
     time=now;
-    // Ground crews refuel a parked aircraft in one step. Transfer from
-    // an airborne tanker must leave the surface history intact.
-    if(f.grounded&&f.speed<=1&&f.fuel>fuel)dust=salt=0;
+    // Follow ground service even with full tanks or skipped render frames.
+    // A tanker transfer in flight must leave the surface history intact.
+    const crew=crewWash(f);
+    if(crew!==wash){wash=crew;washed=0}
+    if(crew&&crew.progress>washed){
+      const retain=(1-crew.progress)/(1-washed);
+      dust*=retain;salt*=retain;washed=crew.progress;
+    }else if(!crew&&f.grounded&&f.speed<=1&&f.fuel>fuel)dust=salt=0;
     fuel=f.fuel;
     if(elapsed>0&&!f.crashed&&!f.title&&!f.portrait){
       const speed=f.speed||0,rain=unit(w?.rain||0);

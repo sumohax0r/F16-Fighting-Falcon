@@ -425,7 +425,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     // The flight controls already show the live weapon, target, chat and
     // trigger bindings. Keep mode-specific resupply information separate.
     if(net&&!respawn&&['dogfight','hill'].includes(net.room?.mode))toast('4 missiles  ·  Empty racks reload in 12 s',5);
-    else if(net&&!respawn&&net.room?.mode!=='teams')toast('4 missiles  ·  Land and stop for 5 s to rearm',5);
+    else if(net&&!respawn&&net.room?.mode!=='teams')toast('4 missiles  ·  Land and stop for service',5);
     if(!net&&!id&&settings.location===10)toast('Aim for the wires  ·  Idle throttle on touchdown',7);
     if(!net&&!id&&settings.location===7)toast('After liftoff, climb and turn right to 180°',10);
     beginCombat(f,m);

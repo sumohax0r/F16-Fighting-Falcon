@@ -5,6 +5,7 @@ import {gunzipSync} from 'node:zlib';
 import {gradeRoutes} from '../dist/regional-roads.js';
 import {gradeCities,trafficHeight} from '../dist/skyline-plan.js';
 import {serviceAt,airport,carrier,catapults,gearY,onDeck} from '../dist/airfields.js';
+import {serviceSeconds,loadedRounds} from '../dist/ground-crew.js';
 import {difficultyTier,duelSkill,hostileTrack} from '../dist/difficulty.js';
 import {advanceLock} from '../dist/seeker.js';
 import {handoffDelay} from '../dist/air-tracks.js';
@@ -14,7 +15,7 @@ import {AirContest} from './air-contest.mjs';
 import {limits,reloadTime,returnGrace} from '../dist/air-contest.js';
 import {BaseBattle} from './base-battle.mjs';
 import {CityStrikes} from './city-strikes.mjs';
-const magazine=4,serviceSeconds=5;
+const magazine=4,bombCapacity=2;
 
 const {abs,atan2,cos,floor,hypot,max,min,round,sin}=Math;
 const clamp=(x,a,b)=>min(b,max(a,x));
@@ -199,11 +200,11 @@ export class Match{
     }
   }
   reset(a){
-    if(!a.npc)Object.assign(a,{ammo:magazine,service:0,refills:0,base:null,
+    if(!a.npc)Object.assign(a,{ammo:magazine,service:0,refills:0,base:null,rearm:null,
       secondary:new Map(),airShots:new Map()});
     else Object.assign(a,{ammo:magazine,fuel:undefined,servicePhase:'',sortie:null,pitch:0,
       engagementTime:0,engagementDistance:0,serviceReason:''});
-    if(this.battle)a.bombs=2;
+    if(this.battle)a.bombs=bombCapacity;
     a.warning=null;a.breakAt=-Infinity;a.lastIncoming=-Infinity;a.interceptor=null;
     this.descending.delete(a);
     const relaunch=!!(!this.contest&&a.recovery&&a.life),heading=relaunch?0:a.spawn.hdg*Math.PI/180;
@@ -348,14 +349,29 @@ export class Match{
     const base=!this.battle||field===(a.team==='red'?'carrier':'airport')?field:null;
     // A pilot may decline service while waiting for launch. This flag
     // grants no supplies or position credit and cannot bypass base checks.
-    if(!base||base!==a.base||a.updated===null||this.time-a.updated>.55||travelled>1||
-       (base==='carrier'&&b.onShuttle)){
+    const shuttle=base==='carrier'&&b.onShuttle;
+    if(!base||base!==a.base||!a.rearm||a.updated===null||this.time-a.updated>.55||travelled>1||shuttle){
       a.base=base;a.service=0;
+      // Snapshot only the missing stores. An interruption keeps every round
+      // already mounted, but no time credit towards the next one.
+      a.rearm=base&&!shuttle?{missiles:magazine-a.ammo,bombs:this.battle?bombCapacity-a.bombs:0}:null;
     }else if(a.service<serviceSeconds){
-      a.service=min(serviceSeconds,a.service+this.time-a.updated);
+      const elapsed=a.service+this.time-a.updated;
+      a.service=elapsed>=serviceSeconds-1e-7?serviceSeconds:elapsed;
+      const {missiles,bombs}=a.rearm,total=missiles+bombs;
+      if(total){
+        // Divide completed mounts proportionally. An empty 4+2 loadout
+        // gains a missile, bomb, missile, missile, bomb, then missile.
+        const loaded=loadedRounds(total,a.service/serviceSeconds);
+        const armed=round(loaded*missiles/total);
+        // Ground crews replace the contest's automatic empty-rack timer.
+        // Preserve any remaining launch cooldown on early departure.
+        if(this.contest&&armed&&!a.ammo)a.cooldown=max(0,a.cooldown-reloadTime+repeatDelay);
+        a.ammo=magazine-missiles+armed;
+        if(bombs)a.bombs=bombCapacity-bombs+loaded-armed;
+      }
       if(a.service===serviceSeconds){
-        a.ammo=magazine;a.cooldown=0;a.refills++;a.airShots.clear();
-        if(this.battle)a.bombs=2;
+        a.cooldown=0;a.refills++;a.airShots.clear();
         this.event('resupply',id,id,b.pos);
       }
     }
@@ -615,7 +631,7 @@ export class Match{
       a.cooldown=a.cooldown-dt<1e-7?0:a.cooldown-dt;
       if(a.airShots?.size)for(const [id,at] of a.airShots)if(this.time-at>=repeatDelay)a.airShots.delete(id);
       if(a.npc)this.fly(a,dt);
-      if(this.contest&&!a.ammo&&!a.cooldown)a.ammo=magazine;
+      if(this.contest&&!a.base&&!a.ammo&&!a.cooldown)a.ammo=magazine;
       this.track(a,dt);
     }
     // A final hit may end the match partway through this list. Discard
@@ -637,7 +653,7 @@ export class Match{
       cooldown:secondsLeft(airDelay(a,a.target,this.time)),kills:a.kills,deaths:a.deaths,
       ...(!this.won&&a.secondary?.size&&{tracks:Array.from(a.secondary,([id,lock])=>
         [id,floor(lock*100)/100,secondsLeft(airDelay(a,id,this.time))])}),
-      ...(!a.npc&&{ammo:a.ammo,service:floor(a.service*10)/10,refills:a.refills}),
+      ...(!a.npc&&{ammo:a.ammo,service:floor(a.service*10+1e-6)/10,refills:a.refills}),
       ...(a.relaunch&&{relaunch:true}),
       ...(a.canopy&&{rescue:{status:a.canopy.status,pos:rounded(a.canopy.pos),heading:sec(a.canopy.heading),
         bank:sec(a.canopy.bank),deploy:sec(a.canopy.deploy),brake:sec(a.canopy.brake),flare:sec(a.canopy.flare),

@@ -10,6 +10,63 @@ import {activeWeaponLabel,weaponLabel,weaponCode} from './payload.js';
 import {baseTarget,battleWeapon,battleCue} from './battle-hud.js';
 const {round,floor,sin,cos,abs,PI,min,max,tan}=Math;
 const temp=position(),up=position(),right=position(),dir=position();
+// While parked the heading slot is free in both views. Keep the three
+// gauges tied to the actual aircraft, even if the pilot leaves early.
+function groundService(c,W,H,stop,bounds,headingY,scale,readability){
+  const portrait=bounds&&H>=W,landscape=bounds&&!portrait;
+  const left=landscape?bounds.left+min(W*.28,320)+7:portrait?bounds.left+8:W*(H<=620?.34:.285);
+  const right=landscape?W-bounds.right-bounds.nav-7:portrait?W-bounds.right-8:W-68;
+  const width=floor(min(right-left,420*scale));
+  const x=round(clamp((W-width)/2,left,right-width));
+  const large=readability===2;
+  const header=!bounds&&H>=560&&width>=290;
+  const height=landscape?bounds.bar:header?round(69*scale):40;
+  const y=landscape?bounds.top:portrait?round(headingY-height/2):
+    max(4,round(min(H*.066-height/2,H*.15-height)));
+  const size=round(min(height*.32,max(11,scale*14)*(large?1.16:1)));
+  const gap=round(size*.78),cell=floor((width-gap*4)/3),stacked=cell<size*6;
+  const line=max(2,round(size*.22)),bar=y+height-line-round(size*.4);
+  const ink='#9fffb4',dim='#c2d6e5';
+  c.save();
+  c.fillStyle=readability?'#000':'#061721ed';
+  c.beginPath();c.moveTo(x,y);c.lineTo(x+width,y);c.lineTo(x+width,y+height-6);
+  c.lineTo(x+width-6,y+height);c.lineTo(x,y+height);c.fill();
+  c.fillStyle=ink;c.fillRect(x,y,2,height);
+  c.textBaseline='middle';
+  function label(text,px,py,limit,size,color,align){
+    c.font='600 '+size+'px Cond,sans-serif';
+    c.textAlign=align;c.fillStyle=color;c.fillText(text,px,round(py),limit);
+  }
+  if(header){
+    const row=y+height*.23;
+    const seconds=Math.ceil(max(0,stop.duration-stop.elapsed)*10-1e-6)/10;
+    label(stop.base==='carrier'?'DECK CREW':'GROUND CREW',x+gap,row,width*.5,size,ink,'left');
+    label(seconds.toFixed(1)+' S LEFT',x+width-gap,row,width*.4,size,dim,'right');
+  }
+  function gauge(index,name,value,fraction,steps=1){
+    const start=x+gap+index*(cell+gap),color=fraction>=1?ink:'#fff';
+    const row=header?y+height*.62:(y+bar)/2;
+    if(stacked){
+      label(name,start+cell/2,y+(bar-y)*.27,cell,size,dim,'center');
+      label(value,start+cell/2,y+(bar-y)*.72,cell,size+1,color,'center');
+    }else{
+      label(name,start,row,cell*.53,size,dim,'left');
+      label(value,start+cell,row,cell*.44,size+2,color,'right');
+    }
+    c.fillStyle='#d2e6ff38';c.fillRect(start,bar,cell,line);
+    c.fillStyle=ink;c.fillRect(start,bar,cell*clamp(fraction),line);
+    // One notch per store when there is room for distinct segments.
+    if(steps>1&&steps<=cell/5){
+      c.fillStyle='#061721';
+      for(let i=1;i<steps;i++)c.fillRect(start+round(cell*i/steps),bar,1,line);
+    }
+  }
+  const percent=n=>(n>=1?100:min(99,round(100*clamp(n))))+'%';
+  gauge(0,'FUEL',percent(stop.fuel),stop.fuel);
+  gauge(1,'AMMO',stop.capacity?stop.ammo+'/'+stop.capacity:'—',stop.capacity?stop.ammo/stop.capacity:0,stop.capacity);
+  gauge(2,'AIRFRAME',percent(stop.integrity),stop.integrity);
+  c.restore();
+}
 // A screen-space control, independent of the helmet display or chase camera.
 // Only mark the centre and travel limits while a drag is active.
 function stickCue(c,{x,y,dx,dy,radius,dead}){
@@ -44,7 +101,12 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
   const race=m.id===8||m.id===25;
   const status=touch?sortieStatus(m):story?.status,warning=f.grounded?m.warning:threatWarning(m);
   const contacts=story??(m.opposition?.run?m.opposition:null);
-  const tanker=activeTanker(f,m);
+  const bounds=touch&&input.bounds,portrait=bounds&&H>=W;
+  const serving=f.grounded&&m.parking?.active&&!f.crashed&&!m.rescue&&!m.ejectProgress&&!input.weaponCamera;
+  const headingY=!bounds?(W<630?H*.176:max(31,H*.066)):portrait?
+    max(bounds.top+bounds.bar+(m.radar||serving?98:82),min(H*.2,170)):max(bounds.top+bounds.bar*.5,H*.066);
+  if(serving)groundService(c,W,H,m.parking,bounds,headingY,scale,readability);
+  const tanker=serving?null:activeTanker(f,m);
   const showTanker=tanker&&!warning&&!m.incoming&&!m.rescue&&!f.crashed&&!input.weaponCamera;
   if(cockpit&&showTanker)drawTankerGuide(c,W,H,f,tanker,camera,{
     cockpit,input,touch,bounds:touch&&input.bounds,scale,readability,contact:m.target
@@ -57,7 +119,6 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
   // tick, character and radar element forced a separate filter per draw.
   const edge=readability?'#000':'#03111bb0';
   const mid=W*.5;
-  const bounds=touch&&input.bounds,portrait=bounds&&H>=W;
   const safe=bounds?max(bounds.left,bounds.right):0;
   // The bottom corners hold the stick and throttle. In portrait, stores
   // sit beneath both thumbs so even centreline cues must clear the deck.
@@ -289,17 +350,15 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
   // Keep the centre clear of fixed instruments. The only central cues are
   // angular references and the flight vector or the next world-space gate.
   const compact=H<530||W<730;
-  const headingY=!bounds?(W<630?H*.176:max(31,H*.066)):portrait?
-    max(bounds.top+bounds.bar+(m.radar?98:82),min(H*.2,170)):max(bounds.top+bounds.bar*.5,H*.066);
   const hdeg=(360+f.heading*DEG)%360,degW=min(W*.00525,9*scale);
   const topWidth=min(W*.186,300*scale,bounds&&!portrait?
     mid-max(bounds.right+bounds.nav,bounds.left+min(W*.27,320))-17:W);
-  const headingTape=W>650&&topWidth>68;
+  const headingTape=!serving&&W>650&&topWidth>68;
   const headingBox=max(46,S(62));
-  const nav=tanker?null:guidance(f);
-  const storyY=headingY+(headingTape?max(35,S(36)):23)+(nav?max(17,S(20)):0);
+  const nav=tanker||serving?null:guidance(f);
+  const storyY=headingY+(headingTape||serving?max(35,S(36)):23)+(nav?max(17,S(20)):0);
   const warningY=status?max(H*.248,storyY+max(23,S(30))):
-    portrait?max(H*.248,headingY+(headingTape?42:30)):H*.248;
+    portrait?max(H*.248,headingY+(headingTape||serving?42:30)):H*.248;
   if(headingTape){
     path([mid-topWidth,headingY+14,mid+topWidth,headingY+14],ink,1.3);
     for(let i=Math.ceil((hdeg-36)/2.5)*2.5;i<=hdeg+36;i+=2.5){
@@ -311,8 +370,10 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
     }
     path([mid-5,headingY+15,mid,headingY+22,mid+5,headingY+15]);
   }
-  box(mid,headingY,headingBox,max(24,S(29)));
-  text(headingText(f.heading),mid,headingY,max(16,S(21)));
+  if(!serving){
+    box(mid,headingY,headingBox,max(24,S(29)));
+    text(headingText(f.heading),mid,headingY,max(16,S(21)));
+  }
   const cyTape=compact?H*(bounds&&!portrait?.356:touch?.39:.415):H*.466;
   const rail=max(safe,compact?max(18,W*.03):max(39,W*.046));
   const pad=compact?max(10,W*.02):max(25,W*.028);

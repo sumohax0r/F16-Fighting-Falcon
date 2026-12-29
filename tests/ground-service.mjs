@@ -51,6 +51,7 @@ test('the untouched carrier approach lands on a wire with every preset, without 
 test('a caught jet refuels once, tows to a rail and waits there for a fresh command',()=>{
   for(const cmd of [{throttle:1},{burner:1}]){
     const {f,m,frame,kit,messages}=spawn(10);
+    kit.missiles=kit.bombs=0;
     let sawHook=false,sawCable=false;
     for(let i=0;i<120*45&&!f.failure&&f.speed;i++){
       frame(1/120);
@@ -59,10 +60,12 @@ test('a caught jet refuels once, tows to a rail and waits there for a fresh comm
       if(f.arrest&&cue?.label==='Wire caught')sawCable=true;
     }
     assert.ok(sawHook&&sawCable&&f.arrested);
-    f.fuel=0;f.dry=true;kit.missiles=kit.bombs=0;
+    f.fuel=0;f.dry=true;
     const spot=f.pos.clone();
     for(let i=0;i<4*120;i++)frame(1/120,cmd);
-    assert.ok(!f.catReady&&!f.tow&&f.dry&&f.pos.equals(spot));
+    assert.ok(!f.catReady&&!f.tow&&!f.dry&&f.pos.equals(spot));
+    assert.ok(Math.abs(f.fuel/capacity(kit)-.8)<.003);
+    assert.equal(kit.missiles+kit.bombs,3);
     assert.ok(deckCue(f,m,{},false,towHoldSeconds).progress>=.8);
     for(let i=0;i<7*120&&!f.catAligned;i++)frame(1/120,cmd);
     assert.ok(f.catReady&&f.catAligned&&f.grounded&&!f.dry&&!f.failure);
@@ -117,9 +120,15 @@ test('five uninterrupted seconds restore the configured stores, tanks and fuel e
     f.fuel=0;f.dry=true;m.shots=17;m.hits=12;
     frame(0);f.grounded=true;
     for(let i=0;i<120;i++)frame(1/60);
+    const total=initial[0]+initial[1],partial=Math.floor(.4*total);
+    assert.equal(kit.missiles+kit.bombs,partial);
+    assert.ok(Math.abs(f.fuel/initial[2]-.4)<.001);
     f.speed=1.2;frame(1/60);f.speed=0;
+    assert.equal(m.parking,null);
+    assert.equal(kit.missiles+kit.bombs,partial);
     for(let i=0;i<299;i++)frame(1/60);
-    assert.equal(f.fuel,0);assert.equal(kit.missiles,0);
+    assert.ok(f.fuel>initial[2]*.99&&f.fuel<initial[2]);
+    assert.equal(kit.missiles+kit.bombs,total-1);
     frame(1/60);
     assert.equal(kit,m.loadout);assert.equal(kit,f.loadout);
     assert.deepEqual([kit.missiles,kit.bombs,f.fuel],initial);
@@ -145,10 +154,10 @@ test('server and mission stocks stay separate, and solo reload still works in th
   f.grounded=true;f.pos.fromArray(locations[9].start.pos);
   f.speed=0;f.fuel=0;f.losses=3;kit.missiles=0;
   serviceFreeFlight(f,m,5,play,toast);
-  assert.equal(kit.missiles,1);assert.equal(f.fuel,capacity(kit,3));
+  assert.equal(kit.missiles,2);assert.equal(f.losses,0);assert.equal(f.fuel,capacity(kit));
 });
 
-test('only landing replenishes tank fuel, and a damaged rack cannot take a replacement',()=>{
+test('only landing replenishes tank fuel, and a repaired rack takes its replacement',()=>{
   for(const index of [1,9]){
     const {f,m,frame,kit,play,toast}=spawn(index);
     f.grounded=f.deckParked=f.catAligned=false;f.engine=1;f.time=60;f.throttle=1;f.burner=1;
@@ -165,8 +174,61 @@ test('only landing replenishes tank fuel, and a damaged rack cannot take a repla
     assert.equal(f.fuel,remaining);assert.equal(externalFuel(f),0);
     f.grounded=true;f.speed=0;
     serviceFreeFlight(f,m,5,play,toast);
-    assert.equal(f.fuel,coreFuel+880);assert.equal(externalFuel(f),880);
+    assert.equal(f.fuel,coreFuel+1760);assert.equal(externalFuel(f),1760);
     f.grounded=false;assert.ok(jettison(f));
     assert.equal(f.fuel,coreFuel);
+  }
+});
+
+test('leaving the runway halfway preserves the metered amounts and manual reload cannot skip the crew',()=>{
+  for(const hz of [30,60,120,240]){
+    const {f,m,kit,play,toast}=spawn(1);
+    m.parking=null;f.time=90;f.fuel=0;f.dry=true;f.damage=.6;
+    kit.missiles=kit.bombs=0;
+    for(let i=0;i<2.5*hz;i++)serviceFreeFlight(f,m,1/hz,play,toast);
+    assert.equal(m.parking.active,true);
+    assert.deepEqual([kit.missiles,kit.bombs],[1,1]);
+    assert.ok(Math.abs(f.fuel/capacity(kit)-.5)<1e-6);
+    assert.ok(Math.abs(f.damage-.3)<1e-6);
+    assert.equal(reloadWeapons(f,m,play,toast),false);
+    const partial=[f.fuel,f.damage,kit.missiles,kit.bombs];
+    f.speed=12;
+    serviceFreeFlight(f,m,5,play,toast);
+    assert.equal(m.parking,null);
+    assert.deepEqual([f.fuel,f.damage,kit.missiles,kit.bombs],partial);
+    f.speed=0;
+    serviceFreeFlight(f,m,2.5,play,toast);
+    assert.ok(Math.abs(f.damage-.15)<1e-6);
+    assert.ok(Math.abs(f.fuel/capacity(kit)-.75)<1e-6);
+    assert.equal(kit.missiles+kit.bombs,3);
+    serviceFreeFlight(f,m,2.5,play,toast);
+    assert.deepEqual([f.damage,kit.missiles,kit.bombs,f.fuel],[0,2,2,capacity(kit)]);
+    assert.equal(m.parking.active,false);
+  }
+});
+
+test('a fresh power hold can request a partial tow but can never double as the launch command',()=>{
+  for(const cmd of [{throttle:1},{burner:1}]){
+    const {f,m,frame,kit,messages}=spawn(10);
+    kit.missiles=kit.bombs=0;
+    for(let i=0;i<120*45&&!f.failure&&f.speed;i++)frame(1/120);
+    assert.ok(f.arrested&&!f.catReady&&!f.failure);
+    f.fuel=0;f.dry=true;
+    for(let i=0;i<210;i++)frame(1/120);
+    assert.match(deckCue(f,m,{},false,towHoldSeconds).label,/tow early/);
+    for(let i=0;i<90;i++)frame(1/120,cmd);
+    assert.ok(f.catReady&&!f.catapult);
+    assert.ok(Math.abs(f.fuel/capacity(kit)-.5)<.003);
+    assert.equal(kit.missiles+kit.bombs,2);
+    const partial=f.fuel;
+    for(let i=0;i<8*120;i++)frame(1/120,cmd);
+    assert.ok(f.catAligned&&f.deckHold&&f.grounded&&!f.catapult&&!f.engine);
+    assert.equal(f.fuel,partial);
+    assert.equal(kit.missiles+kit.bombs,2);
+    assert.equal(m.parking,null);
+    assert.ok(!messages.some(t=>t.startsWith('Refueled')));
+    for(let i=0;i<24;i++)frame(1/120);
+    for(let i=0;i<90;i++)frame(1/120,cmd);
+    assert.ok(f.catapult);
   }
 });

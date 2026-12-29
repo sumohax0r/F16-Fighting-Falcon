@@ -1,5 +1,5 @@
 import {mainViewMask} from './view-culling.js';
-import {profiles} from './fidelity.js';
+import {profiles,sceneryRange} from './fidelity.js';
 import {graphicsEffects} from './render-options.js';
 import {atlasTraffic} from './atlas-traffic.js';
 import {inCity} from './skyline-plan.js';
@@ -161,7 +161,7 @@ export async function makeGraphics(canvas,settings){
   renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=.92;
   renderer.autoClear=false;renderer.setClearColor(0x000000,1);
   const novaPulse=novaFlash(renderer);
-  const landscape=new T.Scene(),planeScene=new T.Scene(),camera=new T.PerspectiveCamera(49,1,1.2,72000),closeCam=new T.PerspectiveCamera();
+  const landscape=new T.Scene(),planeScene=new T.Scene(),camera=new T.PerspectiveCamera(49,1,1.2,sceneryRange.far),closeCam=new T.PerspectiveCamera();
   const atmosphere=createAtmosphere(renderer),viewMask=mainViewMask(landscape);
   const terrain=createTerrain(landscape,atmosphere.noiseTex,renderer.capabilities.getMaxAnisotropy()||1);
   const support=atlasTraffic(landscape);

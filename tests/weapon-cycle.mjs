@@ -125,7 +125,7 @@ test('T from an inner laser bomb selects the surface sight and releases that exa
   assert.deepEqual(rounds(kit),[2,2,1]);
 });
 
-test('losing a partially spent inner station removes the correct round and service restores only surviving racks',()=>{
+test('losing a partially spent inner station removes the correct round and service repairs and reloads both racks',()=>{
   const {f,m,kit,next,fire}=practice();
   next();next();next();fire();
   loseRack(kit,0);f.losses=1;
@@ -137,8 +137,8 @@ test('losing a partially spent inner station removes the correct round and servi
   assert.deepEqual(rounds(kit),[1,12,0]);
   f.grounded=true;f.gear=1;f.speed=0;f.pos.fromArray(locations[9].start.pos);f.time+=6;
   serviceFreeFlight(f,m,5,silent,silent);
-  assert.deepEqual(rounds(kit),[2,12,1]);
-  assert.equal(kit.missiles,15);
+  assert.deepEqual(rounds(kit),[2,12,2]);
+  assert.equal(kit.missiles,16);
 });
 
 test('mixed releases, rack damage and resupply conserve ammunition for every legal fit',()=>{

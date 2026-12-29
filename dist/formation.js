@@ -5,8 +5,7 @@ import {headingText} from './flight.js';
 import {radius} from './air-contest.js';
 import {duelSkill} from './difficulty.js';
 import {serviceDestination} from './fuel-guide.js';
-import {refuel} from './payload.js';
-import {serviceSeconds} from './service.js';
+import {serviceOnline,serviceSeconds} from './service.js';
 import {clearWaypoint,setWaypoint,waypoint} from './navigation.js';
 import {loseRescue} from './rescue.js';
 import {selectBaseMode,updateBaseRounds,baseEvent,aimBase} from './base-sortie.js';
@@ -239,13 +238,13 @@ export function createFormation(net){
         if(!result)toast('Victory  ·  All interceptors destroyed',7.8);
         m.formationWon=true;
       }
-      m.incoming=null;m.threat=0;m.ratio=1;m.code=loss?'LOST':'WON';
+      m.parking=null;m.incoming=null;m.threat=0;m.ratio=1;m.code=loss?'LOST':'WON';
       m.text=result?'Match complete  ·  Returning to lobby':'Airspace clear  ·  Returning to lobby';
       return;
     }
     if(m.flares.length&&f.time-m.flares[0].time>5)m.flares=m.flares.filter(p=>f.time-p.time<=5);
     if(!active){
-      m.incoming=null;m.threat=0;m.code='DOWN';
+      m.parking=null;m.incoming=null;m.threat=0;m.code='DOWN';
       if(!f.crashed&&!f.failure){f.surface='air';play('impact')}
       f.crashed=true;f.failure||='Shot down';
       m.returnBase=m.contest?'formation':me.team==='red'?'Carrier':'Runway 36';
@@ -278,34 +277,37 @@ export function createFormation(net){
     if(me.ammo!=null&&m.loadout){
       const kit=m.loadout,empty=kit.missiles>0&&!me.ammo;
       kit.missiles=me.ammo;
-      // The server confirms a stop even when the magazine was already
-      // full. Consume that confirmation once, including during relaunch.
+      // selectBaseMode has already applied the room's bomb count. Keep
+      // both magazines authoritative, even on an interrupted stop.
       const serviced=me.refills>refills;
-      if(serviced){refills=me.refills;refuel(f);f.parkOnDeck?.()}
+      if(serviced)refills=me.refills;
+      serviceOnline(f,m,me,serviced,play,toast);
+      if(serviced||markedEmpty&&(me.ammo||kit.bombs)){
+        if(autoMark&&autoMark===waypoint(f))clearWaypoint(f);
+        autoMark=null;markedEmpty=false;
+      }
       if(life>1&&f.grounded&&!f.arrested&&f.time<8&&me.ammo===4){
         m.code='LAUNCH';m.text=me.team==='red'?'Catapult  ·  Hold afterburner':
           'Runway 36  ·  Afterburner, pull up at 145 kt';
         return;
       }
-      if(serviced){
-        if(autoMark&&autoMark===waypoint(f))clearWaypoint(f);
-        autoMark=null;markedEmpty=false;play('select');
-        toast('Refueled and rearmed  ·  4 missiles'+(m.battle?' and 2 bombs':''),3);
-      }
       if(f.arrested){
         const hostile=m.battle&&me.team!=='red';
         // On the opposing deck a jet may clear the landing lane and
         // relaunch with its remaining fuel, but never receive supplies.
-        if(!f.arrest&&!f.speed&&!f.settling&&(hostile||serviced||me.service>=serviceSeconds))f.catReady=true;
-        if(f.catReady||!me.service){
-          m.code=hostile||f.catAligned?'LAUNCH':'BASE';m.ratio=f.catReady?1:0;
-          m.text=hostile?'Enemy carrier  ·  No resupply':f.catReady?'Service complete':'Carrier recovery';
+        if(hostile&&!f.arrest&&!f.speed&&!f.settling)f.catReady=true;
+        if(hostile||f.catAligned||f.tow||f.catReady&&!m.parking){
+          m.code='LAUNCH';m.text=hostile?'Enemy carrier  ·  No resupply':f.catAligned?'Ready for launch':'Catapult tow';
+          return;
+        }
+        if(!m.parking){
+          m.code='BASE';m.text='Carrier recovery';
           return;
         }
       }
-      if(me.service>0){
-        m.code='BASE';m.ratio=me.service/serviceSeconds;
-        m.text=me.service<serviceSeconds?'Refueling and rearming  ·  '+Math.ceil(serviceSeconds-me.service)+' s':'Ready for takeoff';
+      if(m.parking){
+        m.code='BASE';m.ratio=m.parking.elapsed/serviceSeconds;
+        m.text=m.ratio<1?'Ground crew':'Service complete';
         return;
       }
       if(m.contest&&!me.ammo){
@@ -317,7 +319,7 @@ export function createFormation(net){
         if(empty||m.battle&&!markedEmpty){
           markedEmpty=true;
           if(!waypoint(f)){setWaypoint(f,base.x,base.z,base.y);autoMark=waypoint(f)}
-          toast((m.battle?'Weapons':'Missiles')+' empty  ·  Land and stop for 5 s to rearm',4);
+          toast((m.battle?'Weapons':'Missiles')+' empty  ·  Land and stop for service',4);
         }
         m.code='RTB';m.text='Rearm  ·  '+name+'  '+(range/1852).toFixed(1)+' NM';
         return;

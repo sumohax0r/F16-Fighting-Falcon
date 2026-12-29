@@ -5,6 +5,7 @@ import {Flight,position,RAD} from '../dist/flight.js';
 import {carrier,airport,gearY} from '../dist/airfields.js';
 import {attach} from '../dist/payload.js';
 import {prepareOperation} from '../dist/operations.js';
+import {sortie as mission,tick as tickMission} from '../dist/missions.js';
 
 const ground=()=>-200,silent=()=>{};
 function scenario(difficulty=0){
@@ -62,19 +63,79 @@ test('the opening intercept uses a real guided shot and the next patrol waits it
   assert.equal(m.impacts?.length,1);
 });
 
-test('a decoy pass leaves the deck clear and only a real arrested stop completes service',()=>{
+function recoverAtCarrier(){
   const {draw,join,tick,m,s}=scenario();
   draw();join();
   const flight=new Flight({pos:[carrier.x,carrier.y+gearY+430*Math.tan(3*RAD),carrier.z+carrier.touchdown+430],pitch:-3,
     speed:84,gear:1,throttle:.272,hdg:0},ground,silent);
   attach(flight,m,{tip:'missileHeavy',outer:'missileLite'});
-  for(let i=0;i<1200&&!m.done;i++){
-    flight.step(1/60,{},false);tick(1/60,flight);
-  }
+  m.loadout.missiles=0;flight.fuel=900;
+  const step=(inputs={})=>{
+    flight.step(1/60,inputs,false);tick(1/60,flight);
+  };
+  for(let i=0;i<1200&&!m.parking?.active&&!m.done&&!flight.failure;i++)step();
+  assert.ok(flight.arrested&&m.parking?.active,flight.failure||m.text);
+  return {m,s,flight,step};
+}
+
+test('a decoy pass leaves the deck clear and only a real arrested stop completes service',()=>{
+  const {m,s,flight,step}=recoverAtCarrier();
+  const firstFuel=flight.fuel;
+  for(let i=1;i<150;i++)step();
+  assert.ok(!m.done&&!flight.catReady);
+  assert.equal(m.loadout.missiles,2);
+  assert.ok(flight.fuel>firstFuel&&flight.fuel<flight.fuelCapacity);
+  for(let i=150;i<300;i++)step();
   assert.ok(m.done,flight.failure||m.text);
   assert.ok(s.clean&&s.flags.carrier);
   assert.ok(flight.catReady);
+  assert.equal(m.loadout.missiles,4);
   assert.equal(flight.fuel,flight.fuelCapacity);
+});
+
+test('early tow after a catch completes recovery with only the stores already mounted',()=>{
+  const {m,s,flight,step}=recoverAtCarrier();
+  for(let i=0;i<90;i++)step();
+  for(let i=0;i<45;i++)step({throttle:1});
+  assert.ok(m.done&&s.clean&&s.flags.carrier&&flight.catReady);
+  assert.equal(m.loadout.missiles,1);
+  assert.ok(flight.fuel>900&&flight.fuel<flight.fuelCapacity);
+  assert.ok(!m.parking?.active);
+  assert.match(m.text,/Early tow/);
+  assert.doesNotMatch(s.reward,/refueled/);
+});
+
+test('neither a runway stop without diversion nor missing the wire can grant supplies',()=>{
+  const {draw,join,tick,m,f}=scenario();
+  draw();join();
+  f.gear=1;f.grounded=true;f.speed=0;f.fuel=500;m.loadout.missiles=0;
+  for(const field of [airport,carrier]){
+    f.pos.set(field.x,field.y+gearY,field.z);
+    tick(6);
+    assert.ok(!m.done&&!m.parking?.active);
+    assert.equal(f.fuel,500);
+    assert.equal(m.loadout.missiles,0);
+  }
+});
+
+test('the mission loop services a trapped escort once per frame and only on the authorized deck',()=>{
+  for(const divert of [true,false]){
+    const m=mission(13,{difficulty:0}),f=new Flight({pos:[carrier.x,carrier.y+gearY,carrier.z+48],
+      grounded:true,speed:0,gear:1,throttle:0,hdg:0},ground,silent);
+    attach(f,m,{tip:'missileHeavy',outer:'missileLite'});
+    m.loadout.missiles=0;f.fuel=800;f.time=150;f.arrested=true;
+    Object.assign(m.storyFlight,{landed:true,trapped:true,divert});
+    for(let i=0;i<25;i++)tickMission(f,m,.1,silent,silent,ground);
+    assert.equal(m.done,false);
+    if(divert){
+      assert.ok(f.catReady&&!m.parking?.active);
+      assert.deepEqual([f.fuel,m.loadout.missiles],[800,0]);
+    }else{
+      assert.ok(!f.catReady&&m.parking?.active);
+      assert.ok(Math.abs(f.fuel-(800+f.fuelCapacity)/2)<1e-6);
+      assert.equal(m.loadout.missiles,2);
+    }
+  }
 });
 
 test('a bolter gets a fresh approach with no reappearing patrol',()=>{
@@ -95,10 +156,21 @@ test('a second contact reaching the ship diverts both flights to North Coast',()
   const {join,tick,m,s,f}=diversion();
   join();
   f.gear=1;f.grounded=true;f.speed=0;
+  f.fuel=1000;f.damage=.4;m.loadout.missiles=0;
   f.pos.set(carrier.x,carrier.y+gearY,carrier.z);tick();
   assert.equal(m.done,false);
-  f.pos.set(airport.x,airport.y+gearY,airport.z);tick();
+  assert.equal(f.fuel,1000);
+  f.pos.set(airport.x,airport.y+gearY,airport.z);tick(2.5);
+  assert.ok(!m.done&&m.parking?.active);
+  assert.deepEqual([f.fuel,f.damage,m.loadout.missiles],[(1000+f.fuelCapacity)/2,.2,2]);
+  f.speed=8;tick();
+  assert.ok(!m.done&&!m.parking?.active);
+  assert.deepEqual([f.fuel,f.damage,m.loadout.missiles],[(1000+f.fuelCapacity)/2,.2,2]);
+  f.speed=0;tick(2.5);
+  assert.equal(m.done,false);
+  tick(2.5);
   assert.ok(m.done);
+  assert.deepEqual([f.fuel,f.damage,m.loadout.missiles],[f.fuelCapacity,0,4]);
   assert.equal(s.flags.carrier,false);
   assert.equal(s.clean,false);
 });

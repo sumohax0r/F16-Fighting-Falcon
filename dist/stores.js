@@ -1409,7 +1409,7 @@ export function stores(landscape,planeScene,jet){
         else model.position.set(x,-.533,1.241);
         model.position.sub(wing.position);wing.add(model);
       }
-      if(!f?.crashed)tanks[i].visible=!drop&&losses<=i&&i<inboard+losses;
+      if(!f?.crashed)tanks[i].visible=!drop&&losses<=i&&(config?.innerRightOnly?i===1:i<inboard+losses);
     }
     mounted=pair;
     return drop?when:-1;

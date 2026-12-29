@@ -94,3 +94,14 @@ test('touch alerts avoid the altitude tape, safe edge and trigger while physical
     }
   }
 });
+
+test('during service only the crew gauge reports airframe condition and urgent faults remain visible',()=>{
+  const f={gear:1,gearTarget:1,damage:.34},m={parking:{active:true}};
+  const messages=()=>draw(1440,900,{f,m}).labels.map(x=>x.s).join(' ');
+  assert.match(messages(),/GEAR DN/);
+  assert.doesNotMatch(messages(),/AIRFRAME/);
+  f.gearFailure='tire';
+  assert.match(messages(),/BLOWN TIRE/);
+  f.gearFailure='';m.parking.active=false;
+  assert.match(messages(),/AIRFRAME  66%/);
+});

@@ -71,21 +71,59 @@ const run=async (scene,N=180,H=96,tier=4)=>{
 };
 
 const params=new URLSearchParams(location.search),target=params.get('scene');
-const selected=scenes.filter(s=>!target||s.id===target);
-const output=document.querySelector('#result');
-if(!selected.length)throw Error('Unknown scene');
-if(params.has('reverse'))selected.reverse();
-output.textContent='';
-const results=[];
-for(const scene of selected){
-  const data=await run(scene);
-  if(data.stats.gl||data.stats.lost||!data.stats.unscaled)throw Error('Invalid render at '+scene.id);
-  results.push(data);
+// Opt-in pixel regression. Keep synchronous GPU readback out of every
+// timed flight. Sample sky/sea strips away from the jet and its wake.
+if(target==='horizon'){
+  settings.motionBlur=2;settings.autoMotionBlur=true;settings.shake=true;
+  setTier(settings,4);g.resize();
+  const f=new Flight({pos:[840,16105,18400],hdg:1,pitch:1,speed:342,throttle:.4,skinSeed:43},ground,()=>{});
+  const m=sortie(0),w=weather(0),input={orbitX:0,orbitY:0,range:1.15};
+  attach(f,m,configure());
+  for(let i=0;i<12;i++){
+    await new Promise(requestAnimationFrame);
+    f.time=90+i/60;
+    if(i){f.pos.addScaledVector(f.forward,f.speed/60);f.sync()}
+    g.draw(f,m,input,1/60,0,w,0);
+  }
+  const W=gl.drawingBufferWidth,H=gl.drawingBufferHeight,h=Math.floor(.22*H);
+  const pixels=new Uint8Array(W*h*4);
+  gl.readPixels(0,Math.floor(.27*H),W,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+  const light=i=>pixels[i]+pixels[i+1]+pixels[i+2];
+  let bright=0,checked=0;
+  for(const [left,right] of [[.045,.28],[.76,.955]]){
+    for(let x=Math.floor(W*left);x<Math.floor(W*right);x++){
+      checked++;
+      for(let y=1;y<h-1;y++){
+        const i=(W*y+x)*4;
+        if(light(i)-Math.max(light(i-W*4),light(i+W*4))>3*18){bright++;break}
+      }
+    }
+  }
+  const pass=!!checked&&bright/checked<.08&&!gl.getError()&&!gl.isContextLost()&&pixels.some((n,i)=>i%4!==3&&n>0);
+  window.horizonResult={pass,bright,checked,W,H};
+  document.querySelector('#result').textContent=(pass?'PASS':'FAIL')+' · '+bright+' / '+checked+' bright columns';
+  if(!pass)throw Error('High-altitude horizon regression');
+}else{
+  await measure();
 }
-window.sceneryResults=results;
-console.table(results.map(row=>row.stats));
-if(!params.has('clean')){
-  output.textContent='Scene        FPS    p95 ms    GPU ms\n'+results.map(({stats:s})=>
-    s.id.padEnd(10)+s.fps.toFixed(1).padStart(6)+s.p95.toFixed(1).padStart(10)+
-    (s.gpu?.toFixed(2)??'n/a').padStart(10)).join('\n');
+
+async function measure(){
+  const selected=scenes.filter(s=>!target||s.id===target);
+  const output=document.querySelector('#result');
+  if(!selected.length)throw Error('Unknown scene');
+  if(params.has('reverse'))selected.reverse();
+  output.textContent='';
+  const results=[];
+  for(const scene of selected){
+    const data=await run(scene);
+    if(data.stats.gl||data.stats.lost||!data.stats.unscaled)throw Error('Invalid render at '+scene.id);
+    results.push(data);
+  }
+  window.sceneryResults=results;
+  console.table(results.map(row=>row.stats));
+  if(!params.has('clean')){
+    output.textContent='Scene        FPS    p95 ms    GPU ms\n'+results.map(({stats:s})=>
+      s.id.padEnd(10)+s.fps.toFixed(1).padStart(6)+s.p95.toFixed(1).padStart(10)+
+      (s.gpu?.toFixed(2)??'n/a').padStart(10)).join('\n');
+  }
 }

@@ -295,7 +295,8 @@ export class Flight{
   }
   shuttleCommand(dt,input){
     const power=input.burner>0||input.throttle>.5;
-    if(!this.catAligned||input.deckBlocked||input.brake||this.dry||this.flameout||this.gearFailure){
+    const earlyTow=this.arrested&&!this.catReady&&!this.arrest&&!this.catAligned&&!this.tow;
+    if(!this.catAligned&&!earlyTow||input.deckBlocked||input.brake||this.dry||this.flameout||this.gearFailure){
       this.interruptLaunch();
       return false;
     }
@@ -304,7 +305,13 @@ export class Flight{
       return false;
     }
     this.launchHold=power?this.launchHold+dt:0;
-    return this.launchHold>=launchHoldSeconds-1e-6;
+    if(this.launchHold<launchHoldSeconds-1e-6)return false;
+    if(!earlyTow)return true;
+    // A request to leave the crew is never a launch command. Re-arm
+    // the neutral interlock even if power is held through the tow.
+    this.catReady=true;
+    this.interruptLaunch();
+    return false;
   }
   get canTow(){
     if(!this.grounded||this.surface!=='carrier'||this.speed!==0||this.settling||
@@ -324,6 +331,7 @@ export class Flight{
       const {x,z}=this.pos,rail=catapults[x<carrier.x?0:1];
       const dx=carrier.x+rail.x-x,dz=carrier.z+rail.z-z;
       this.parkOnDeck();
+      this.catReady=true; // A manual tow also ends the current service visit.
       this.tow={x,z,dx,dz,heading:this.heading,elapsed:0,duration:2+abs(dz)/39};
       this.towHold=0;this.lever=0;this.hook=false;
     }

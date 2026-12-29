@@ -97,7 +97,7 @@ export function sampleFuel(f,m,touch,toast,key='N'){
     return s;
   }
   if(!f.grounded&&kg>0&&level>(s.alerted||0)){
-    const prompt=s.mark?'Land and stop for 5 s':tankers?(touch?'Tap fuel':'Press '+key)+' for tanker, twice for base':touch?'Tap fuel to navigate':'Press '+key+' to navigate';
+    const prompt=s.mark?'Stop for service · 5 s to full':tankers?(touch?'Tap fuel':'Press '+key)+' for tanker, twice for base':touch?'Tap fuel to navigate':'Press '+key+' to navigate';
     toast((level===2?'Fuel critical':'Low fuel')+'  ·  '+name+'  '+course+'°  ·  '+prompt,4);
     s.alerted=level;
   }

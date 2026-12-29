@@ -109,7 +109,7 @@ export function weaponCapacity(kit,losses=0){
   }
   return counts;
 }
-function rackSize(kit,rail,losses){
+export function rackSize(kit,rail,losses){
   const lost=rail==='inner'?losses:rail==='tip'?losses-2:0;
   return Math.max(0,pairSize(kit[rail])-Math.max(0,lost));
 }
@@ -120,7 +120,7 @@ export function loseRack(kit,site){
   const rail=site<2?'inner':'tip',type=catalog[kit[rail]].type;
   if(type!=='missile'&&type!=='bomb')return;
   const n=remaining(kit,rail);
-  if(n&&(site!==2||n===2)){
+  if(n&&(site!==2||n===2)&&!(site===0&&kit.innerRightOnly)){
     kit[type+'s']--;
     if(kit.tipLeft!=null)kit[rail+'Left']=n-1;
   }
@@ -142,7 +142,7 @@ export function remaining(kit,rail,losses=kit.rackLosses??0){
   return Math.max(0,Math.min(rackSize(kit,rail,losses),total));
 }
 export function weaponSide(kit,rail){
-  if(rail==='inner'&&kit.rackLosses===1)return 1;
+  if(rail==='inner'&&(kit.rackLosses===1||kit.innerRightOnly))return 1;
   return remaining(kit,rail)%2?-1:1;
 }
 const firingOrder=['tip','outer','inner'];
@@ -169,6 +169,7 @@ export function weaponRail(kit,air){
 // Stay in the chosen sight until Q or T changes modes. Emptying the
 // current pair may advance to another missile but never to a bomb.
 export function advanceStore(kit){
+  if(kit.innerRightOnly&&(kit.rackLosses||remaining(kit,'inner')!==1))delete kit.innerRightOnly;
   const type=catalog[kit.selectedStore]?.type;
   if(type&&kit[type+'s'])kit.selectedStore=kit[weaponRail(kit,type==='missile')];
 }

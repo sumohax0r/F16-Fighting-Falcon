@@ -11,6 +11,7 @@ import {airProfiles,airGLSL,horizonGLSL,scatterGLSL,impactLighting,impactGLSL} f
 import {selectiveBloom,bloomGLSL} from './selective-bloom.js';
 import {sceneAA} from './scene-aa.js';
 import {effectTiers} from './render-options.js';
+import {sceneryRange} from './fidelity.js';
 import {worldShadowsGLSL,shadowUniforms} from './world-shadows.js';
 const v=(...a)=>new T.Vector3(...a).normalize();
 const c=(...a)=>new T.Color(...a);
@@ -1134,7 +1135,7 @@ void main(){
     }
     terrain.rgb=mix(terrain.rgb,trail,mixIn);
   }
-  float horizonFade=isSky?1.:smoothstep(41200.,62000.,range);
+  float horizonFade=isSky?1.:smoothstep(${sceneryRange.fadeStart}.,${sceneryRange.fadeEnd}.,range);
   vec3 skyColor=vec3(0.);
   // A temporally resolved edge can contain both foreground and sky.
   // Shade only the world contribution, then put the sky back behind it.

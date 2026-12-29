@@ -1,6 +1,10 @@
 // The geometry caches have three mesh densities. Lighting, AA, weather,
 // filtering and reflection budgets are selected independently on five tiers.
 export const profiles=Object.freeze(['Ultra Low','Low','Medium','High','Ultra']);
+// Metres along the view ray. Leave a guard band after the atmospheric
+// fade for depth quantization, then supply clear pixels before the camera
+// clips the landscape. Keep these distances identical on all presets.
+export const sceneryRange=Object.freeze({fadeStart:41200,fadeEnd:62000,clear:64000,far:72000});
 const meshes=[0,0,1,2,2];
 export const legacyTier=q=>[1,2,3][q]??2;
 export const graphicsTier=settings=>Number.isInteger(settings.fidelity)&&profiles[settings.fidelity]?

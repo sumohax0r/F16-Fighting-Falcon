@@ -181,10 +181,10 @@ export function tick(f,m,dt,play,toast,ground){
     }
   }
   if(id===0&&!m.online)updateFree(f,m,dt,play,toast,ground);
-  if(!m.online&&(id===0||f.arrested))serviceFreeFlight(f,m,dt,play,toast);
+  if(!m.online&&(id===0||f.arrested&&!(id===13&&m.storyFlight?.landed)))serviceFreeFlight(f,m,dt,play,toast);
   if(id===0&&m.sandbox){
     if(!m.online)sandbox(f,m,dt,play,toast,ground);
-    if(!m.online&&f.arrested)m.text=f.catReady?'Service complete':'Carrier recovery';
+    if(!m.online&&f.arrested)m.text=f.catAligned?'Ready for launch':f.catReady?'Catapult tow':'Carrier recovery';
   }else if(id===1){
     const stage=f.grounded?0:f.gear>.05?1:f.alt*FT<10000?2:3;
     if(stage!==m.stage){

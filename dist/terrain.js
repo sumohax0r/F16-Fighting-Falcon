@@ -1,6 +1,7 @@
 // A 102.4 km coastal range. The elevation field is a metre-quantized, eroded
 // height map on a 25 m grid. GPU and collision queries share the same samples.
 import {flightResource,skyImage} from './assets.js';
+import {sceneryRange} from './fidelity.js';
 import * as T from './three.module.js';
 import {coast,streetMap} from './coast.js';
 import {gradeRoads} from './roads.js';
@@ -521,7 +522,7 @@ vec3 atmosphere(vec3 light,vec3 p){
   float sunward=pow(facing,8.)*(1.-storm);
   float amount=1.-exp(-fog*max(0.,d-180.)*(1.-.56*altitude));
   float reach=smoothstep(15400.,57800.,d);
-  float fringe=smoothstep(50000.,62000.,d);
+  float fringe=smoothstep(50000.,${sceneryRange.fadeEnd}.,d);
   amount=mix(amount,1.,fringe);
   // Near haze comes chiefly from skylight in the valleys, grading to a
   // brighter veil of forward-scattered sunlight along the distant horizon.
@@ -915,6 +916,12 @@ vec4 glacialWater(vec3 p,vec3 view,vec3 mid,vec3 exposure,float range,vec4 river
 }
 `;
 
+// Colour is filtered before compositing, but depth uses the nearest sample.
+// Match the clear sky's premultiplied RGBA beyond the fade so bright haze
+// cannot leak into sky pixels at the clip plane. Keep writing depth for
+// cloud occlusion, and leave real mountain silhouettes available to AA.
+const clearBeyondHorizon=distance=>`if(${distance}>=${sceneryRange.clear}.){gl_FragColor=vec4(0.);return;}`;
+
 const landFragment=common+riverLight+craterShader+sceneryGLSL+regionalGLSL+`
 uniform sampler2D graniteMap;
 // Project centimetre-scale grain onto each visible face, including the
@@ -1145,6 +1152,7 @@ varying float shoreY;
 void main(){
   vec3 p=world;
   float range=distance(cameraPosition,p);
+  ${clearBeyondHorizon('range')}
   // Retain surveyed ridge normals beyond the geometry rings. The compact
   // tier keeps its original filter and all tiers keep the contact mesh.
   float ridgeRange=quality<.5?12200.:(quality<1.5?20700.:27450.);
@@ -1776,6 +1784,7 @@ void main(){
   vec3 toEye=cameraPosition-p;
   vec3 view=normalize(toEye);
   float reach=length(toEye);
+  ${clearBeyondHorizon('reach')}
   vec2 shore=atlas(p.xz);
   vec4 floorData=texture2D(relief,shore);
   float depth=max(0.,-heightOf(floorData.rg));

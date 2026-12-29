@@ -34,7 +34,7 @@ export function aircraftStatus(c,W,H,f,m,input,{
   const health=round(100*max(0,1-f.damage));
   const fault=f.flameout?(f.relight>0?'AUTO RELIGHT':'ENGINE OUT'):
     f.gearFailure==='tire'?'BLOWN TIRE':f.gearFailure?'GEAR FAILURE':
-    f.damage>.002?'AIRFRAME  '+health+'%':f.load>.94?'HIGH LOAD':'';
+    f.damage>.002&&!m.parking?.active?'AIRFRAME  '+health+'%':f.load>.94?'HIGH LOAD':'';
   if(!fault&&!flags&&!stats.length)return;
 
   const S=n=>round(n*scale);

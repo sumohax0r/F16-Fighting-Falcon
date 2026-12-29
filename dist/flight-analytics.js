@@ -1,3 +1,4 @@
+import {serviceSeconds} from './ground-crew.js';
 import {track} from './analytics.js';
 
 const mile=1609.344,nm=1852,feet=3.28084,mph=3600/mile;
@@ -7,7 +8,7 @@ const surface=value=>surfaces.has(value)?value:'terrain';
 const round=n=>Math.round(n*100)/100;
 const progressInterval=30;
 const onWheels=f=>!!(f.grounded||f.settling);
-const serviced=m=>m.online?m.code==='BASE'&&m.ratio===1:m.parking?.elapsed>=5;
+const serviced=m=>m.online?m.code==='BASE'&&m.ratio===1:m.parking?.elapsed>=serviceSeconds;
 
 // One session covers the entire match. Its clock follows live physics,
 // independently of time spent paused, reviewing footage or awaiting respawn.
