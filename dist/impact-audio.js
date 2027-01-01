@@ -1,5 +1,15 @@
 import {ignitionSeconds,seatSeconds} from './rescue-limits.js';
 import {NOVA_SOUND} from './nova.js';
+import {burstMaterial} from './burst-material.js';
+
+// Resolve the bearing at arrival. The aircraft may have passed the source
+// or banked through a turn while the pressure front was in flight.
+export function playArrival(play,f,pos,meters,scale,material){
+  const r=f.right;
+  const side=r&&meters>0?((pos.x-f.pos.x)*r.x+(pos.y-f.pos.y)*r.y+(pos.z-f.pos.z)*r.z)/meters:0;
+  if(side||material)play('blastWave',meters,scale,{side,material});
+  else play('blastWave',meters,scale);
+}
 
 // The seat events follow the pilot's clock, including slow playback and
 // pauses. The canopy itself is cued by actual inflation, not elapsed time.
@@ -37,11 +47,16 @@ export function createImpactAudio(watch,play){
     const front=m.fronts?.findLast(w=>same(w.p,w.time));
     const hit=m.impacts?.findLast(h=>same(h.pos,h.time));
     const scale=front?.scale??hit?.scale??watch.impactScale??1;
-    if(!earlyCue)play('cameraImpact',scale);
+    const material=front?.material??(hit?.kind?burstMaterial(m,hit):
+      m.blast&&same(m.blast,f.time-m.blastAge)?burstMaterial(m):undefined);
+    if(!earlyCue){
+      if(material)play('cameraImpact',scale,material);
+      else play('cameraImpact',scale);
+    }
     // A guided missile bursting in the air normally has only an
     // immediate sound. Track that front without applying any new damage.
     if(!front&&!hit&&p.distanceTo(f.pos)>(f.time-time)*340){
-      airbursts.push({pos:p.clone(),time,scale});
+      airbursts.push({pos:p.clone(),time,scale,material});
     }
   }
   function update(f,m){
@@ -57,7 +72,7 @@ export function createImpactAudio(watch,play){
       const meters=f.pos.distanceTo(wave.pos);
       if(age<=22&&age*340<meters)continue;
       airbursts.splice(i,1);
-      if(age<=22&&!watch.active&&!f.crashed)play('blastWave',meters,wave.scale);
+      if(age<=22&&!watch.active&&!f.crashed)playArrival(play,f,wave.pos,meters,wave.scale,wave.material);
     }
     const r=m.rescue;
     if(!r)return;

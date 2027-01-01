@@ -2,13 +2,15 @@
 import {handoffDelay} from './air-tracks.js';
 import {addContact,designate,removeContact,setPair} from './duel-pair.js';
 import {contact,strikeAirframe} from './contact.js';
+import {burstMotion} from './burst-motion.js';
 import {practiceBase,disableBase} from './practice-bases.js';
 import {carrier} from './airfields.js';
 import {windSites} from './vessels.js';
 import {riverWater} from './terrain.js';
 import {survey,remaining,weaponRail,missileSpec} from './payload.js';
 import {Euler,Quaternion} from './three.module.js';
-import {waterContact} from './impact-surface.js';
+import {waterContact,splash} from './impact-surface.js';
+import {blastSite} from './pressure.js';
 import {clamp,damp,position,headingText,NM} from './flight.js';
 import {aimAt,flyMissile,launch,visible} from './operations.js';
 import {releaseCue,flyBomb,sail,laserCue} from './drops.js';
@@ -115,7 +117,7 @@ function flyJet(f,m,dt,play,toast,ground,j=m.foe){
   j.age+=dt;
   if(!flightPaths.has(ground))flightPaths.set(ground,(x,z)=>trafficHeight(x,z,ground(x,z)));
   const floor=flightPaths.get(ground),previous=j.servicePhase;
-  if(stepNpcService(j,dt,floor,f.pos)){
+  if(stepNpcService(j,dt,floor,f.pos,ground)){
     if(!m.wingman||j===m.attacker){m.threat=0;m.attacker=null}
     j.evasion=j.commit=0;j.cool=5;j.warning=j.confirmed=false;
     j.breakAge=10;j.scan=0;j.separated=false;
@@ -128,7 +130,17 @@ function flyJet(f,m,dt,play,toast,ground,j=m.foe){
       toast('Jet rearmed  ·  Bearing '+headingText(atan2(p.x-f.pos.x,f.pos.z-p.z))+'°');
     }
     rotation.setFromEuler(pose.set(j.pitch,-j.hdg,-Math.atan(j.turn*j.speed/9.81)));
-    if(j.servicePhase==='lost')removeContact(m,j,f.time);
+    if(j.servicePhase==='lost'){
+      const pos=p.clone().setY(max(0,ground(p.x,p.z)));
+      const scale=clamp(j.speed/270,.36,.85);
+      if(waterContact(pos,ground))splash(m,pos,f.time,'aircraft',undefined,scale);
+      else{
+        const motion=burstMotion(rotation,j.speed);
+        if(!m.online)blastSite(pos,30*scale,f.time,'aircraft',null,false,motion?.velocity);
+        (m.impacts??=[]).push({kind:'ground',store:'aircraft',pos,time:f.time,motion,scale});
+      }
+      removeContact(m,j,f.time);
+    }
     return;
   }
   const d=horizontal(f.pos,p),bearing=atan2(f.pos.x-p.x,p.z-f.pos.z);
@@ -433,6 +445,7 @@ function impact(f,m,hit,play,toast){
   m.bomb=null;m.rockets.length=0;m.ready=false;m.aim=0;
   if(!hit){m.code='MISS';m.text=bomb?'Missed  ·  Circle back':'Shot missed  ·  Reacquire';toast(m.text);return}
   m.blastStore=bomb?.store;m.blast=(bomb?.pos||m.target).clone();m.blastAge=0;m.groundBlast=!m.air;
+  m.blastMotion=m.air?burstMotion(m.foe?.rot??m.rotation,m.foe?.speed):null;
   if(m.air){
     if(m.foe?.pos===m.target)damageReporter(m)?.('air');
     m.foe=null;m.nextJet=f.time+4.6;m.threat=0;m.kills++;
@@ -536,6 +549,7 @@ function movePair(f,m,dt,play,toast,ground){
     if(contactHistory.get(jet)?.rotation!==jet.rot)contactHistory.set(jet,{rotation:jet.rot,rockets:[]});
     const history=contactHistory.get(jet);
     if(!contact(f,history,jet,dt,play,toast))continue;
+    m.blastMotion=burstMotion(jet.rot,jet.speed);
     removeContact(m,jet,f.time);
     m.hit=m.blast=history.blast;m.blastAge=0;m.groundBlast=false;
     m.action=m.switchTarget=false;
@@ -556,7 +570,8 @@ function rounds(f,m,dt,play,toast,ground){
     if(result==='hit'){
       shot.impactPos=jet.pos.clone();
       m.blast=shot.impactPos;m.blastAge=0;m.groundBlast=false;m.blastStore=shot.store;
-      (m.impacts??=[]).push({kind:'air',serial:shot.serial,store:shot.store,pos:m.blast,time:f.time,scale:1});
+      m.blastMotion=burstMotion(jet.rot,jet.speed);
+      (m.impacts??=[]).push({kind:'air',serial:shot.serial,store:shot.store,pos:m.blast,time:f.time,scale:1,motion:m.blastMotion});
       removeContact(m,jet,f.time,4.6);
       m.kills++;damageReporter(m)?.('air');
       play('splashDrone');toast('Jet down');
@@ -678,6 +693,7 @@ export function sandbox(f,m,dt,play,toast,ground){
     if(!f.grounded)defend(f,m,play,toast,ground);
     if(f.crashed)return;
     if(m.foe&&contact(f,m,m.foe,dt,play,toast)){
+      m.blastMotion=burstMotion(m.foe.rot??m.rotation,m.foe.speed);
       m.foe=null;m.nextJet=f.time+5;m.threat=0;
       if(m.air){m.target=null;m.sensor=m.blast}else m.lead=null;
       if(m.bomb)m.sensor=m.target;

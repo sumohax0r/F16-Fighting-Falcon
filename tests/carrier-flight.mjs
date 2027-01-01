@@ -277,8 +277,10 @@ test('store mass changes roll, pitch and turn response while jettison unloads sm
   for(const [input,key] of [[{roll:.45},'bank'],[{pitch:.6},'elevation'],[{yaw:.7},'heading']]){
     const [clean,trim,full,maximum]=[presets.Ultralight,normal,heavy,{...heavy,outer:'bombXL'}].map(k=>fly(k,input));
     const ratio=full[key]/trim[key];
-    assert.ok(maximum[key]<full[key]&&ratio>.75&&ratio<.82,`${key} ${ratio}`);
-    assert.ok(clean[key]>trim[key]&&clean[key]<trim[key]*1.16);
+    // A loaded strike jet should now feel distinctly heavier on
+    // every axis, with the green preset gaining comparable agility.
+    assert.ok(maximum[key]<full[key]&&ratio>.59&&ratio<.74,`${key} ${ratio}`);
+    assert.ok(clean[key]>trim[key]*1.24&&clean[key]<trim[key]*1.48);
     assert.ok(jettison(full));
     const before=full.response;
     full.step(1/120,{},false);

@@ -13,6 +13,7 @@ export function districtGrid(){
       const [[x,y,z],right,,far]=q;
       const u=right[0]-x,v=right[2]-z,s=far[0]-x,t=far[2]-z;
       const room={x,y,z,top,u,v,s,t,start,index};
+      if(geometry.rubbleMargin)room.positions=p;
       for(let i=cell(x+min(0,u)+min(0,s));i<=cell(x+max(0,u)+max(0,s));i++){
         for(let j=cell(z+min(0,v)+min(0,t));j<=cell(z+max(0,v)+max(0,t));j++){
           const key=i*65536+j;
@@ -45,12 +46,14 @@ export function districtGrid(){
         while(fragment<fragments.length&&fragments[fragment].end<=first)fragment++;
         for(let j=fragment;j<fragments.length&&fragments[j].start<=last;j++){
           const c=fragments[j];
-          x0=min(x0,c.x-20);x1=max(x1,c.x+20);
-          z0=min(z0,c.z-20);z1=max(z1,c.z+20);
-          y0=min(y0,c.y-8);y1=max(y1,c.y+c.above+c.speed*c.speed/19.62+8);
+          x0=min(x0,c.x-c.span);x1=max(x1,c.x+c.span);
+          z0=min(z0,c.z-c.span);z1=max(z1,c.z+c.span);
+          y0=min(y0,c.low);y1=max(y1,c.high);
         }
       }
-      const run={p,index,start,end,x0,x1,y0,y1,z0,z1,seen:0};
+      // A later cut or rewind may move the entire heap vertically.
+      if(geometry.rubbleMargin){y0-=geometry.rubbleMargin;y1+=geometry.rubbleMargin}
+      const run={p,index,roadFaces:geometry.roadFaces,start,end,x0,x1,y0,y1,z0,z1,seen:0};
       ceiling=max(ceiling,y1);
       for(let i=cell(x0);i<=cell(x1);i++)for(let j=cell(z0);j<=cell(z1);j++){
         const key=i*65536+j;
@@ -61,12 +64,17 @@ export function districtGrid(){
       start=end;
     }
   }
-  function hit(a,b,r=0){
+  function hit(a,b,r=0,jet=false,broad=false,flight){
+    // Cull an empty, drivable road in the broad pass too. A low pass
+    // from below must still encounter the underside of a flyover.
+    const wheels=jet&&flight?.gear>=.96;
+    const clearance=wheels?(broad?min(a.y,b.y):flight.pos.y+min(0,a.y-b.y))-.65:0;
     const bottom=min(a.y,b.y)-r;
     if(bottom>ceiling||!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+r))return Infinity;
     const candidates=rooms.get(cell(a.x)*65536+cell(a.z));
     if(candidates)for(const room of candidates){
-      if(a.y<room.y||a.y>room.top||!room.index[room.start+1])continue;
+      const y=room.positions?room.positions[3*room.index[room.start]+1]:room.y;
+      if(a.y<y||a.y>y+room.top-room.y||!room.index[room.start+1])continue;
       const {u,v,s,t}=room,x=a.x-room.x,z=a.z-room.z;
       const width=x*u+z*v,depth=x*s+z*t;
       if(width>=0&&width<=u*u+v*v&&depth>=0&&depth<=s*s+t*t)return 0;
@@ -91,13 +99,20 @@ export function districtGrid(){
           if(run.seen===query||bottom>run.y1||top<run.y0||left>run.x1||right<run.x0||
             back>run.z1||front<run.z0)continue;
           run.seen=query;
-          const {p,index,start,end}=run;
+          const {p,index,roadFaces,start,end}=run;
           for(let k=start;k<end;k+=3){
             const u=3*(index?index[k]:k),v=3*(index?index[k+1]:k+1),w=3*(index?index[k+2]:k+2);
             if(u===v)continue; // A destroyed triangle has three zero indices.
             if(left>max(p[u],p[v],p[w])||right<min(p[u],p[v],p[w])||
               back>max(p[u+2],p[v+2],p[w+2])||front<min(p[u+2],p[v+2],p[w+2])||
               bottom>max(p[u+1],p[v+1],p[w+1])||top<min(p[u+1],p[v+1],p[w+1]))continue;
+            // Pavement is still solid to cameras, weapons and attacks on
+            // the underside. A gear-down landing from above is resolved
+            // by the ground solver, including wing scrapes and hard hits.
+            if(wheels&&roadFaces?.[k/3]){
+              const height=roadFaces[k/3]===2?max:min;
+              if(clearance>height(p[u+1],p[v+1],p[w+1]))continue;
+            }
             first=min(first,triangleHit(a,b,r,p,u,v,w));
             if(first===0)return 0;
           }
@@ -112,7 +127,7 @@ export function districtGrid(){
 // Sweep an axis-aligned probe continuously. The separating axes for box
 // versus triangle are XYZ, the face normal and each edge crossed with XYZ.
 // Intersect their time intervals so a thin mast cannot fall between steps.
-function triangleHit(a,b,r,p,u,v,w){
+export function triangleHit(a,b,r,p,u,v,w){
   const x=p[u]-a.x,y=p[u+1]-a.y,z=p[u+2]-a.z;
   const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
   const ex=p[v]-p[u],ey=p[v+1]-p[u+1],ez=p[v+2]-p[u+2];

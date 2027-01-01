@@ -105,14 +105,18 @@ function turnoff(layer,ground,line,curve,{p,side,start}){
     do{
       const n=j+k;
       (line[min(j,n)].turnoffs??=new Set()).add(side);
+      const lane=layer.cursor;
       layer.face(0x535352,[middle,edge(line[j],9),edge(line[n],9)],5.4);
+      layer.markRoad(lane);
       j=n;
     }while(abs(line[j].s-p.s)<7.2);
     const q=line[j],mouth=edge(q,9),shoulder=edge(q,11.7),toe=edge(q,15.3);
     toe[1]=ground(toe[0],toe[2])-.18;
     const inset=5.35/abs(q.s-p.s);
     const lip=middle.map((a,l)=>a+(shoulder[l]-a)*inset);
+    const lane=layer.cursor;
     layer.face(0x535352,[middle,mouth,lip],5.4);
+    layer.markRoad(lane);
     layer.face(0x797b77,[lip,mouth,shoulder]);
 
     // The apron meets the first kerb on the actual curve tangent. Clip

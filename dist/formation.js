@@ -1,4 +1,5 @@
 import {Vector3,Quaternion} from './three.module.js';
+import {burstMotion} from './burst-motion.js';
 import {combatEvent} from './ga-combat.js';
 
 import {headingText} from './flight.js';
@@ -137,9 +138,13 @@ export function createFormation(net){
       if(e.type==='kill'||e.type==='crash'){
         if(e.to===id)continue; // Our own wreck has a dedicated effect.
         m.blast=new Vector3().fromArray(e.pos);m.blastAge=age;m.groundBlast=false;
+        // Older events can arrive after a respawn. Never use the next
+        // aircraft's heading for wreckage from the previous life.
+        const lost=frame.actors.find(a=>a.id===e.to&&!a.alive);
+        m.blastMotion=lost?.rot?burstMotion(new Quaternion().fromArray(lost.rot).normalize(),lost.speed):null;
         // Preserve simultaneous impacts, even when another contact is lost
         // before the next render. Pursuit de-duplicates its primary blast.
-        (m.impacts??=[]).push({time:now-age,pos:m.blast,kind:'air',scale:1});
+        (m.impacts??=[]).push({time:now-age,pos:m.blast,kind:'air',scale:1,motion:m.blastMotion});
         if(e.type==='kill'&&e.from===id){play('splashDrone');toast('Jet down')}
       }else if(e.type==='miss'){
         m.burst=new Vector3().fromArray(e.pos);m.burstTime=now-age;m.bombMiss=false;

@@ -1,4 +1,4 @@
-import {clamp,FT} from './flight.js';
+import {clamp,FT,crashCue} from './flight.js';
 import {seatStages} from './impact-audio.js';
 import {seatSeconds} from './rescue-limits.js';
 const $=id=>document.getElementById(id);
@@ -58,7 +58,11 @@ export function flightReview(tape,graphics,sound){
     const old=now;
     now=Math.min(tape.end,now+clamp((time-last)/1000,0,.1)*rate);last=time;
     for(const event of bookmarks)if(old<event.t&&now>=event.t){
-      if(event.name==='Ejection'){sound.play('impact');sound.play('seatRelease')}
+      if(event.name==='Impact'||event.name==='Touchdown'){
+        const jet=tape.sample(event.t)?.jet;
+        if(event.name==='Touchdown')sound.play('touchdown',jet?.landRate,jet);
+        else sound.play(crashCue(jet));
+      }else if(event.name==='Ejection'){sound.play('impact');sound.play('seatRelease')}
       else if(event.name==='Safe landing'||event.name==='Pilot lost')sound.play('pilotLanding',event.name==='Safe landing');
       else if(events[event.name])sound.play(events[event.name]);
     }

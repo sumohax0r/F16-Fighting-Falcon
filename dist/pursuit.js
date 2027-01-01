@@ -8,7 +8,12 @@ import {droneScale} from './contact.js';
 import {airborne} from './airborne.js';
 import {waterImpacts} from './water-impact.js';
 import {novaEffects} from './nova-effects.js';
-import {gearY} from './airfields.js';
+import {gearY,carrier} from './airfields.js';
+import {airBurstRenderer} from './air-burst.js';
+import {surfaceBurstRenderer} from './surface-burst.js';
+import {fragmentTrack} from './burst-flight.js';
+import {strikeRenderer} from './burst-strike.js';
+import {burstMaterial} from './burst-material.js';
 
 const tau=Math.PI*2,side=[-1,1];
 const V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
@@ -1288,114 +1293,47 @@ function breakup(parent,fire,glow,uniforms,nearPuff,nearGlow){
     const dir=V(Math.sqrt(1-z*z)*Math.cos(theta),z,Math.sqrt(1-z*z)*Math.sin(theta));
     return {dir,roll:random()*tau,rate:2+random()*8,seed:random(),spread:random(),arc:random(),delay:random()*.12};
   });
-  let previous=Infinity,previousMiss=-Infinity,budget=1;
-  const events=[],at=V(),tmp=V(),base=V(),axis=V(),north=V(0,0,-1);
+  const airBurst=airBurstRenderer(fire,glow,particles);
+  const surfaceBurst=surfaceBurstRenderer(fire,glow,particles);
+  const strike=strikeRenderer(fire,glow,particles);
+  const events=[],active=[],at=V(),tmp=V(),axis=V();
   const plank=new T.Color(0x393d46),hot=new T.Color(0xe34b22),tint=new T.Color();
-  function trigger(m,time,t,ground,miss=false){
-    const p=(miss?m.burst:m.blast).clone();
-    const surface=!!(miss||m.id===7||m.id===21||m.groundBlast);
-    const sea=surface&&(miss||m.id===5?p.y<2:!m.tower&&m.surfaceLabel!=='HANGAR'&&m.surfaceLabel!=='CARRIER'&&m.id!==11);
-    const floor=sea?0:m.surfaceLabel==='CARRIER'?p.y:ground?.(p.x,p.z)??p.y;
+  const stone=new T.Color(0x887b6a),earth=new T.Color(0x543921);
+  const stations=[[-5.4,.24,3],[5.4,.24,3],[-1.374,0,4],[1.374,0,4],
+    [-2.6,2.1,5],[2.6,2.1,5],[0,.6,-4]];
+  let previous=Infinity,previousMiss=-Infinity,budget=1,cache=new WeakMap();
+
+  // Keep the burst and all its sampled paths local to this renderer. Tape
+  // frames share immutable impact records, never a mutable time or mesh.
+  function detonation(m,start,ground,hit=null,miss=false){
+    const p=(hit?.pos??(miss?m.burst:m.blast)).clone();
+    const water=hit?.kind==='water'||(!hit?.kind&&hit?.sea);
+    const material=water?'ship':burstMaterial(m,hit,miss);
+    const surface=material!=='air',deck=material==='deck';
+    const sea=material==='ship'||(surface&&!hit&&m.id===5&&!miss&&p.y<2);
+    const floor=sea?0:deck?Math.min(carrier.y,p.y):ground?.(p.x,p.z)??p.y;
+    const motion=hit?hit.motion:miss?null:m.blastMotion;
+    const rot=motion?.rot??(!hit&&m.rotation);
     const forward=V(0,0,-1);
-    if(m.rotation)forward.applyQuaternion(m.rotation);
-    // Keep the plume's phase fixed across backward replay seeks.
+    if(rot)forward.applyQuaternion(rot);
     const phase=tau*Math.sin(p.x*.18+p.z*.3);
     const store=(miss?m.burstStore:m.blastStore)??m.loadout?.outer;
-    const scale=miss&&m.burstGround&&!m.bombMiss ? .46 :
+    const scale=hit?hit.scale??1:miss&&m.burstGround&&!m.bombMiss?.46:
       (miss?.49:1)*(surface&&m.id!==5?damageScale(store):1);
-    // Wing skins, engine cowls and tail panels leave their actual stations.
-    // Freeze the pose at detonation so replay trails share the same origins.
-    const stations=surface?null:[[-5.4,.24,3],[5.4,.24,3],[-1.374,0,4],[1.374,0,4],
-      [-2.6,2.1,5],[2.6,2.1,5],[0,.6,-4]].map(v=>{
-        const offset=V(...v);
-        return m.rotation?offset.applyQuaternion(m.rotation):offset;
-      });
-    const event={p,surface,sea,miss,floor,forward,stations,start:time-t,phase,age:t,scale};
+    const offsets=surface||hit?.hostile?null:stations.map(v=>{
+      const offset=V(...v);
+      return rot?offset.applyQuaternion(rot):offset;
+    });
+    return {p,surface,material,sea,water,miss,floor,forward,stations:offsets,velocity:motion?.velocity,
+      start,phase,age:0,scale,hostile:hit?.hostile,tracks:[],
+      intercept:hit?.airMiss||hit?.hostile||(!surface&&hit&&m.storyFlight&&!motion)};
+  }
+  function trigger(m,time,t,ground,miss=false){
+    const event=detonation(m,time-t,ground,null,miss);
+    event.age=t;
     events.push(event);
     if(events.length>3)events.shift();
     return event;
-  }
-  function eruption(event,cam){
-    const {p,phase,age:t,miss,sea,floor}=event;
-    const scale=event.scale;
-    const rise=1-Math.exp(-2.8*t),flash=Math.exp(-8.7*t);
-    const finish=1-fade(miss?1.54:4.52,miss?3.25:6.15,t);
-    const core=1-fade(.41,miss?1.33:2.74,t);
-    const cap=scale*(5+71*rise+6.5*t);
-    const top=p.y+scale*(8+68*rise+25*t);
-    base.set(p.x-6.1*t,top,p.z-2.46*t);
-    const detail=fade(165,373,cam.position.distanceTo(base)/scale);
-    glow.add(p,(103+510*t)*scale,flash*1.74,1,.75,.44);
-    glow.add(p,(341+831*t)*scale,flash*.87,1,.45,.15,3);
-    glow.add(base,cap*2.07,.42*core,1,.267,.039);
-    // The updraft narrows halfway up, feeds a rolling cap, then drifts
-    // downwind. Secondary jets of fuel keep the base alight after lift-off.
-    for(let i=0;i<16;i++){
-      const w=particles[73+i],u=i/16;
-      const width=scale*(11+rise*(12+62*(u-.43)**2+12*w.seed));
-      at.lerpVectors(p,base,u);
-      at.x+=width*.53*Math.sin(phase+3*t+2.4*i);
-      at.z+=width*.53*Math.cos(phase+3*t+2.4*i);
-      at.y+=width*w.dir.y*.2;
-      const heat=(.89+.43*w.seed)*Math.exp(-t*(.29+u*.58))-.18*u;
-      fire.add(at,width,finish*.95,t*1.3,heat,phase+w.roll);
-      if(i<3)glow.add(at,width*1.7,.18*finish*(1-fade(.7,3.8,t)),1,.195,.034);
-    }
-    // Nested rings of cooling, overturning smoke around the hot interior.
-    // Avoid stacking large transparent quads as the pilot flies through.
-    for(let i=0;i<31;i++){
-      const w=particles[i],a=i*2.39996+phase;
-      const outer=i>=11,roll=w.arc*2.1+t*(.96+.39*w.seed);
-      const reach=cap*(outer?.79+.17*Math.sin(roll):.5*w.spread);
-      at.set(base.x+reach*Math.cos(a),
-        top+cap*((outer?-.07+.232*Math.cos(roll):.21)+w.dir.y*.15),base.z+reach*Math.sin(a));
-      const size=cap*(.43+.23*w.seed+(outer?0:.15));
-      const heat=(1.32+.37*w.seed)*Math.exp(-t*(outer?.68:.58))-.14*w.spread;
-      fire.add(at,size,.92*finish*(i%2?detail:1),t*.72,heat,phase+35*w.seed);
-    }
-    // A low turbulent skirt separates the column from the expanding front.
-    if(t<3.7)for(let i=0;i<18;i++){
-      const w=particles[36+i],reach=scale*(51+93*w.seed)*drag(t,.99);
-      const a=phase+i*2.39996;
-      at.set(p.x+reach*Math.sin(a),floor+scale*(8+8*t*w.arc),p.z+reach*Math.cos(a));
-      fire.add(at,scale*(12+21*rise+7*t),.74*finish*(1-fade(.6,3.7,t)),t,.1,a,sea?3:4);
-    }
-  }
-  function airborne({p,phase,forward,age:t},flame){
-    const size=1;
-    base.copy(p).addScaledVector(forward,drag(t,2.17)*61);
-    base.y+=6.5*t;
-    const pulse=Math.exp(-9.6*t);
-    const radius=5.7+27.2*(1-Math.exp(-8.48*t));
-    glow.add(base,39*size+116*t,pulse*1.54,1,.65,.298);
-    glow.add(base,175*size+381*t,pulse*.69,1,.463,.189,3);
-    glow.add(base,size*(8+341*t),.357*(1-fade(.094,.45,t)),.93,.954,.92,2);
-    glow.add(base,radius*2.47,flame*.39,1,.253,.041);
-    // Volumetric rosettes, with cool smoke on the outside, expanding away
-    // from a much brighter short-lived centre. Tail wind folds one lobe over.
-    for(let i=0;i<34;i++){
-      const part=particles[i],age=t-part.delay*(i<10?.24:1);
-      if(age<0)continue;
-      const w=part.spread,a=part.arc;
-      const face=part.dir;
-      const shell=drag(age,1.33)*size;
-      const reach=(17+57*w)*shell;
-      at.copy(base).addScaledVector(face,reach);
-      at.x+=.94*t*t;at.z+=Math.sin(phase)*1.38*t*t;
-      at.y+=t*t*2.67+6*a*t;
-      const r=size*(3.8+(1-Math.exp(-age*5.61))*(8.93+13.1*a)+3.31*age);
-      const coverage=.911*(1-fade(1.12+a*.89,4.41+1.4*w,age));
-      const heat=(1.04+.361*a)*Math.exp(-age*2.11)-.14*w;
-      fire.add(at,r,coverage,t,heat,phase+part.seed*35);
-    }
-    for(let i=0;i<12;i++){
-      const part=particles[i+66];
-      const age=t-.11*part.seed;
-      if(age<0&&i>0)continue;
-      at.copy(base).addScaledVector(part.dir,radius*(.186+.338*part.arc));
-      const heat=(1.25+.39*part.seed)*Math.exp(-Math.max(0,age)*1.98);
-      fire.add(at,radius*(.448+.26*part.spread),.94*flame,t,heat,part.seed*14+phase);
-    }
   }
   // The practice jet survives a tag. A missile bursting at close range
   // leaves a tight smoke puff and hot sparks, never a falling wreck.
@@ -1422,7 +1360,7 @@ function breakup(parent,fire,glow,uniforms,nearPuff,nearGlow){
   }
   function render(event,cam,ground,weather){
     const {surface,sea,miss,forward,p,phase,age:t}=event;
-    if(event.hostile&&!surface)return interception(p,t,event.scale,phase,cam);
+    if(event.intercept&&!surface)return interception(p,t,event.scale,phase,cam);
     const size=surface?2.18*event.scale:1;
     const flame=1-fade(.097,surface?2.12:1.077,t);
     if(surface){
@@ -1447,9 +1385,9 @@ function breakup(parent,fire,glow,uniforms,nearPuff,nearGlow){
         }
         return;
       }
-      eruption(event,cam);
+      surfaceBurst(event,cam,weather,budget,ground);
       if(event.hostile)return;
-    }else airborne(event,flame);
+    }else airBurst(event,flame,weather,budget);
     // Water thrown up by a hull strike breaks into an irregular fan of
     // bright spray around the lower, black portion of the smoke column.
     if(sea&&t<2.54)for(let i=0;i<(miss?13:26)/budget;i++){
@@ -1465,53 +1403,88 @@ function breakup(parent,fire,glow,uniforms,nearPuff,nearGlow){
       at.set(p.x+Math.sin(angle)*reach,1.3,p.z+Math.cos(angle)*reach);
       fire.add(at,4+8*t,.79*(1-fade(.37,2.54,t)),t*.46,0,part.roll,3);
     }
-    // Burning panels and fast fragments. Sampling the same ballistic path
-    // for each smoke knot keeps the trail connected as the wreckage falls.
-    for(let i=0;i<(miss?21:particles.length)/budget;i++){
+    const {material,tracks}=event;
+    const loose=material==='soil'||material==='masonry';
+    const cold=material==='soil'?earth:loose?stone:plank;
+    const chunks=Math.ceil((miss?21:30)/budget),smokers=Math.ceil(14/budget);
+    // Allocate paths only for the subset visible at this load. Sampling
+    // never probes terrain again, even for the twelve knots behind a panel.
+    let first;
+    for(let i=0;i<chunks;i++){
+      if(!tracks[i]){
+        const track=fragmentTrack(event,particles[i],i,ground,weather);
+        const hit=track.contact;
+        if(hit&&hit.age<4.71)track.strike={...hit,age:hit.age+particles[i].delay};
+        tracks[i]=track;
+      }
+      const hit=tracks[i].strike;
+      if(i<smokers&&hit&&(!first||hit.age<first.age))first=hit;
+    }
+    const wind=4.5+8*(weather?.storm??0);
+    for(let i=0;i<chunks;i++){
       const part=particles[i],age=t-part.delay;
-      const chunk=i<30/budget,smoker=i<14/budget;
-      if(age<=0||age>(chunk?4.71:1.09))continue;
-      const speed=(chunk?38+158*part.spread:127+209*part.arc)*(surface?1.44*event.scale:1);
-      axis.copy(part.dir).multiplyScalar(speed);
-      if(surface)axis.y=Math.abs(axis.y)*.94+21;
-      else axis.addScaledVector(forward,53+99*part.seed);
-      const damping=chunk?.564+.507*part.arc:1.13+part.seed;
-      const locate=(dst,q)=>{
-        dst.copy(p).addScaledVector(axis,drag(q,damping));
-        if(chunk&&event.stations)dst.add(event.stations[i%event.stations.length]);
-        dst.y-=(surface?10.8:8.2)*q*q;
-        return dst;
-      };
-      locate(at,age);
-      if(surface&&at.y<event.floor)continue;
-      if(chunk&&fragments.count<108){
-        const k=size*(.479+1.326*part.arc)*(1-fade(3.159,4.71,t));
-        dummy.position.copy(at);dummy.scale.set(k,k*.661,k*(.812+.72*part.arc));
-        dummy.rotation.set(part.rate*age,phase+part.roll+age*1.96,part.rate*age*.58);
+      const track=tracks[i],hit=track.strike;
+      if(hit&&i<smokers){
+        hit.first=hit===first;
+        strike(event,hit,i,weather,budget);
+      }
+      if(age<=0||age>=4.71)continue;
+      const contact=track.contact,wet=contact?.water&&age>=contact.age;
+      track.at(at,age);
+      if(!wet&&fragments.count<108){
+        const k=size*(.479+1.326*part.arc)*(1-fade(3.159,4.71,age));
+        const spin=track.spin(age);
+        dummy.position.copy(at);
+        dummy.scale.set(k,k*(loose?2.25:.661),k*(.812+.72*part.arc));
+        dummy.rotation.set(spin,phase+part.roll+spin*.31,spin*.58);
         dummy.updateMatrix();
         fragments.setMatrixAt(fragments.count,dummy.matrix);
-        fragments.setColorAt(fragments.count,tint.copy(plank).lerp(hot,flame*part.arc));fragments.count++;
+        fragments.setColorAt(fragments.count,tint.copy(cold).lerp(hot,flame*part.arc*(loose?.28:1)));
+        fragments.count++;
       }
-      const remain=1-fade(chunk?.47:.095,chunk?(surface?2.55:1.41)+part.seed:1.015,age);
-      glow.add(at,size*(chunk?3.64+4.27*part.seed:1.69),remain*1.134,1,.48+.31*part.seed,.111);
-      locate(tmp,Math.max(0,age-(chunk?.047:.087)*(surface?1.6:1)));
-      glow.add(at,size*(chunk?2.93:1.373),.963*remain,1,.281,.047,1,tmp);
-      if(smoker&&age<3.9){
-        for(let j=0;j<12;j++){
-          const linger=(surface?.062:.0386)*j;
-          if(linger>age)break;
-          locate(tmp,age-linger);
-          tmp.y+=linger*5.36;
-          const heat=(.832-.54*linger)*remain;
-          const depth=(1-j/12)*.77*(1-fade(1.24,3.71,age));
-          fire.add(tmp,(surface?1.37:1)*(2.7+linger*9.06),depth,age,heat,part.seed*13+.035*j);
-        }
+      const cool=loose?.52:material==='fuel'?3.1:surface?2.55:1.41;
+      const remain=(1-fade(.17,cool+part.seed,age))*(loose?.23:1);
+      if(!wet&&remain>.003){
+        glow.add(at,size*(3.64+4.27*part.seed),remain*1.134,1,.48+.31*part.seed,.111);
+        track.at(tmp,Math.max(0,age-(surface?.075:.047)));
+        glow.add(at,size*2.93,.963*remain,1,.281,.047,1,tmp);
       }
+      if(i>=smokers||age>=3.71)continue;
+      for(let j=0;j<12;j++){
+        const linger=(surface?.062:.0386)*j,stamp=age-linger;
+        if(stamp<0)break;
+        // Preserve smoke already shed, but quench submerged fragments.
+        if(contact?.water&&stamp>=contact.age)continue;
+        track.at(tmp,stamp);
+        const drift=wind*(linger-drag(linger,3.1));
+        tmp.x-=drift;tmp.z-=.29*drift;tmp.y+=linger*(5.36+part.seed*3);
+        const heat=(.832-.54*linger)*remain;
+        const depth=(1-j/12)*.77*(1-fade(1.24,3.71,age));
+        fire.add(tmp,(surface?1.37:1)*(2.7+linger*9.06),depth,age,heat,part.seed*13+.035*j,loose?4:0);
+      }
+    }
+    // Lighter sparks brake much sooner than the plate they came from.
+    // Always sample the same indices as simultaneous salvos thin out.
+    if(!miss&&t<1.14)for(let i=30;i<30+Math.ceil((loose?31:98)/budget);i++){
+      const part=particles[i],age=t-part.delay;
+      if(age<=0||age>=1.015)continue;
+      axis.copy(part.dir).multiplyScalar((127+209*part.arc)*(surface?1.44*event.scale:1));
+      if(surface)axis.y=Math.abs(axis.y)*.94+21;
+      if(event.velocity)axis.add(event.velocity);
+      else if(!surface)axis.addScaledVector(forward,53+99*part.seed);
+      const damping=1.13+part.seed,lag=Math.max(0,age-(surface?.14:.087));
+      const run=drag(age,damping),back=drag(lag,damping);
+      at.copy(p).addScaledVector(axis,run);at.y-=9.81*(age-run)/damping;
+      if(at.y<event.floor)continue;
+      tmp.copy(p).addScaledVector(axis,back);tmp.y-=9.81*(lag-back)/damping;
+      const remain=1-fade(.095,1.015,age);
+      glow.add(at,size*1.69,remain*1.134,1,.48+.31*part.seed,.111);
+      glow.add(at,size*1.373,.963*remain,1,.281,.047,1,tmp);
     }
   }
   let current;
   return {
-    reset(){events.length=0;previous=Infinity;previousMiss=-Infinity;fragments.visible=false;waves.begin();spray.begin()},
+    reset(){events.length=active.length=0;cache=new WeakMap();previous=Infinity;previousMiss=-Infinity;fragments.visible=false;waves.begin();spray.begin()},
     draw(m,time,cam,ground,weather){
       waves.begin();
       spray.begin();
@@ -1524,28 +1497,31 @@ function breakup(parent,fire,glow,uniforms,nearPuff,nearGlow){
       }
       const age=m.blastAge??0;
       if(m.blast&&age>=0&&age<6.15){
-        if(previous===Infinity||age<previous-.001)current=trigger(m,time,age,ground);
+        if(previous===Infinity||age<previous-.001||!current.p.equals(m.blast))current=trigger(m,time,age,ground);
         previous=age;
         current.age=age;
       }else previous=Infinity;
-      fragments.count=0;
-      const manual=m.impacts||[];
-      budget=Math.max(1,manual.length+events.length);
-      for(const hit of manual){
-        const age=time-hit.time,p=hit.pos;
-        if(age<0||age>6.15)continue;
-        if(events.some(e=>Math.abs(e.start-hit.time)<.1&&p.distanceToSquared(e.p)<4))continue;
-        const water=hit.kind==='water'||(!hit.kind&&hit.sea);
-        const sea=water||hit.kind==='ship'||(hit.sea??p.y<1),air=hit.kind==='air';
-        render({p,age,sea,water,surface:!air,hostile:hit.hostile,scale:hit.scale??1,phase:tau*Math.sin(p.x*.18+p.z*.3),
-          forward:north,floor:sea?0:ground?.(p.x,p.z)??p.y},cam,ground,weather);
-      }
+      fragments.count=active.length=0;
       for(let i=events.length-1;i>=0;i--){
         const ev=events[i];
         if(previous===Infinity||ev!==current)ev.age=Math.max(ev.age,time-ev.start);
-        if(ev.age>(ev.miss?3.25:6.15)){events.splice(i,1);continue}
-        render(ev,cam,ground,weather);
+        if(ev.age>=(ev.miss?3.25:6.15))events.splice(i,1);
       }
+      for(const hit of m.impacts??[]){
+        const age=time-hit.time;
+        if(age<0||age>=6.15)continue;
+        if(events.some(e=>Math.abs(e.start-hit.time)<.1&&hit.pos.distanceToSquared(e.p)<4))continue;
+        let ev=cache.get(hit);
+        if(!ev){
+          ev=detonation(m,hit.time,ground,hit);
+          cache.set(hit,ev);
+        }
+        ev.age=age;
+        active.push(ev);
+      }
+      budget=Math.max(1,active.length+events.length);
+      for(const ev of active)render(ev,cam,ground,weather);
+      for(let i=events.length-1;i>=0;i--)render(events[i],cam,ground,weather);
       waves.end();
       spray.end();
       fragments.visible=fragments.count>0;

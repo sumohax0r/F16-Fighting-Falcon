@@ -25,7 +25,7 @@ test('Low Water · assisted flights from spawn with and without position fixes',
   const original=globalThis.fetch;
   globalThis.fetch=async url=>new Response(await readFile(url));
   try{await createTerrain(new Scene()).ready}finally{globalThis.fetch=original}
-  for(const [flags,bend] of [[{},325],[{c04:true,boat:'evidence'},295]]){
+  for(const [flags,bend] of [[{},325],[{c04:true,boat:'evidence'},255]]){
     const {f,m,s}=setup(flags);
     const beats=new Set();
     for(const a of s.actors)assert.ok(ground(a.pos.x,a.pos.z)<0);

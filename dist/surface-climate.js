@@ -1,7 +1,7 @@
 import {Color,Vector3,Vector4} from './three.module.js';
 import {blendWeather,weather} from './atmosphere.js';
 import {carrier} from './airfields.js';
-import {mainAxle} from './wheel-contact.js';
+import {mainAxle,wheelBias} from './wheel-contact.js';
 
 // A few swept patches of rubber, shared by every pavement and paint batch.
 // Coordinates are local metres, so the same decal crosses runway joints.
@@ -63,19 +63,28 @@ export function surfaceClimate(site,noiseTexture){
 
   function contact(time,dt,f){
     const paved=site===carrier?f?.surface==='carrier':f?.surface==='runway'||f?.surface==='pavement';
-    const rolling=paved&&f.grounded&&!f.rebound&&!f.crashed&&f.speed>12;
+    const rolling=paved&&f.grounded&&!f.rebound&&!f.crashed&&f.speed>5&&
+      (f.leftLoaded!==false||f.rightLoaded!==false);
     const flat=rolling&&f.gearFailure==='tire';
-    const load=rolling?unit((f.touch||0)*1.75+(f.brake||0)*.48+(f.strut||0)*.54+(f.arrest?.26:0)):0;
+    const skid=rolling?unit(f.skid||0):0;
+    const load=rolling?unit((f.touch||0)*1.75+(f.brake||0)*.48+(f.strut||0)*.54+(f.arrest?.26:0)+skid*.84):0;
     // Water reduces rubber transfer. A dragging flat darkens only its side.
     const peak=flat?unit(load+.68):load;
-    const press=rolling?peak*unit((f.speed-12)/36)*(1-.48*uniforms.surfaceWet.value):0;
+    const press=rolling?peak*unit(Math.max((f.speed-12)/36,skid*(f.speed-5)/14))*(1-.48*uniforms.surfaceWet.value):0;
     if(press>.035){
-      const imbalance=flat?(f.gearSide||0)*(1-load/peak):0;
+      const balance=wheelBias(f);
+      const imbalance=flat?balance+(f.gearSide||0)*(1-load/peak)*(1-Math.abs(balance)):balance;
       if(f.forward)axis.copy(f.forward);
       else if(f.rot)axis.set(0,0,-1).applyQuaternion(f.rot);
       else axis.set(Math.sin(f.heading||0),0,-Math.cos(f.heading||0));
       axis.y=0;axis.normalize();
       mainAxle(f,axis,axle);
+      // During a drift the outer tyre can move diagonally for several
+      // metres. Merge samples along its path, not the aircraft heading.
+      if(f.slip){
+        const c=Math.cos(f.slip),s=Math.sin(f.slip);
+        axis.set(axis.x*c-axis.z*s,0,axis.z*c+axis.x*s);
+      }
       const x=axle.x-site.x,z=axle.z-site.z;
       const cur=lines[head],stamp=stamps[head];
       let sx=x-axis.x*Math.min(2,dt*f.speed),sz=z-axis.z*Math.min(2,dt*f.speed),strength=press;

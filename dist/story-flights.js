@@ -31,6 +31,7 @@ import flight40 from './ch15.js';
 import {storyScript} from './story-script.js';
 import {transmit} from './operations.js';
 import {startStorySight,updateStorySight} from './seeker.js';
+import {trackAircraft,recordAircraftLosses} from './burst-motion.js';
 
 const flights=[roof,deck,voice,manifest,ferry,escort,relay,reckoning,
   flight20,flight21,flight22,flight23,flight24,flight25,
@@ -56,7 +57,10 @@ export function prepareStoryFlight(m,settings){
 export function tickStoryFlight(f,m,dt,play,toast,ground){
   startStorySight(m);
   m.button='';m.ready=false;m.aim=0;m.warning='';
+  const actors=m.storyFlight.actors,first=m.impacts?.length??0;
+  trackAircraft(actors);
   flights[m.id-12].tick(f,m,dt,play,toast,ground,m.storyFlight);
+  recordAircraftLosses(actors,m.impacts,first,dt);
   if(!f.failure)updateStorySight(m);
   const chapter=storyScript[m.id-26],s=m.storyFlight;
   if(chapter){

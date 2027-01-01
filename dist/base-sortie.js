@@ -58,7 +58,7 @@ export function baseEvent(m,f,e,now,age,play,toast){
     return;
   }
   if(e.type==='baseCity'){
-    (m.impacts??=[]).push({pos:new Vector3().fromArray(e.pos),time:now-age,kind:'terrain',
+    (m.impacts??=[]).push({pos:new Vector3().fromArray(e.pos),time:now-age,kind:'terrain',building:true,
       scale:bomb?1.15:.67,serial:e.roundId});
     if(own&&age<=2&&!f.crashed)toast(e.properties>1?e.properties+' buildings destroyed':'Building hit',2.1);
     return;
@@ -70,7 +70,7 @@ export function baseEvent(m,f,e,now,age,play,toast){
   // Feed the same world-space explosion and delayed pressure front as
   // solo weapons. Base health and its persistent damage come from the room.
   if(sea&&!hit)splash(m,pos,now-age,e.kind,e.roundId,bomb?1.15:.67);
-  else (m.impacts??=[]).push({pos,time:now-age,kind:air?'air':sea?'ship':'terrain',sea,
+  else (m.impacts??=[]).push({pos,time:now-age,kind:air?'air':sea?'ship':'terrain',sea,airMiss:air,
     scale:(bomb?1.15:.67)*(hit?1:.7),serial:e.roundId});
   if(age>2||m.battle.winner||f.crashed)return;
   if(own){

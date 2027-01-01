@@ -970,7 +970,7 @@ function sweepSpan(span){
     const x=p.x-1100,z=p.z+7550;
     out.set(bridgeStation(x,z),p.y,c*z-s*x);
   }
-  return (a,b,r)=>{
+  return (a,b,r,jet,broad,flight)=>{
     local(start,a);local(end,b);
     if(boxHit(start,end,r,-7,-32,-25,length+7,333,25)===Infinity)return Infinity;
     const left=span.at(min(start.x,end.x)-r-13).i,right=span.at(max(start.x,end.x)+r+13).i;
@@ -979,6 +979,7 @@ function sweepSpan(span){
       const piece=span.pieces[i];
       if(piece.down)continue;
       for(const h of piece.shapes){
+        if(h.road&&jet&&!broad&&flight?.gear>=.96&&flight.pos.y>h.y1+h.slope*(end.x-h.x0)+.65)continue;
         start.y=a.y-h.slope*(start.x-h.x0);
         end.y=b.y-h.slope*(end.x-h.x0);
         first=min(first,boxHit(start,end,r,h.x0,h.y0-r*h.extra,h.z0,h.x1,h.y1+r*h.extra,h.z1));
@@ -1169,7 +1170,12 @@ function crossing({zone,poles}){
       const A=P(u,h+y-l,z-w),B=P(v,j+y-l,z-w),D=P(v,j+y-l,z+w),E=P(u,h+y-l,z+w);
       // Use the same physical UVs and weathered road material as the
       // approaches. The shoulder line stays at 10.35 m across each joint.
-      if(y===0)layer.face(tint,[a,e,d,b],6.38,2*w,u,v);
+      if(y===0){
+        shapes.at(-1).road=true;
+        const road=layer.cursor;
+        layer.face(tint,[a,e,d,b],6.38,2*w,u,v);
+        layer.markRoad(road,true,skala.at((u+v)/2));
+      }
       else layer.face(tint,[a,b,d,e]);
       const finish=y>=0?13:0;
       layer.face(tint,[a,b,B,A],finish);layer.face(tint,[e,d,D,E],finish);
@@ -2169,8 +2175,10 @@ function quayRoad(g,near,ground,roadCurve,stamp){
       const edges=j===1?[-width,-hypot(54,90)/36,width]:[-width,width];
       for(let i=1;i<edges.length;i++){
         const a=edges[i-1],b=edges[i];
+        const road=g.cursor;
         g.face(0x575658,[p(a),p(b),point(b*w/width),point(a*w/width)],5,b-a,
           (j-1)*length/n,j*length/n,(a+b)*.5);
+        g.markRoad(road);
       }
       for(const k of sides){
         const strip=(d,h,D,H,tint)=>g.face(tint,[p(k*(width+d),h),p(k*(width+D),H),

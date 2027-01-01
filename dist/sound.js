@@ -7,6 +7,7 @@ import {dialogue} from './dialogue.js';
 import {storyScript,evidenceLine} from './story-script.js';
 import {ignitionSeconds,burnoutSeconds} from './rescue-limits.js';
 import {NOVA_SOUND} from './nova.js';
+import {debrisBuffer} from './blast-debris.js';
 const recording = key => flightResource('sfx/' + key + '.mp3')
   .then(response => response.ok ? response.arrayBuffer() : null).catch(() => null);
 // Start and duration in the controller recording, in seconds.
@@ -120,6 +121,27 @@ export function receiverCue(ctx,stage) {
   return {buffer,level:[0,.144,.108,.16,.15][stage]};
 }
 
+// Tire tread grabbing, slipping and then rolling freely. The two mains
+// replay this short, tapered sample at slightly different speeds.
+function tireChirp(ctx) {
+  const rate=24000, buffer=ctx.createBuffer(1,8640,rate);
+  const data=buffer.getChannelData(0);
+  let phase=0, bend=0, seed=1741;
+  for(let i=0;i<data.length;i++){
+    const t=i/rate;
+    seed=(Math.imul(seed,1664525)+1013904223)|0;
+    const grit=seed/2147483648;
+    bend+=.025*(grit-bend);
+    const slip=clip(t/.038)*clip((.31-t)/.24);
+    const hz=610+510*slip+330*bend+25*Math.sin(202*t);
+    phase+=2*Math.PI*hz/rate;
+    const bite=clip(.72+.13*Math.cos(153*t)+.09*Math.sin(319*t)+.53*bend);
+    const env=clip(t/.014)*clip((data.length-1-i)/6900);
+    data[i]=env*(bite*(.62*Math.sin(phase)+.22*Math.sin(2*phase)+.13*Math.sin(3*phase))+.19*grit);
+  }
+  return buffer;
+}
+
 // Short, scattered pressure step for a weapon detonation.
 function blastFront(ctx) {
   const rate = 48000, buffer = ctx.createBuffer(1, 2880, rate);
@@ -211,8 +233,8 @@ export function createSound() {
   let lastWarning = -10, lastGlass = -10;
   let lastPanel = -1, panelNumber = 0, brakeNumber = 0;
   let cold = false, started = -10, nextPuff = 0, relit = -10;
-  let lastTouch = -10, buckle = -10;
-  let wreck;
+  let lastTouch = -10, buckle = -10, chirp, skidBand, scrapeBand;
+  let wreck,fragments,rubble;
   let scoreName, scoreLevel=0, playing=null, pending=null;
   const cues={lobby:'First-Light',flight:'Slipstream'};
   // The stereo masters are already crossfaded on a bar boundary. Use
@@ -677,14 +699,23 @@ export function createSound() {
       spray(when+(side<0?1.93:2.26),147,49,.94,.57,.22,3.43,1.03,bus);
     }
   }
-  function blastWave(t,meters=0,scale=1,atCamera=false) {
+  // Two staggered passes of a cached scatter keep the skips moving across
+  // the stereo field without a separate oscillator and filter per piece.
+  function scatter(t,metal,level,spread,bus) {
+    const buffer=metal?(fragments??=debrisBuffer(ctx,true)):(rubble??=debrisBuffer(ctx,false));
+    const rate=.96+.08*Math.random();
+    source(buffer,rate,gain(level,pan(-spread,bus)),false,0,t);
+    source(buffer,rate*.78,gain(level*.71,pan(spread,bus)),false,0,t+(metal?.083:.149));
+  }
+  function blastWave(t,meters=0,scale=1,atCamera=false,hit) {
     // Simulation has already applied propagation delay. The front lands
     // on this sample, followed by the lower tail and scattered returns.
+    const elapsed=t-lastBlast;
+    if(!Number.isFinite(meters)||!Number.isFinite(scale)||scale<=0||elapsed<.044)return;
     const nova=scale===NOVA_SOUND;
     const range=Math.max(0,meters), near=1/(1+range/(nova?16000:940));
     const power=Math.min(1.18,Math.max(0,scale))*(.13+.87*near);
-    if(!power||t-lastBlast<.044)return;
-    const strength=power*(t-lastBlast<.35?.62:1);
+    const repeat=elapsed<.35,strength=power*(repeat?.62:1);
     lastBlast=t;
     if(t-lastBoom>1&&strength>.18){
       const bed=pressure.gain;
@@ -694,13 +725,23 @@ export function createSound() {
     }
     const underGlass=cockpit&&!atCamera;
     const hz=538+(underGlass?2870:atCamera?11800:8270)*near*near;
-    const air=gain(strength,filter('lowpass',hz,-2,effects));
+    const side=Number.isFinite(hit?.side)?Math.max(-1,Math.min(1,hit.side)):0;
+    const output=side?pan(side*(underGlass?.46:.72),effects):effects;
+    const air=gain(strength,filter('lowpass',hz,-2,output));
     if(nova)return novaWave(t,air,underGlass);
     source(blastFront(ctx),.74,gain(.93,air),false,0,t);
     spray(t,1440,216,.91,.001,.011,.31,.68,air);
+    // A salvo shares the first hit's long returns. Keep each subsequent
+    // attack crisp without stacking several seconds of bass and fragments.
+    if(repeat)return;
     spray(t+.003,292,71,2.58,.004,.04,.73,.88,air);
     tone(t+.006,97,38,.27,.036,.84,air);
     spray(t+.031,129,54,3.76,.041,.095,1.97,.67,air);
+    const material=hit?.material;
+    const metal=material==='air'||material==='metal'||material==='deck'||material==='ship';
+    if(range<1200&&(metal||material==='masonry')){
+      scatter(t+(metal?.084:.176),metal,(metal?.45:.61)*(1-range/1200),underGlass?.24:.57,air);
+    }
     // Low returns arrive from both sides, with a shorter canopy response.
     for(const side of [-1,1]){
       const bus=pan(side*(underGlass?.34:.65),air);
@@ -712,21 +753,24 @@ export function createSound() {
         tone(t+delay*.29,191,144,.082,.013,.32,bus);
       }
     }
+    return air;
   }
-  function cameraImpact(t,scale=1) {
+  function cameraImpact(t,scale=1,material) {
+    if(!Number.isFinite(scale)||scale<=0)return;
     if(scale===NOVA_SOUND)return blastWave(t,8,scale,true);
     // The lens starts a few metres behind the round. The dry pressure
     // crack precedes the low rolling body as the camera pulls away.
     const mix=.5+.62*Math.sqrt(clip(scale));
-    blastWave(t,8,mix,true);
-    const falling=filter('lowpass',9100,-2,effects);
+    const air=blastWave(t,8,mix,true,{material});
+    if(!air)return;
+    const falling=filter('lowpass',9100,-2,air);
     falling.frequency.setTargetAtTime(930,t+.11,.39);
-    spray(t+.005,3340,680,.46*mix,.001,.012,.25,.59,falling);
-    spray(t+.027,165,52,1.68*mix,.022,.096,2.21,.72,falling);
+    spray(t+.005,3340,680,.46,.001,.012,.25,.59,falling);
+    spray(t+.027,165,52,1.68,.022,.096,2.21,.72,falling);
     for(const side of [-1,1]){
       const wall=pan(side*.78,falling),delay=side<0?.084:.138;
-      spray(t+delay,1680,240,.74*mix,.01,.019,.47,1.18,wall);
-      spray(t+delay+.12,139,49,1.65*mix,.21,.13,3.16,.66,wall);
+      spray(t+delay,1680,240,.74,.01,.019,.47,1.18,wall);
+      spray(t+delay+.12,139,49,1.65,.21,.13,3.16,.66,wall);
     }
   }
   function seatRelease(t) {
@@ -816,13 +860,14 @@ export function createSound() {
     spray(t, 350, 80, 2.34, .003, .026, .55, .76, shell);
     tone(t, 161, 47, .26, .018, .39, shell);
     if(water){
-      spray(t+.022, 438, 67, 3.15, .011, .109, 1.87, .65);
-      spray(t+.042, 4960, 784, .79, .085, .26, 2.68, .89, pan(.48, effects));
-      spray(t+.18, 2100, 163, .91, .19, .42, 2.36, .75, pan(-.49, effects));
+      // The sheet thrown up by the hull falls back after the initial slap.
+      spray(t+.022, 438, 67, 3.15, .011, .109, 1.87, .65, wreck);
+      spray(t+.042, 4960, 784, .79, .085, .26, 2.68, .89, pan(.48, wreck));
+      spray(t+.46, 2100, 163, .81, .39, .42, 2.36, .75, pan(-.56, wreck));
       return;
     }
     const blast = t+.069;
-    spray(blast, 1180, 140, 1.46, .003, .044, .89, .74, wreck);
+    source(blastFront(ctx),.69,gain(.65,shell),false,0,blast);
     spray(blast, 245, 59, 3.24, .009, .136, 1.86, .64, wreck);
     spray(blast+.074, 84, 37, 2.8, .046, .23, 2.27, .75, wreck);
     tone(blast, 107, 32, .34, .035, .83, wreck);
@@ -835,29 +880,54 @@ export function createSound() {
       burn.gain.exponentialRampToValueAtTime(.001,blast+2.87);
       source(motor,.69,burn,false,.39,blast).stop(blast+2.9);
     }
-    // Pieces skip across the ground, losing energy as they separate.
-    for (const delay of [.17,.243,.389,.552,.81,1.12,1.49]) {
-      const bus = pan(1.65*Math.random()-.825,wreck);
-      const hz=680+2140*Math.random(),level=.71*Math.exp(-1.39*delay);
-      spray(t+delay,hz,hz*.39,level,.002,.012,.31,1.9,bus);
-      tone(t+delay,hz*.62,hz*.51,level*.083,.007,.36,bus,'triangle');
-    }
+    scatter(t+.17,true,.58,.73,wreck);
   }
-  function touchdown(t, sink) {
-    // A light skip and a hard arrival share the tire spin-up, but transmit
-    // different amounts of low-end energy through the struts and cockpit.
+  function touchdown(t, sink, jet) {
+    // Sink rate loads the struts. Forward speed determines tire squeal.
+    // After a hop the wheels are still spinning, so a second thump
+    // doesn't mean a second full-length screech.
     const hard = clip(Math.abs(sink ?? 3)/6);
-    const level = (.39+.61*hard)*(t-lastTouch<.18?.51:1);
+    const elapsed=t-lastTouch, grass=(jet?.landingSurface??jet?.surface)==='grass';
+    const roll=clip(((jet?.speed??78)-3)/79), bank=jet?.bank||0;
+    const spin=roll*(.09+.91*clip((elapsed-.55)/2.4));
+    const level = (.39+.61*hard)*(elapsed<.18?.51:1);
     lastTouch = t;
-    spray(t, 127, 54, 3.43*level, .005, .037+.041*hard, .78, .74);
-    tone(t, 159, 52, .199*level, .007, .35);
-    for (const side of [-1,1]) {
-      const at = t+(side<0?.013:.048), bus = pan(side*.52,effects);
-      const hz = 1760+side*117;
-      spray(at, hz, 546, .51+.44*level, .021, .058+.077*hard, .53, 3.3, bus);
-      tone(at+.011, hz*.67, 457, .059*level, .043, .314, bus, 'triangle');
+    spray(t, 127, 54, 3.43*level, .005, .037+.041*hard, .78, .74, flight);
+    tone(t, 159, 52, .199*level, .007, .35, flight);
+    if(grass){
+      spray(t+.009,840,163,.42*level+.91*spin,.011,.069,.62,.73,flight);
+    }else if(spin>.005){
+      chirp??=tireChirp(ctx);
+      const first=bank>0?1:-1;
+      for (const side of [first,-first]) {
+        const at=t+(side===first ? .008 : .032+.085*clip(Math.abs(bank)*6));
+        const bus=pan(side*.54,flight);
+        source(chirp,1.12-.16*roll+.047*side,gain(spin*(.26+.12*hard),bus),false,0,at);
+        spray(at, 1800, 476, .97*spin, .012, .036+.06*hard, .46, 3.3, bus);
+      }
     }
-    latch(t+.16,.34+.57*level);
+    spray(t+.105,356,161,.61*level,.021,.01,.26,3.2,flight);
+  }
+  // Reuse the same noise buffer while skidding or dragging a wing. Fade
+  // the filter out and retire its loop once the tire or tip lifts clear.
+  function friction(t, band, amount, hz, q, side) {
+    if(amount<=(band ? .002 : .015)){
+      if(band){
+        band.output.gain.setTargetAtTime(0,t,.024);
+        band.head.stop(t+.2);
+      }
+      return;
+    }
+    if(!band){
+      const stereo=pan(side,flight), output=gain(0,stereo);
+      const color=filter('bandpass',hz,q,output);
+      band={output,color,stereo,head:source(noise,1,color,true,Math.random()*3)};
+    }
+    band.output.gain.setTargetAtTime(amount,t,.021);
+    band.color.frequency.setTargetAtTime(hz,t,.032);
+    band.color.Q.setTargetAtTime(q,t,.042);
+    if(band.stereo.pan)band.stereo.pan.setTargetAtTime(side,t,.033);
+    return band;
   }
   function gearCollapse(t) {
     // The airframe follows this immediately with a scrape or full impact.
@@ -1029,10 +1099,10 @@ export function createSound() {
         flyby(t,index);
         break;
       case 'blastWave':
-        blastWave(t,index,wing);
+        blastWave(t,index,wing,false,sink);
         break;
       case 'cameraImpact':
-        cameraImpact(t,index);
+        cameraImpact(t,index,wing);
         break;
       case 'seatRelease':
         seatRelease(t);
@@ -1218,7 +1288,7 @@ export function createSound() {
         break;
       }
       case 'touchdown':
-        touchdown(t,index);
+        touchdown(t,index,wing);
         break;
       case 'blowout': {
         const bus=pan(.43,effects);
@@ -1271,7 +1341,11 @@ export function createSound() {
       paused = !!state.paused;
       flight.gain.setTargetAtTime(paused ? 0 : 1, t, paused ? .038 : .108);
     }
-    if (paused) return;
+    if (paused) {
+      if(skidBand)skidBand=friction(t,skidBand,0);
+      if(scrapeBand)scrapeBand=friction(t,scrapeBand,0);
+      return;
+    }
     const fuel = clip(engine);
     // Flight already tapers throttle and burner pressure during starvation.
     // Follow those values for timbre; the shared engine bus fades the output.
@@ -1331,11 +1405,31 @@ export function createSound() {
     const burn = burners.length ? flame*shaft : 0;
     smooth(cabin.frequency, cockpit ? 1790 + 870*burn : 16200, .086);
     if (airPan.pan) smooth(airPan.pan, -roll * (cockpit ? .066 : .18), .24);
-    const contact = grounded ? clip(speed / 78) : 0;
-    const turf = state.roughness || 0;
-    const rumble = turf * (.68 + .22 * Math.sin(29.4*t) + .29 * Math.sin(46*t+Math.cos(13*t)));
-    smooth(runway.fader, 2.14 * contact * (.82 + .31 * brake + .18 * Math.sin(t * (6 + speed * .15))) + 2.3*rumble, .029);
-    smooth(runway.hz, 59 + 118 * contact + 31 * brake + 94*rumble);
+    const moving=state.crashed||state.failure?0:clip(speed/12);
+    const contact=grounded?moving:0, wheelSpeed=clip(speed/78);
+    const grass=state.surface==='grass';
+    const turf=contact*clip(state.roughness||0);
+    const travel=state.distance??t*speed;
+    const rumble=turf ? turf*(.64+.23*Math.sin(.49*travel)+.19*Math.sin(1.61*travel+Math.cos(.28*travel))) : 0;
+    const rolling=contact ? contact*wheelSpeed*(1.74+.66*brake+.32*Math.sin(1.12*travel)) : 0;
+    smooth(runway.fader, rolling+2.3*rumble, .029);
+    smooth(runway.hz, 59+118*wheelSpeed+31*brake+94*rumble);
+    const slide=contact*clip(state.skid||0), scrape=moving*clip(state.scrape||0);
+    if(slide||skidBand){
+      const grip=slide*(.88+.12*Math.sin(48*t+Math.sin(14*t)));
+      const hz=grass?336+220*wheelSpeed:712+293*grip+156*wheelSpeed+58*Math.sin(29*t);
+      skidBand=friction(t,skidBand,grip*(grass ? .61 : 1.81+.47*brake),hz,grass?1.4:18,0);
+    }
+    if(scrape||scrapeBand){
+      const side=Math.sign(state.scrapeSide||state.bank||0);
+      if(!scrapeBand&&scrape>.06){
+        const bus=pan(.6*side,flight);
+        spray(t,grass?640:2460,240,1.23*scrape,.003,.03,.32,.83,bus);
+        if(!grass)tone(t+.01,1315,802,.083*scrape,.021,.38,bus,'triangle');
+      }
+      const rasp=scrape*(.78+.26*Math.sin(77*t)+.21*Math.sin(21*t));
+      scrapeBand=friction(t,scrapeBand,rasp*(grass ? .93 : 1.35),grass?377:1440+960*rasp,1.5,.61*side);
+    }
     const dry = .1 + .3 * rpm ** 1.7;
     for (let i = 0; i < jets.length; ++i) {
       const jet = jets[i];

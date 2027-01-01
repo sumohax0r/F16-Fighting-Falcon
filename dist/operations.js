@@ -2,6 +2,8 @@
 // game rules for fictional unmanned targets. All cues use the same state as
 // the projector, input buttons, scope and debrief.
 import {contact,droneImpact} from './contact.js';
+import {blastSite} from './pressure.js';
+import {burstMotion} from './burst-motion.js';
 import {damageReporter} from './ga-damage.js';
 import {difficultyTier,pilotSkill} from './difficulty.js';
 import {advanceLock} from './seeker.js';
@@ -356,6 +358,12 @@ function chase(f,m,dt,play,toast,ground){
   const impact=flyDrone(f,m,dt,desired,burst,ground,skill);
   if(impact){
     m.groundBlast=true;m.blast=m.sensor=impact;m.blastAge=0;
+    m.blastMotion=burstMotion(m.rotation,m.speed);
+    // Keep the visible burst a metre above the strike, but classify and
+    // mark the terrain at the contact point, including river channels.
+    const contactPoint=impact.clone().setY(max(0,ground(impact.x,impact.z)));
+    if(!m.online&&!waterContact(contactPoint,ground))
+      blastSite(contactPoint,24,f.time,'aircraft',null,false,m.blastMotion?.velocity);
     m.traceLost=m.tracking<45;m.target=m.lead=null;m.rockets.length=0;
     m.ready=false;m.aim=0;m.button='';m.code='IMPACT';m.text='Drone struck terrain';
     play('splashDrone');transmit(m,f,m.traceLost?'Drone struck terrain. Uplink trace lost.':'Drone struck terrain. Uplink secured.');
@@ -363,6 +371,7 @@ function chase(f,m,dt,play,toast,ground){
   }
   if(m.advance>=m.total){f.failure='The drone escaped over the ice field. Stay on its tail through the turns.';return}
   if(contact(f,m,m.target,dt,play,toast)){
+    m.blastMotion=burstMotion(m.rotation,m.speed);
     m.traceLost=m.tracking<45;m.target=m.lead=null;m.sensor=m.blast;
     return;
   }
@@ -409,6 +418,7 @@ function chase(f,m,dt,play,toast,ground){
     m.code='AWAY';m.text=m.offCourse||m.brakeCue||'Missile away  ·  Stay in the pass';
     if(result==='hit'){
       m.droneKill=true;m.hit=m.blast=m.target.clone();m.blastAge=0;m.sensor=m.blast;
+      m.blastMotion=burstMotion(m.rotation,m.speed);
       damageReporter(m)?.('drone');
       m.target=m.lead=null;m.rockets.length=0;play('splashDrone');m.code='HIT';
       transmit(m,f,'Contact down. We have the location of the listening post.');

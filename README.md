@@ -1,6 +1,6 @@
 # F-16 Fighting Falcon
 
-[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.9](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
+[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.10](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
 
 F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and WebGL 2. Protect an airlift, thread a glacial gorge, strike a moving ship at night or dogfight with up to 10 players. Dynamic weather, customizable loadouts, and a detailed cockpit bring the jet to life on desktop and mobile.
 
@@ -44,7 +44,13 @@ Choose **Port Alder**, **Summit City** or **Solana** as the Free Flight starting
 
 Press **Q** to cycle through each loaded weapon type. Switch targets with **T** in solo flights or **Y** in multiplayer. Hold **Space** through release to follow the impact. Missiles can strike a facade before reaching a target behind it. A bomb can bring down several buildings. Houses, detached farm buildings and parked cars can be destroyed separately. Rewind to before the impact in replay to see the original street again.
 
+### Landing away from base
+
+Lower the gear, level the wings and ease onto a straight stretch of pavement or a smooth field. Check for traffic, signs and trees before committing. Grass slows the jet faster and gives the tires less grip. Ease off the brakes to steer through a skid. A wingtip scrape can damage that wing while leaving the jet controllable. A steep slope or a hard touchdown can still collapse the gear.
+
 ### Fuel and return flights
+
+A light jet rolls faster and recovers speed more quickly after a turn. Leave more room for turns with full tanks and heavy stores. Handling improves as you burn fuel, release weapons or drop the external tanks.
 
 The fuel readout estimates remaining time at your current power. A clean jet has about 9 minutes 23 seconds at 60% throttle or 1 minute 40 seconds in continuous afterburner. Hard turns burn more. Press **J** to shed external tanks and the fuel still in them. **R** reloads weapons in Free Flight without refilling the tanks.
 

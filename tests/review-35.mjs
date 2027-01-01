@@ -39,7 +39,7 @@ function fly(side,approach){
 }
 
 for(const [side,choice] of ['people','evidence'].entries()){
-  for(const [approach,expected] of [[355,'safe'],[240,'airborne'],[225,'hit']]){
+  for(const [approach,expected] of [[355,'safe'],[245,'airborne'],[225,'hit']]){
     test(`Lights · ${choice} first, shell status at first kill = ${expected}`,()=>{
       const {s,atKill}=fly(side,approach);
       assert.equal(atKill,expected);

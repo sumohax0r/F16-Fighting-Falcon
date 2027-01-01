@@ -19,6 +19,21 @@ function flight(m,start,kit={}){
   return {f,m,advance,sounds};
 }
 
+test('an exhausted interceptor splashes down at the sea surface without awarding a kill',()=>{
+  const {m,advance}=flight(sortie(0,{enemies:true}),{pos:[0,1000,0],speed:230,throttle:.67});
+  const foe=m.foe;
+  foe.fuel=0;
+  foe.pos.set(1700,1.5,0);
+  advance();
+  assert.equal(m.foe,null);
+  assert.equal(m.kills,0);
+  assert.equal(m.impacts.length,1);
+  assert.equal(m.impacts[0].kind,'water');
+  assert.equal(m.impacts[0].pos.y,0);
+  advance();
+  assert.equal(m.impacts.length,1);
+});
+
 function encounter(x,glance=false){
   const sim=flight(sortie(0,{enemies:true,targets:glance}),
     {pos:[0,1000,0],speed:glance?196:295,throttle:.67},glance?{tip:'empty',outer:'bomb'}:{});

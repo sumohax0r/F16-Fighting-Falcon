@@ -281,8 +281,15 @@ export function consume(f,dt){
     fuelFlow(f.throttle,f.burner,f.g,f.engine);
   f.fuel=Math.max(0,Math.min(limit,f.fuel)-dt*burn);
   if(!f.fuel&&!f.dry){f.dry=true;f.queue.push('Out of fuel  ·  Glide to a landing')}
-  const mass=weight(kit,f.fuel,f.losses);
-  // The reference trim carries standard tanks and two wingtip rounds.
-  f.inertia=(mass-1412)/11500;
+  // The reference jet carries 3,200 kg internally, two standard
+  // tanks and two tip missiles. Count every kg of fuel exactly once.
+  const stores=carried(kit,f.losses,'mass'),external=tankContents(f.fuel,limit);
+  const delta=stores+f.fuel-(coreFuel+1412);
+  // Bound the light end so an almost empty jet never becomes twitchy.
+  f.inertia=delta/(7550+.92*Math.max(0,-delta));
+  // Fuel inside the fuselage has less leverage than a wing-mounted tank.
+  // Leave this continuous as each round, rack or litre is lost.
+  const moment=stores+external-1412+.39*(f.fuel-external-coreFuel);
+  f.controlMass=moment/(6550+.93*Math.max(0,-moment));
   f.storeDrag=carried(kit,f.losses,'drag')-1.16;
 }

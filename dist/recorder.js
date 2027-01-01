@@ -118,7 +118,14 @@ function snapshot(f,m,w,flash){
     deckDeparture:f.deckDeparture,surface:f.surface,failure:f.failure,crashed:f.crashed,grounded:f.grounded,
     gearTarget:f.gearTarget,hook:f.hook,caughtWire:f.caughtWire,arrest:f.arrest,panels:f.panels,
     skinSeed:f.skinSeed,skinMask:f.skinMask,brakeMask:f.brakeMask,losses:f.losses,flameout:f.flameout,
-    dry:f.dry,
+    dry:f.dry,landRate:f.landRate,landingSurface:f.landingSurface,
+    strike:f.strike,strikeRoll:f.strikeRoll,scrapeSide:f.scrapeSide,
+    leftLoaded:f.leftLoaded,rightLoaded:f.rightLoaded,noseLoaded:f.noseLoaded,
+    settling:f.settling,
+    heave:f.heave||0,leftStrut:f.leftStrut||0,rightStrut:f.rightStrut||0,
+    noseStrut:f.noseStrut||0,skid:f.skid||0,scrape:f.scrape||0,
+    slip:f.slip||0,yawRate:f.yawRate||0,groundPitch:f.groundPitch||0,
+    groundBank:f.groundBank||0,
     strut:f.strut||0,time:f.time||0,speed:f.speed||0,g:f.g||0,aoa:f.aoa||0,pitch:f.pitch||0,roll:f.roll||0,
     yaw:f.yaw||0,gear:f.gear||0,hookExtension:f.hookExtension||0,brake:f.brake||0,stall:f.stall||0,
     vapor:f.vapor||0,fuel:f.fuel||0,sonicBuild:f.sonicBuild||0,distance:f.distance||0,climb:f.climb||0,
@@ -145,7 +152,7 @@ function snapshot(f,m,w,flash){
     button:m.button,focus:m.focus,hold:m.hold,turn:m.turn,station:m.station,riverHeight:m.riverHeight,
     offset:m.offset,sandbox:m.sandbox,enemies:m.enemies,targets:m.targets,air:m.air,targetId:m.targetId,
     wingman:m.wingman,threat:m.threat,flares:m.flares,kills:m.kills,hits:m.hits,tags:m.tags,dodges:m.dodges,
-    groundBlast:m.groundBlast,blastStore:m.blastStore,burstStore:m.burstStore,burstTime:m.burstTime,
+    groundBlast:m.groundBlast,blastMotion:m.blastMotion,blastStore:m.blastStore,burstStore:m.burstStore,burstTime:m.burstTime,
     bombMiss:m.bombMiss,burstGround:m.burstGround,burstWater:m.burstWater,freeAim:m.freeAim,
     cooldown:m.cooldown,wrecks:m.wrecks,surfaceLabel:m.surfaceLabel,practiceFires:m.practiceFires,
     novaBlasts:m.novaBlasts};
@@ -164,7 +171,15 @@ function sampleJet(f,a,b,t){
   f.rebound=a.rebound;f.deckDeparture=a.deckDeparture;f.surface=a.surface;f.failure=a.failure;
   f.crashed=a.crashed;f.grounded=a.grounded;f.gearTarget=a.gearTarget;f.hook=a.hook;f.caughtWire=a.caughtWire;
   f.arrest=a.arrest;f.panels=a.panels;f.skinSeed=a.skinSeed;f.skinMask=a.skinMask;f.brakeMask=a.brakeMask;
-  f.losses=a.losses;f.flameout=a.flameout;f.dry=a.dry;
+  f.losses=a.losses;f.flameout=a.flameout;f.dry=a.dry;f.landRate=a.landRate;f.landingSurface=a.landingSurface;
+  f.strike=a.strike;f.strikeRoll=a.strikeRoll;f.scrapeSide=a.scrapeSide;
+  f.leftLoaded=a.leftLoaded;f.rightLoaded=a.rightLoaded;f.noseLoaded=a.noseLoaded;
+  f.settling=a.settling;
+  f.heave=blend(a.heave,b.heave,t);f.leftStrut=blend(a.leftStrut,b.leftStrut,t);
+  f.rightStrut=blend(a.rightStrut,b.rightStrut,t);f.noseStrut=blend(a.noseStrut,b.noseStrut,t);
+  f.skid=blend(a.skid,b.skid,t);f.scrape=blend(a.scrape,b.scrape,t);
+  f.slip=blend(a.slip,b.slip,t);f.yawRate=blend(a.yawRate,b.yawRate,t);
+  f.groundPitch=blend(a.groundPitch,b.groundPitch,t);f.groundBank=blend(a.groundBank,b.groundBank,t);
   f.strut=blend(a.strut,b.strut,t);f.time=blend(a.time,b.time,t);f.speed=blend(a.speed,b.speed,t);
   f.g=blend(a.g,b.g,t);f.aoa=blend(a.aoa,b.aoa,t);f.pitch=blend(a.pitch,b.pitch,t);
   f.roll=blend(a.roll,b.roll,t);f.yaw=blend(a.yaw,b.yaw,t);f.gear=blend(a.gear,b.gear,t);
@@ -191,7 +206,7 @@ function sampleMission(m,a){
   m.station=a.station;m.riverHeight=a.riverHeight;m.offset=a.offset;m.sandbox=a.sandbox;m.enemies=a.enemies;
   m.targets=a.targets;m.air=a.air;m.targetId=a.targetId;m.wingman=a.wingman;m.threat=a.threat;
   m.flares=a.flares;m.kills=a.kills;m.hits=a.hits;m.tags=a.tags;m.dodges=a.dodges;m.groundBlast=a.groundBlast;
-  m.blastStore=a.blastStore;m.burstStore=a.burstStore;m.burstTime=a.burstTime;m.bombMiss=a.bombMiss;
+  m.blastMotion=a.blastMotion;m.blastStore=a.blastStore;m.burstStore=a.burstStore;m.burstTime=a.burstTime;m.bombMiss=a.bombMiss;
   m.burstGround=a.burstGround;m.burstWater=a.burstWater;m.freeAim=a.freeAim;m.cooldown=a.cooldown;
   m.wrecks=a.wrecks;m.surfaceLabel=a.surfaceLabel;m.practiceFires=a.practiceFires;m.novaBlasts=a.novaBlasts;
 }
@@ -250,9 +265,9 @@ function notes(a,b){
   if(b.op.tags>a.op.tags)return 'Missile hit';
   if(b.op.flares?.at(-1)?.time>a.jet.time)return 'Flares';
   if(j.boomAge<k.boomAge)return 'Mach 1';
-  if(!k.grounded&&j.grounded)return 'Touchdown';
+  if(!k.grounded&&!k.rebound&&j.grounded)return 'Touchdown';
   if(!k.deckDeparture&&j.deckDeparture)return 'Off deck';
-  if((k.grounded||k.deckDeparture)&&!j.grounded&&!j.deckDeparture)return 'Liftoff';
+  if((k.grounded||k.deckDeparture)&&!j.grounded&&!j.rebound&&!j.deckDeparture)return 'Liftoff';
   if(b.flash>.3&&a.flash<b.flash)return 'Lightning';
   if(j.losses>k.losses)return 'Damage';
   if(j.panels>k.panels&&!k.panels)return 'Wing skin';
@@ -283,7 +298,7 @@ function recording(frames){
       prev.op.airTracks?.length===m.airTracks?.length&&prev.op.airTracks?.find(a=>a.selected)?.id===m.airTracks?.find(a=>a.selected)?.id&&
       prev.op.manualShots?.length===m.manualShots?.length&&prev.jet.waveTime===f.waveTime&&
       sameIncoming(prev.op.incoming,m.incoming)&&prev.op.flares===m.flares&&
-      prev.jet.skinMask===f.skinMask&&prev.jet.brakeMask===f.brakeMask&&
+      prev.jet.strike===f.strike&&prev.jet.skinMask===f.skinMask&&prev.jet.brakeMask===f.brakeMask&&
       flash<=prev.flash&&prev.op.shots===m.shots&&f.panels===prev.jet.panels&&f.losses===prev.jet.losses&&prev.op.blastAge<=m.blastAge&&f.grounded===prev.jet.grounded)return;
     while(n&&(n===capacity||get(0).t<t-limit)){ring[first]=undefined;first=(first+1)%capacity;n--}
     const now=snapshot(f,m,w,flash);
@@ -350,7 +365,13 @@ function recording(frames){
     m.path=a.op.path;
     for(const k of ['target','sensor','blast','burst','lead']){
       const x=a.op[k],y=b.op[k];
-      const source=x&&k!=='blast'&&k!=='burst'&&a.op.airTracks?.find(track=>track.pos.equals(x));
+      // Explosions are stationary records. Nearby consecutive hits must
+      // never blend into a moving origin while scrubbing the tape.
+      if(k==='blast'||k==='burst'){
+        m[k]=x?(m[k]||position()).copy(x):null;
+        continue;
+      }
+      const source=x&&a.op.airTracks?.find(track=>track.pos.equals(x));
       const contact=source&&m.airTracks.find(track=>track.id===source.id);
       m[k]=contact?(m[k]||position()).copy(contact.pos):
         x?(m[k]||position()).lerpVectors(x,y&&x.distanceToSquared(y)<40000?y:x,t):null;

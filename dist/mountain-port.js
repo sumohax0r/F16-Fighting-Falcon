@@ -23,10 +23,14 @@ export function createMountainPort(parent,uniforms,common,ground,batch,register,
     const end=ground(portX+x+25,portZ)+.2;
     const road=(u,v,h=0)=>P(u,(u===x?start:end)+h,v);
     const strip=(a,b,c,h)=>main.face(c,[road(x,a,h),road(x+25,a,h),road(x+25,b,h),road(x,b,h)]);
+    const lane=main.cursor;
     strip(-12,12,slab,0);
     strip(-9,9,0x565a5b,.024);
+    main.markRoad(lane);
+    const paintStart=main.cursor;
     for(const s of sides)strip(s*8.5,s*8.69,ivory,.061);
     strip(-.11,.11,ochre,.061);
+    main.markRoad(paintStart,false);
     start=end;
   }
   box(0,-5,-3.5,100,5+deck,93,slab,13,0x888885,0,-2);

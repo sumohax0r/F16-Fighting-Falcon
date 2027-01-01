@@ -262,13 +262,17 @@ function bridge(layer,road,first,last,register,style){
     for(const p of [a,b]){
       const inset=p===a?.03:-.03;
       const end={...p,x:p.x+p.dx*inset,z:p.z+p.dz*inset};
+      const plate=layer.cursor;
       layer.face(0x283137,[at(end,-11.2),at(end,11.2),at(end,10.8,-3.3),at(end,-10.8,-3.3)]);
+      layer.markRoad(plate,false);
       for(const sign of [-1,1]){
         layer.face(cement,[at(end,sign*10.6),at(end,sign*11.2),at(end,sign*11.2,.96),at(end,sign*10.6,.96)]);
       }
     }
     const joint=(u,v)=>[a.x+a.dx*u-a.dz*v,a.deck+.031+section.grade*u,a.z+a.dz*u+a.dx*v];
+    const seam=layer.cursor;
     layer.face(0x868985,[joint(.01,-10.6),joint(.01,10.6),joint(.47,10.6),joint(.47,-10.6)],-6,21.2,-.23,.23);
+    layer.markRoad(seam,false);
     for(let k=i;k<j;k++){
       const p=line[k],q=line[k+1];
       p.span=section;
@@ -364,6 +368,7 @@ function fallenDeck(batch,b,ground,origin,chunks){
 }
 // Surface codes: 1 highway, 2 coastal merge, 2.3 ferry ramp, 3 bridge.
 function surface(layer,p,q,kind,ground,length){
+  const start=layer.cursor;
   const approach=kind===2||kind===2.3;
   const a=approach?length-p.s:p.s,b=approach?length-q.s:q.s;
   // Both coastal roads are split by the survey at their centre. Match
@@ -374,6 +379,7 @@ function surface(layer,p,q,kind,ground,length){
         kind,sign,a,b,sign*.5);
     }
   }else layer.face(0x484e53,[at(p,-p.w),at(p,p.w),at(q,q.w),at(q,-q.w)],kind,2,a,b);
+  layer.markRoad(start,true,p.span);
   function seat(r,u){
     const v=at(r,u),t=max(0,1-(length-r.s)/32);
     v[1]+=(ground(v[0],v[2])+.15-v[1])*t;
@@ -390,7 +396,9 @@ function abutment(layer,line,index,dir,ground){
     const [x,,z]=at(p,u);
     base=min(base,ground(x,z)-1);
   }
+  const face=layer.cursor;
   layer.face(0x737672,[at(p,-11.2),at(p,11.2),at(p,11.2,base-p.deck),at(p,-11.2,base-p.deck)],-7);
+  layer.markRoad(face,false);
   let r=p;
   for(let i=index+dir;i>=0&&i<line.length;i+=dir){
     const q=line[i],run=abs(q.s-p.s);

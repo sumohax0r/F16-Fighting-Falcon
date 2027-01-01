@@ -6,6 +6,7 @@ import {cities,gateways,cityPlan} from '../dist/skyline-plan.js';
 import {routes,nearRoute} from '../dist/regional-roads.js';
 import {createTerrain,ground} from '../dist/terrain.js';
 import {solidHit} from '../dist/solids.js';
+import {roadContact} from '../dist/road-contact.js';
 import {damageScenery,resetScenery} from '../dist/settlements.js';
 import {roads} from '../dist/roads.js';
 
@@ -52,11 +53,15 @@ test('coastal bridge decks block aircraft, have space below and disappear and re
     const [i,j]=r.bridges.find(([a,b])=>b-a>375);
     const p=r.line[Math.floor((i+j)/2)];
     const a=new Vector3(p.x,p.deck+7,p.z),b=new Vector3(p.x,p.deck-7,p.z);
+    const deck=()=>roadContact(p.x,p.z,ground(p.x,p.z),p.deck);
+    assert.ok(Math.abs(deck()-p.deck)<.005);
     assert.ok(solidHit(a,b)<1);
     assert.ok(damageScenery(new Vector3(p.x,p.deck,p.z),14,3)>0);
     assert.equal(solidHit(a,b),Infinity);
+    assert.equal(deck(),null);
     resetScenery();
     assert.ok(solidHit(a,b)<1);
+    assert.ok(Math.abs(deck()-p.deck)<.005);
     assert.ok(scene.getObjectByName(r.name+' · viaducts'));
   }
 });

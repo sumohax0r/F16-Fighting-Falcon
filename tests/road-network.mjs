@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test,{before} from 'node:test';
-import {Scene} from '../dist/three.module.js';
-import {createTerrain} from '../dist/terrain.js';
-import {cities,gateways} from '../dist/skyline-plan.js';
+import {Scene,Vector3} from '../dist/three.module.js';
+import {createTerrain,ground,baseGround} from '../dist/terrain.js';
+import {cities,gateways,cityPlan} from '../dist/skyline-plan.js';
 import {routes} from '../dist/regional-roads.js';
+import {roadContact} from '../dist/road-contact.js';
+import {Flight,gearY} from '../dist/flight.js';
+import {beginSweep,sweepJet,solidHit} from '../dist/solids.js';
+import {stampCrater,resetTerrain} from '../dist/craters.js';
 
 const scene=new Scene();
 before(async()=>{
@@ -93,4 +97,60 @@ test('both abutments on every regional viaduct carry a continuous deck',()=>{
       join(name+' at '+[p.x,p.z],section([highway],p,asphalt),section([deck],p,asphalt),9);
     }
   }
+});
+
+test('wheel contact follows the rendered city roads, including curved turnouts, and ends at the curb',()=>{
+  for(const city of cities){
+    const {x,z,y}=city;
+    for(const {line} of cityPlan(city).roads.slice(0,2)){
+      for(const [dx,dz] of line){
+        const h=roadContact(x+dx,z+dz,ground(x+dx,z+dz));
+        assert.ok(Math.abs(h-y-.18)<epsilon,city.name+' at '+[dx,dz]);
+      }
+    }
+    assert.equal(roadContact(x+19,z+55,y),null);
+  }
+  for(const {name,line} of routes)for(const {x,z,deck} of line){
+    assert.ok(roadContact(x,z,ground(x,z),deck)!==null,name+' at '+[x,z]);
+  }
+});
+
+test('the airport bypass accepts a wheel from above and stays solid to belly, underside and camera probes',()=>{
+  const x=2924,z=120,y=ground(x,z);
+  const upper=roadContact(x,z,y,y+8);
+  assert.ok(Math.abs(upper-y-7.57)<epsilon);
+  assert.ok(Math.abs(roadContact(x,z,y,y+.2)-y-.15)<epsilon);
+  const p=h=>new Vector3(x,upper+h,z);
+  assert.ok(solidHit(p(2),p(-.2))<1);
+  function sweep(gear,from,to){
+    const f=new Flight({pos:p(from).toArray(),speed:75,throttle:0,gear},ground,()=>{});
+    beginSweep(f);f.pos.copy(p(to));
+    return sweepJet(f);
+  }
+  assert.equal(sweep(1,gearY+.06,gearY-.18),false);
+  assert.ok(sweep(0,gearY+.06,.77));
+  assert.ok(sweep(1,-5.6,-4.1));
+});
+
+test('a soft street landing rolls through the next block and brakes to a stop in each downtown',()=>{
+  for(const [i,{x,y,z,name}] of cities.entries()){
+    const hz=[30,120,240][i];
+    const f=new Flight({pos:[x,y+.18+gearY+.2,z+250],speed:76,pitch:-1.4,gear:1,throttle:.2},ground,()=>{});
+    for(let j=0;j<6*hz&&!f.failure;j++)f.step(1/hz,{brake:1,throttle:-1},false);
+    assert.ok(f.grounded&&!f.failure,name+' '+f.failure);
+    assert.equal(f.landingSurface,'road');
+    assert.equal(f.surface,'road');
+    assert.ok(f.pos.z<z+120&&f.pos.z>z);
+    assert.equal(f.speed,0);
+    assert.ok(Math.abs(f.pos.y-y-.18-gearY)<epsilon);
+  }
+});
+
+test('a crater removes street support until the ground is restored',()=>{
+  const {x,y,z}=cities[0];
+  try{
+    assert.ok(stampCrater(baseGround,{x,z,y},52,1,'bomb'));
+    assert.equal(roadContact(x,z,ground(x,z),y+1),null);
+  }finally{resetTerrain()}
+  assert.ok(Math.abs(roadContact(x,z,y)-y-.18)<epsilon);
 });

@@ -7,6 +7,7 @@ import {lighthouseSites,lighthouseLots} from './vessels.js';
 // spine goes around the base and out to the islands along the fjord.
 import * as T from './three.module.js';
 import {districtGrid} from './district-solids.js';
+import {indexRoads,clearRoads} from './road-contact.js';
 import {registerSolids} from './solids.js';
 import {craterShader} from './craters.js';
 import {createMountainPort} from './mountain-port.js';
@@ -516,7 +517,13 @@ function batch(city=false){
     if(count+3>indices.length)indices=grow(indices,indices.length*2);
     indices[count++]=a;indices[count++]=b;indices[count++]=c;
   }
-  const parts=[],interiors=[];
+  const parts=[],interiors=[],roads=[];
+  function markRoad(start,paved=true,span){
+    if(start===count)return;
+    const last=roads.at(-1);
+    if(last&&last.end===start&&last.paved===paved&&last.span===span)last.end=count;
+    else roads.push({start,end:count,paved,span});
+  }
   // A probe may be created inside a wall volume (replay seek, camera
   // change). Store its floor and first wall index for a containment test.
   function interior(q,top){
@@ -596,6 +603,7 @@ function batch(city=false){
   // diagonal of each triangle. Every resulting face follows the real slope,
   // even as the road bends across a steep shoreline.
   function pavement(ground,quad,type,approach){
+    const first=count;
     const offset=.15;
     const polys=[quad];
     for(let axis=0;axis<3;axis++){
@@ -657,6 +665,8 @@ function batch(city=false){
         last=next;
       }
     }
+    // The unsealed farm tracks retain grass handling and texture.
+    markRoad(first,type!==4.75);
   }
   function geometry(){
     if(!vertices)return null;
@@ -671,6 +681,7 @@ function batch(city=false){
     }
     g.setAttribute('color',new T.Float32BufferAttribute(tint.subarray(0,vertices*3),3));
     g.setAttribute('surface',new T.Float32BufferAttribute(surface.subarray(0,vertices*3),3));
+    if(roads.length)indexRoads(g,roads);
     // Reuse the exact box centre for the sphere to avoid a third scan.
     g.computeBoundingBox();
     const sphere=g.boundingSphere=new T.Sphere();
@@ -689,7 +700,7 @@ function batch(city=false){
     b.parts.push(part);
     parts.push(part);
   }
-  return {face,solid,interior,pavement,geometry,mark,get cursor(){return count},get vertexCount(){return vertices}};
+  return {face,solid,interior,pavement,geometry,mark,markRoad,get cursor(){return count},get vertexCount(){return vertices}};
 }
 
 // Place each building inside its surveyed lot. A local seed decouples
@@ -1229,6 +1240,7 @@ function district(x,z){
 }
 
 export function settlements(scene,ground,uniforms,common,roads,registerPort){
+  clearRoads();
   buildings.clear();gardenTrees.length=0;
   detachDistricts?.();
   const townSolids=districtGrid();

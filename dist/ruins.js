@@ -5,7 +5,13 @@ import {boxHit,registerSolids} from './solids.js';
 import {districtGrid} from './district-solids.js';
 import {damageTrees,resetTrees,traceTrees} from './blowdown.js';
 import {collapse,fallProfile} from './collapse.js';
+import {followGround,looseSlab,tumblingSlabs} from './rubble.js';
 import {airborne} from './airborne.js';
+import {urbanParticles,urbanVertex,urbanFragment} from './urban-blast.js';
+import {craterOffset,craterUniforms} from './craters.js';
+import {foundationSupport} from './foundation.js';
+import {foundationFloor} from './foundation-floor.js';
+import {atPort} from './port-site.js';
 const {abs,min,max,floor,sin,cos}=Math;
 let town;
 export function track(b,bottom,kind,layers){
@@ -64,18 +70,17 @@ export function traceBuildings(a,b){
 }
 
 function affected(b,p,radius){
-  if(!b.parts||b.destroyed)return false;
   if(b.crown)for(const cap of b.crown)if(inBlast(cap,p,radius))return true;
   return inBlast(b,p,radius);
 }
 function inBlast(b,p,radius){
   return rangeSquared(b,p)<=radius*radius+1e-6;
 }
-function rangeSquared(b,p){
+function rangeSquared(b,p,planar=false){
   const x=p.x-b.x,z=p.z-b.z;
   const u=abs(x*b.dx+z*b.dz),v=abs(z*b.dx-x*b.dz);
   const roof=b.eaves+b.rise*max(0,1-v/b.d);
-  const h=max(b.bottom-p.y,p.y-roof,0);
+  const h=planar?0:max(b.bottom-p.y,p.y-roof,0);
   return max(0,u-b.w)**2+max(0,v-b.d)**2+h*h;
 }
 
@@ -132,22 +137,54 @@ function change(event,broken){
   event.applied=broken;
 }
 
-export function damageScenery(p,radius=35,time=0,report,treesOnly=false){
+// Skyline office blocks stand on the terrain. The port sheds and the
+// separately tracked towers, boatsheds and beacons stand on solid decks.
+const terrainLots=new Set(['house','apartment','office','shop','barn','silo','commercial','tunnel','car']);
+function isTerrainLot(b){
+  if(!terrainLots.has(b.kind)||b.wreck||atPort(b.x,b.z))return false;
+  // Old Quay's commercial buildings share a raised retaining wall.
+  return b.kind!=='commercial'||b.bottom<=town.ground(b.x,b.z)-craterOffset(b.x,b.z)+.25;
+}
+function footing(b){
+  // Reject intact districts before sampling (especially during a wide wave).
+  const bounds=craterUniforms.craterBounds.value,r=b.w+b.d;
+  if(bounds.x>bounds.z||b.x+r<bounds.x||b.x-r>bounds.z||b.z+r<bounds.y||b.z-r>bounds.w)return null;
+  if(b.kind==='car'||!isTerrainLot(b))return null;
+  const support=foundationSupport(b,craterOffset);
+  if(!support)return null;
+  support.floor=foundationFloor(b,town.ground);
+  support.grade=support.floor(b.x,b.z)-craterOffset(b.x,b.z);
+  return support;
+}
+
+export function damageScenery(p,radius=35,time=0,report,treesOnly=false,cutReach=0){
   // Sample the undamaged street mask before erasing any roof shadows.
   const trees=damageTrees(p,radius,time,town?.ground);
   if(trees)report?.('tree',trees);
-  return treesOnly?trees:trees+damageBuildings(p,radius,time,report);
+  return treesOnly?trees:trees+damageBuildings(p,radius,time,report,cutReach);
 }
-function damageBuildings(p,radius,time,report){
-  if(!town||p.y-radius>town.ceiling||!Number.isFinite(p.x+p.y+p.z+radius)||radius<0)return 0;
-  const targets=new Set();
-  for(let i=floor((p.x-radius)/64);i<=floor((p.x+radius)/64);i++)
-    for(let j=floor((p.z-radius)/64);j<=floor((p.z+radius)/64);j++){
+function damageBuildings(p,radius,time,report,cutReach){
+  if(!town||(!cutReach&&p.y-radius>town.ceiling)||!Number.isFinite(p.x+p.y+p.z+radius+cutReach)||radius<0)return 0;
+  const reach=max(radius,cutReach),seen=new Set(),hits=[];
+  let indirect;
+  for(let i=floor((p.x-reach)/64);i<=floor((p.x+reach)/64);i++)
+    for(let j=floor((p.z-reach)/64);j<=floor((p.z+reach)/64);j++){
       const cell=town.cells.get(i*65536+j);
-      if(cell)for(const b of cell)if(affected(b,p,radius))targets.add(b);
+      if(cell)for(const b of cell){
+        if(!b.parts||b.destroyed||seen.has(b))continue;
+        seen.add(b);
+        if(!affected(b,p,radius)){
+          // A strike deep in a cut can miss a nearby wall in 3D while
+          // undermining its footing. Only a new excavation can trigger it.
+          if(cutReach<=0||rangeSquared(b,p,true)>cutReach*cutReach)continue;
+          const support=footing(b);
+          if(!support?.failed)continue;
+          (indirect??=new Map()).set(b,support);
+        }
+        hits.push(b);
+      }
     }
-  if(!targets.size)return 0;
-  return breakLots([...targets],p,time,report);
+  return hits.length?breakLots(hits,p,time,report,null,indirect):0;
 }
 
 // Visit occupied lots once. Band by the first wall or crown touched, using
@@ -184,38 +221,42 @@ export function planDistrictWave(p,radius,width){
   };
 }
 
-function breakLots(hits,p,time,report,budget){
+function breakLots(hits,p,time,report,budget,indirect){
   const batch=town.batch(),chunks=[];
   const targetsInBlast=hits.map(b=>{
-    let fall=b.kind==='car'||b.kind==='ship'||b.kind==='viaduct'||b.wreck?null:fallProfile(b,p,town.ground);
+    const foundation=indirect?.get(b),support=foundation??footing(b);
+    let fall=b.kind==='car'||b.kind==='ship'||b.kind==='viaduct'||b.wreck?null:fallProfile(b,p,town.ground,support);
     if(budget){
       // Keep the real outer shell moving. Copying every window fitting
       // and garden prop would dwarf the distant skyline many times over.
       if(fall&&b.parts[0].count<=budget.indices){
         budget.indices-=b.parts[0].count;
         fall.delay=.08+.07*sin(b.x+b.z);
-        fall.nx*=-1;fall.nz*=-1;
+        if(!support?.failed){fall.nx*=-1;fall.nz*=-1}
       }else fall=null;
-      leveledLot(batch,b);
+      leveledLot(batch,b,fall);
     }else wreck(batch,b,town.ground,p,chunks,fall);
-    return {b,fall};
+    return {b,fall,foundation:!!foundation};
   });
   const rubble=new T.Mesh(batch.geometry(),town.mat);
   rubble.name='Scorched lots';
   const plumes=budget?targetsInBlast.filter(t=>t.fall?.height>40).slice(0,budget.plumes):targetsInBlast;
   if(budget)budget.plumes-=plumes.length;
-  const ash=plumes.length?smoke(plumes,time):null;
+  const ash=plumes.length?smoke(plumes,time,p,!!budget):null;
   town.parent.add(rubble);
   if(ash){town.parent.add(ash);airborne(ash)}
-  const event={hits,time,rubble,ash,applied:false,range:budget?12000:4200,tumble:tumblingSlabs(rubble.geometry,chunks)};
+  const event={hits,time,rubble,ash,applied:false,range:budget?12000:4200,
+    tumble:tumblingSlabs(rubble.geometry,chunks,batch.beds)};
   event.collapse=collapse(rubble,targetsInBlast,town.mat,!!budget);
   const debris=districtGrid();
   debris.add(rubble.geometry,chunks);
+  event.tumble?.(0);
   const {min:lo,max:hi}=rubble.geometry.boundingBox;
   event.removeSolid=registerSolids('wreck',(a,b,r)=>{
     if(!event.applied)return Infinity;
-    if(!event.tumble&&boxHit(a,b,r,lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)===Infinity)return Infinity;
-    return debris.hit(a,b,r);
+    const walls=event.collapse?.hit(a,b,r)??Infinity;
+    if(!walls||boxHit(a,b,r,lo.x,lo.y,lo.z,hi.x,hi.y,hi.z)===Infinity)return walls;
+    return min(walls,debris.hit(a,b,r));
   });
   town.history.push(event);
   change(event,true);
@@ -257,7 +298,7 @@ export function connectDamage(cells,parent,ground,uniforms,common,batch,mat){
       const d=event.rubble.geometry.boundingBox.distanceToPoint(camera.position);
       event.rubble.visible=event.applied&&d<event.range;
       event.collapse?.update(event.rubble.visible?age:-1);
-      if(event.rubble.visible&&event.tumble)event.tumble(max(0,age));
+      if(event.applied&&event.tumble)event.tumble(max(0,age));
       if(event.ash){
         event.ash.visible=event.applied&&age<65&&d<7400;
         event.ash.material.uniforms.age.value=max(0,age);
@@ -266,36 +307,67 @@ export function connectDamage(cells,parent,ground,uniforms,common,batch,mat){
   };
 }
 
-// One dark foundation and two folded slabs replace a shower of individual
-// fragments. Their triangles share the normal rubble collision grid.
-function leveledLot(batch,b){
+// Farm cargo and the lighthouse plinth are removed with their shells.
+function restsOnTerrain(b){
+  if(b.kind==='warehouse')return abs(b.bottom-town.ground(b.x,b.z)+craterOffset(b.x,b.z))<.01;
+  return isTerrainLot(b)||b.kind==='crate'||b.kind==='bale'||b.kind==='lighthouse';
+}
+
+// The slab, slopes and scorched footing share eight ground samples. A
+// single ten-triangle surface lets a crater dip through the whole lot.
+function leveledLot(batch,b,fall){
+  const start=3*batch.vertexCount;
   const {x,z,w,d,dx,dz}=b;
   const car=b.kind==='car',deck=b.kind==='viaduct',ship=b.kind==='ship';
   const floor=ship||deck?0:b.bottom;
+  const onGround=restsOnTerrain(b);
   const peak=car?.49:min(5.6,.55+.11*(b.eaves-b.bottom));
   const phase=sin(x*12.35+z*4.79);
   const P=(u,h,v)=>{
     const a=x+dx*u*w-dz*v*d,c=z+dz*u*w+dx*v*d;
-    const base=ship||b.facade?floor:max(floor,town.ground(a,c));
+    // City terraces are level before a strike. Skip the full relief
+    // lookup on the thousands of addresses reached by a district wave.
+    const base=ship?0:b.facade?floor+craterOffset(a,c):
+      onGround?town.ground(a,c):max(floor,town.ground(a,c));
     return [a,base+h,c];
   };
-  batch.face(0x272423,[P(-1.14,.1,-1.04),P(1.05,.1,-1.13),P(1.11,.1,1.06),P(-1.08,.1,1.12)]);
-  const ridge=P(.34*phase,peak,-.2),lip=P(-.7,.64*peak,.11);
-  const a=P(-1,.13,-.82),c=P(.88,.16,-.94),e=P(1,.12,.87),g=P(-.83,.12,.96);
-  batch.face(0x393430,[a,c,ridge,lip]);
-  batch.face(0x473f39,[ridge,c,e]);
-  batch.face(phase>0?0x615850:0x514c49,[lip,ridge,e,g]);
-  batch.face(0x322e2d,[a,lip,g]);
-  if(car||ship)return;
-  const split=.41*phase;
-  batch.face(0x6e655c,[P(-.81,.8*peak,split-.09),P(.94,.42*peak,split+.19),
-    P(.85,.59*peak,split+.38),P(-.75,peak,split+.14)]);
+  const a=P(-1.14,.1,-1.04),c=P(1.05,.1,-1.13),e=P(1.11,.1,1.06),g=P(-1.08,.1,1.12);
+  const tint=phase>0?0x615850:0x514c49;
+  if(car||ship){
+    batch.face(0x272423,[a,c,e,g]);
+    const ridge=P(.34*phase,peak,-.2),lip=P(-.7,.64*peak,.11);
+    const l=P(-1,.13,-.82),r=P(.88,.16,-.94),s=P(1,.12,.87),t=P(-.83,.12,.96);
+    batch.face(0x393430,[l,r,ridge,lip]);
+    batch.face(0x473f39,[ridge,r,s]);
+    batch.face(tint,[lip,ridge,s,t]);
+    batch.face(0x322e2d,[l,lip,t]);
+    if(onGround)followGround(batch,start);
+    return;
+  }
+  // Pull the fold toward the unsupported side in the lot's local frame.
+  const support=fall?.support;
+  const shift=.16*(support?.bias??0);
+  const u=shift?shift*(dx*support.nx+dz*support.nz):0;
+  const v=.13*phase+(shift?shift*(dx*support.nz-dz*support.nx):0);
+  const left=P(u-.74,.14,v-.21),ridge=P(u+.14,peak,v-.12);
+  const right=P(u+.75,.15,v+.25),lip=P(u-.22,.69*peak,v+.18);
+  batch.face(0x272423,[g,a,left]);
+  batch.face(0x272423,[c,e,right]);
+  batch.face(0x393430,[a,c,ridge,left]);
+  batch.face(0x473f39,[c,right,ridge]);
+  batch.face(tint,[e,g,lip,right]);
+  batch.face(0x322e2d,[g,left,lip]);
+  batch.face(0x6e655c,[ridge,right,lip,left]);
+  if(onGround)followGround(batch,start);
 }
 
 // Orient broken slabs and blackened structural members in the original
 // lot frame. Scatter and tilt are seeded, including after a replay seek.
 function wreck(batch,b,ground,origin,chunks,fall){
   if(b.wreck)return b.wreck(batch,b,ground,origin,chunks);
+  // Bound persistent debris for a packed city block. Keep a sealed
+  // terrain-following pile even for lots past the detailed mesh budget.
+  if(batch.vertexCount>=32000)return leveledLot(batch,b,fall);
   let seed=(b.x*317+b.z*59)|0;
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   if(b.kind==='ship'||b.kind==='viaduct'&&ground(b.x,b.z)<0){
@@ -310,27 +382,39 @@ function wreck(batch,b,ground,origin,chunks,fall){
     }
     return;
   }
+  const start=3*batch.vertexCount,onGround=restsOnTerrain(b);
+  const seat=onGround?ground:()=>b.bottom;
   const point=(u,y,v)=>{
     const x=b.x+b.dx*u-b.dz*v,z=b.z+b.dz*u+b.dx*v;
-    return [x,(b.kind==='boathouse'||b.kind==='tower'?b.bottom:ground(x,z))+y,z];
+    return [x,seat(x,z)+y,z];
   };
   const car=b.kind==='car',w=b.w,d=b.d;
   const peak=car?.55:min(4.2,1.02+.113*(b.eaves-b.bottom));
   const core=point(0,.31,0);
   // Broken perimeter and soot, conforming to the slope of each lot.
-  const rim=[],edge=[];
+  const bands=max(1,min(5,Math.ceil(max(w,d)/7.5)));
+  const rings=Array.from({length:bands},()=>[]),rim=rings[bands-1],edge=[];
   for(let i=0;i<24;i++){
     const a=Math.PI*i/12,f=1/max(.67,abs(sin(a)),abs(cos(a)));
     const u=(w+1)*cos(a)*f,v=(d+1)*sin(a)*f,r=1.05+.34*random();
-    rim.push(point(u,.26,v));edge.push(point(r*u,.18,r*v));
+    for(let j=0;j<bands;j++){
+      const t=(j+1)/bands;
+      rings[j].push(point(t*u,.26,t*v));
+    }
+    edge.push(point(r*u,.18,r*v));
   }
   for(let i=0;i<24;i++){
     const j=(i+1)%24;
-    batch.face(0x211f1d,[core,rim[i],rim[j]]);
+    batch.face(0x211f1d,[core,rings[0][i],rings[0][j]]);
+    for(let k=1;k<bands;k++){
+      const inner=rings[k-1],outer=rings[k];
+      batch.face(0x211f1d,[inner[i],outer[i],outer[j],inner[j]]);
+    }
     batch.face(i%3?0x37332f:0x423c34,[rim[i],edge[i],edge[j],rim[j]]);
   }
   const colors=[0x4b4140,0x3e3933,0x242525,0x65584f,0x665552,0x85807b];
-  const count=car?9:24+floor(w*d*.37);
+  const count=car?9:min(104,24+floor(w*d*.37));
+  const moving=min(22,Math.ceil(count/3),128-chunks.length);
   for(let i=0;i<count;i++){
     const u=(2*random()-1)*w,v=(2*random()-1)*d;
     const mound=peak*max(.14,1-.38*((u/w)**2+(v/d)**2));
@@ -339,23 +423,12 @@ function wreck(batch,b,ground,origin,chunks,fall){
     const P=(x,h,z)=>point(u+c*x-s*z,h+x*pitch,v+s*x+c*z);
     const beam=i%6===0;
     const length=car?.6+random():min(w,1.7+4.7*random());
-    const start=batch.vertexCount;
-    batch.solid(P,0,-.49,0,length,.53+mound*(.28+.92*random()),beam?.34:length*(.36+.51*random()),
-      beam?0x302824:colors[floor(random()*colors.length)]);
-    if(!car&&i%4===0){
-      const [x,y,z]=P(0,mound*.33,0);
-      const bearing=Math.atan2(z-origin.z,x-origin.x)+.57*sin(3.9*i+u);
-      const reach=min(12,b.w+b.d)*(beam?.39:.67+.26*sin(v));
-      // Tall facades shed chips at the strike, then kick out lower slabs
-      // when the crown reaches the plinth. Keep their arcs below the roof.
-      const startY=fall?min(b.eaves+.44*b.rise,origin.y,fall.base+38):b.eaves+.44*b.rise;
-      const above=max(.8,startY-y)*(.65+.28*cos(u));
-      const delay=fall?fall.delay+(i%12===0?fall.span*.69:.14*random()):0;
-      const speed=beam?7.8:10+5*sin(1.7*v);
-      const duration=(speed+Math.sqrt(speed*speed+19.62*above))/9.81;
-      chunks.push({start:3*start,end:3*batch.vertexCount,x,y,z,above,speed,duration,delay,
-        dx:reach*cos(bearing),dz:reach*sin(bearing),bearing,spin:(beam?3.4:7.2)*cos(u)});
-    }
+    const height=.53+mound*(.28+.92*random()),width=beam?.34:length*(.36+.51*random());
+    const color=beam?0x302824:colors[floor(random()*colors.length)];
+    if(fall&&i<moving){
+      looseSlab(batch,chunks,b,fall,seat,origin,random,
+        {u,v,a,length,width,thickness:min(1.45,height*.65),color,roof:i%2===1});
+    }else batch.solid(P,0,-.49,0,length,height,width,color);
   }
   if(car){
     batch.solid(point,0,-.17,0,1.9,.73,4.2,0x232325);
@@ -363,126 +436,20 @@ function wreck(batch,b,ground,origin,chunks,fall){
   }else{
     for(const side of [-1,1]){
       const u=w*side;
-      batch.solid(point,u,-.35,0,.52,.8+peak*.34,d*2,0x514c46);
+      // Break long retaining walls across the same grade changes.
+      const n=Math.ceil(d/3.75),length=2*d/n;
+      for(let i=0;i<n;i++)batch.solid(point,u,-.35,(i+.5)*length-d,.52,.8+peak*.34,length*.94,0x514c46);
       batch.solid(point,u,-.31,d*.83,.58,peak*1.29,.69,0x433831);
     }
   }
+  if(onGround)followGround(batch,start);
 }
 
-// Reuse the final rubble's triangles for the airborne stage. Each slab
-// starts near the original roof and rotates as a rigid body on its own
-// ballistic arc. Once settled there are no CPU writes or extra draw calls.
-function tumblingSlabs(geometry,chunks){
-  if(!chunks.length)return null;
-  const attr=geometry.attributes.position,array=attr.array;
-  const matrix=new T.Matrix4(),euler=new T.Euler(),v=new T.Vector3();
-  let last=-1;
-  for(const c of chunks)c.rest=array.slice(c.start,c.end);
-  geometry.boundingSphere.radius+=40;
-  attr.setUsage(T.DynamicDrawUsage);
-  return age=>{
-    if(last===age)return;
-    let dirty=false;
-    for(const c of chunks){
-      const t=age-(c.delay||0);
-      if(t>=c.duration&&last-(c.delay||0)>=c.duration)continue;
-      dirty=true;
-      if(t<0||t>=c.duration){array.set(c.rest,c.start);continue}
-      const remaining=1-t/c.duration;
-      const lift=c.above+t*(c.speed-4.905*t);
-      matrix.makeRotationFromEuler(euler.set(c.spin*remaining,c.bearing*remaining,4.12*remaining));
-      matrix.setPosition(c.x-c.dx*remaining,c.y+lift,c.z-c.dz*remaining);
-      for(let k=0;k<c.rest.length;k+=3){
-        v.set(c.rest[k]-c.x,c.rest[k+1]-c.y,c.rest[k+2]-c.z);
-        v.applyMatrix4(matrix).toArray(array,c.start+k);
-      }
-    }
-    last=age;
-    if(dirty)attr.needsUpdate=true;
-  };
-}
-
-// One transparent draw per impact for all affected lots. The simulation
-// clock drives both lingering plumes and the initial outward dust cloud.
-function smoke(hits,time){
-  const pos=[],motion=[],uv=[],index=[],timing=[];
-  let seed=floor(time*1903);
-  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
-  for(const {b,fall} of hits){
-    const car=b.kind==='car',size=car?2:min(11,(b.w+b.d)*.63);
-    const y=b.kind==='viaduct'?b.bottom:b.kind==='ship'?0:b.kind==='boathouse'||b.kind==='tower'?b.bottom:town.ground(b.x,b.z);
-    // Three separate fronts: impact, progressive floor failure and a
-    // heavier perimeter billow on landing. All use one particle draw.
-    const count=car?7:fall?Math.min(94,34+floor(fall.height*.22)):19;
-    for(let i=0;i<count;i++){
-      const k=pos.length/3,s=(i+.34*rand())/(car?7:19),r=.64+.69*rand();
-      let x=b.x+(rand()-.5)*b.w,z=b.z+(rand()-.5)*b.d;
-      let h=y+size*.28,delay=0,dust=i<4?1:0;
-      if(fall&&i>=19){
-        const a=i*2.39996,f=(i-19)/(count-19);
-        const w=b.w*cos(a),d=b.d*sin(a);
-        x+=w*b.dx-d*b.dz;z+=d*b.dx+w*b.dz;
-        const q=f<.68?f+.14:.9+.12*rand();
-        h+=max(0,fall.height*(.62-q*q))*(f<.68?.46:0.);
-        delay=fall.delay+fall.span*q;dust=1;
-      }
-      for(let j=0;j<4;j++){
-        pos.push(x,h,z);timing.push(delay);
-        motion.push(s,size,r,dust);
-        uv.push(j%2,j>>1);
-      }
-      index.push(k,k+1,k+2,k+1,k+3,k+2);
-    }
-  }
-  const geo=new T.BufferGeometry();
-  geo.setIndex(index);
-  geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));
-  geo.setAttribute('timing',new T.Float32BufferAttribute(timing,1));
-  geo.setAttribute('motion',new T.Float32BufferAttribute(motion,4));
-  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
-  geo.computeBoundingSphere();geo.boundingSphere.radius+=193;
+function smoke(hits,time,origin,wave){
+  const geo=urbanParticles(hits,time,origin,wave,town.ground);
   const mat=new T.ShaderMaterial({
     uniforms:{...town.uniforms,age:{value:0}},transparent:true,depthWrite:false,
-    vertexShader:town.common+`
-      uniform float age;
-      attribute vec4 motion;
-      attribute float timing;
-      varying vec2 q;
-      varying vec4 plume;
-      void main(){
-        float dust=motion.w;
-        float scale=motion.y;
-        float t=fract(age*.067+motion.x);
-        float phase=mix(t,min(1.,max(0.,age-timing)*.27),dust);
-        float fade=smoothstep(0.,.12,phase)*(1.-smoothstep(.54,1.,phase));
-        fade*=smoothstep(.0,.61,age)*(1.-smoothstep(26.,65.,age));
-        if(dust<.5&&t>age*.067)fade=0.;
-        float seed=motion.x*31.2+motion.z;
-        vec3 p=position;
-        p+=phase*vec3(-51.,39.+scale*6.,-16.)*motion.z*(1.-dust);
-        p.xz+=phase*scale*(.73+1.1*dust)*vec2(cos(seed),sin(seed));
-        p.y+=phase*scale*dust;
-        vec4 center=modelViewMatrix*vec4(p,1.);
-        center.xy+=(2.*uv-1.)*scale*motion.z*(.84+2.31*phase);
-        q=uv*2.-1.;
-        plume=vec4(seed,phase,dust,fade*(1.-smoothstep(5200.,7400.,-center.z)));
-        gl_Position=projectionMatrix*center;
-      }`,
-    fragmentShader:town.common+`
-      varying vec2 q;
-      varying vec4 plume;
-      void main(){
-        vec2 p=q*.17+vec2(plume.x,plume.y*.44);
-        float n=texture2D(earth,p).r;
-        float density=1.-smoothstep(.1,.87,dot(q,q)+.67*(n-.5));
-        float a=density*plume.w*mix(.47,.39,plume.z);
-        if(a<.008)discard;
-        vec3 smoke=mix(vec3(.032,.032,.035),vec3(.342,.278,.224),plume.z);
-        vec3 col=smoke*(.48+n+.26*q.y)*(ambient+.46*sunlight);
-        col+=vec3(.78,.18,.035)*(1.-smoothstep(.02,.27,plume.y))*(1.-plume.z);
-        gl_FragColor=vec4(col,a);
-        #include <colorspace_fragment>
-      }`
+    vertexShader:town.common+urbanVertex,fragmentShader:town.common+urbanFragment
   });
   const mesh=new T.Mesh(geo,mat);mesh.name='Rising smoke';mesh.renderOrder=3;
   return mesh;

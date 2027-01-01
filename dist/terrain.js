@@ -174,9 +174,9 @@ export function riverWater(x,z,h){
   const sample=k=>(data[k]*(1-u)+data[k+4]*u)*(1-v)+(data[k+4096]*(1-u)+data[k+4100]*u)*v;
   return sample(i)>111&&h<sample(i+3)-30.8;
 }
-export function damageTerrain(p,radius=43,time=0,store='bomb'){
-  if(!relief)return false;
-  return stampCrater(baseGround,p,radius,time,store);
+export function damageTerrain(p,radius=43,time=0,store='bomb',velocity){
+  if(!relief||!p||riverWater(p.x,p.z,ground(p.x,p.z)))return false;
+  return stampCrater(baseGround,p,radius,time,store,velocity);
 }
 
 function randomSequence(){
@@ -2373,7 +2373,7 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
       }
       const elapsed=time-(weather.startTime||0);
       seekCraters(elapsed);
-      tracks(camera,elapsed,weather,flight,effects?.ruts??false,sortie);
+      tracks(camera,elapsed,weather,flight,effects?.ruts??false,sortie,effects?.tracks??tier>=2);
       uniforms.variable.value=weather.variable||0;
       uniforms.night.value=weather.night||0;
       for(const k of ['sun','haze','sunlight','ambient','zenith','fog','base','cloud','storm','gold']){

@@ -3,7 +3,7 @@ import {track} from './analytics.js';
 
 const mile=1609.344,nm=1852,feet=3.28084,mph=3600/mile;
 const cameraViews=['chase','cockpit','wide'];
-const surfaces=new Set(['air','carrier','runway','pavement','grass','water']);
+const surfaces=new Set(['air','carrier','runway','pavement','road','grass','water']);
 const surface=value=>surfaces.has(value)?value:'terrain';
 const round=n=>Math.round(n*100)/100;
 const progressInterval=30;

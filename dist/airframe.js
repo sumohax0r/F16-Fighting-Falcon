@@ -3144,7 +3144,8 @@ export function createJet(compact=false) {
     liner(0,.177,-3.482,-2.182);
     for(const s of sides)liner(s*.348,.317,-1.515,.79);
   });
-  // Landing gear. Each unit swings as a rigid strut assembly.
+  // Gear folds about the airframe mounts. Compression, fork steering
+  // and tyre rotation below are independent of that retraction pose.
   // Wheels rotate about independent axles. The patterned sidewall and the
   // recessed, vented rim share a radial texture, with machined fasteners and
   // raised tread ribs casting real shadows across the carcass.
@@ -3431,9 +3432,23 @@ export function createJet(compact=false) {
     levels.push(ringLevels(skin,36,
       [2,Array.from({length:43},(_,i)=>i)],
       [3,[0,3,6,9,13,14,19,28,29,33,36,39,42]]));
-    let flat,lastAngle;
-    return (distance,stroke,burst)=>{
+    let flat,lastAngle,rolling=0;
+    const caster=pivot.z+3.12,straightZ=wheel.position.z;
+    if(!side)wheel.rotation.order='YXZ';
+    return (dt,velocity,loaded,stroke,burst,steering,retracting)=>{
       wheel.position.y=rest+stroke;
+      if(!side){
+        wheel.position.x=-caster*Math.sin(steering);
+        wheel.position.z=straightZ+caster*(Math.cos(steering)-1);
+        wheel.rotation.y=-steering;
+      }
+      // A freshly loaded tyre spins up instead of snapping to road
+      // speed. Keep the inertia of a lifted wheel throughout a bounce.
+      const drag=loaded?31:retracting?3.8:.43;
+      const target=loaded?velocity:0;
+      const change=target===rolling?0:(target-rolling)*-Math.expm1(-drag*dt);
+      const distance=target*dt-change/drag;
+      rolling+=change;
       const blown=side&&side===burst;
       const angle=wheel.rotation.x=(wheel.rotation.x-distance/(blown?.257:r))%TAU;
       if(!blown){if(skin.geometry===flat)skin.geometry=round;return}
@@ -3471,6 +3486,19 @@ export function createJet(compact=false) {
         fold.setXYZ(i,lerp(x,clip[0],gain*.84),lerp(y,clip[1],gain*.86),lerp(z,clip[2],gain*.969));
       }
       g.morphAttributes.position=[fold,stroke];
+      // Rotate just the fork and flexible hose around the chrome piston.
+      // Two static offsets encode the planar rotation. The bay braces
+      // and taxi lamps stay fixed without splitting the material batches.
+      if(!side&&mesh.material!==lights){
+        const radial=base.clone(),tangent=base.clone();
+        for(let i=0;i<base.count;i++){
+          const x=base.getX(i),y=base.getY(i),z=base.getZ(i);
+          const w=clamp((-y-1.31)/.09)*clamp((-z-2.67)/.34);
+          radial.setXYZ(i,x-w*x,y,z-w*(z+3.12));
+          tangent.setXYZ(i,x+w*(z+3.12),y,z-w*x);
+        }
+        g.morphAttributes.position.push(radial,tangent);
+      }
       mesh.updateMorphTargets();braceClips.push([mesh,side]);
     }
   }
@@ -3607,11 +3635,13 @@ export function createJet(compact=false) {
     inletLiner.visible=!view||eye.z< -2.95;
     return !view||eye.z>6.33;
   }
-  let clock=0,rollSpeed=0;
+  let clock=0;
   const ease=x=>clamp(x)**2*(3-2*clamp(x));
   const glance=(t,inward,hold,outward)=>ease(t/inward)-ease((t-inward-hold)/outward);
   function update(dt,{throttle=.6,burner=0,roll=0,pitch=0,yaw=0,gear=0,gearTarget=gear,brake=0,steer=0,
-    hook=false,hookExtension=hook?1:0,caughtWire,strut=0,gearFailure='',gearSide=0,time,speed=0,grounded=false,portrait=false,title=false,ias=speed*1.944,aoa=0}={},camera,height) {
+    hook=false,hookExtension=hook?1:0,caughtWire,strut=0,gearFailure='',gearSide=0,time,speed=0,grounded=false,
+    leftStrut=strut,rightStrut=strut,noseStrut=strut,leftLoaded=true,rightLoaded=true,noseLoaded=true,
+    slip=0,yawRate=0,skid=0,portrait=false,title=false,ias=speed*1.944,aoa=0}={},camera,height) {
     if(painted!==livery)repaint();
     const seeThroat=detailAt(camera,height);
     // Flight arms the hook on a stern approach. A camera change or a
@@ -3655,19 +3685,29 @@ export function createJet(compact=false) {
     // Open the doors first, then rotate the struts. The nose retracts
     // aft with a quarter turn, the main pair fold inwards and forwards.
     const t=ease((gear-.121)/.815);
-    rollSpeed=grounded?speed:rollSpeed*Math.exp(-dt*(gear<.99?3.8:.43));
     const burst=gearFailure==='tire'?gearSide:0;
-    const stroke=t*clamp(strut,0,.31),noseStroke=stroke+(burst?.056*t:0);
-    for(let i=0;i<axles.length;i++)axles[i](dt*rollSpeed,i?stroke:noseStroke,burst);
+    const left=t*clamp(leftStrut,0,.31),right=t*clamp(rightStrut,0,.31);
+    const noseStroke=t*(clamp(noseStrut,0,.31)+(burst?.056:0));
+    // Resolve the motion of each axle along its tyre. Drifting sideways
+    // does not spin the tyres. The outer wheel covers more ground in a turn.
+    const steering=steer*t,rolling=speed*Math.cos(slip),braking=1-.58*brake*skid;
+    const noseSpeed=rolling*Math.cos(steering)+(speed*Math.sin(slip)+3.006*yawRate)*Math.sin(steering);
+    axles[0](dt,noseSpeed,grounded&&noseLoaded,noseStroke,burst,steering,gear<.99);
+    axles[1](dt,(rolling+1.177*yawRate)*braking,grounded&&leftLoaded,left,burst,0,gear<.99);
+    axles[2](dt,(rolling-1.177*yawRate)*braking,grounded&&rightLoaded,right,burst,0,gear<.99);
     const doorFraction=ease(gear*3.87);
     bays.visible=gear>.061;
     const foldBrace=1-ease((t-.09)/.854);
     for(const [mesh,side] of braceClips){
       mesh.morphTargetInfluences[0]=foldBrace;
-      mesh.morphTargetInfluences[1]=(side?stroke:noseStroke)/.366;
+      mesh.morphTargetInfluences[1]=(side<0?left:side>0?right:noseStroke)/.366;
+      if(!side&&mesh.morphTargetInfluences.length>2){
+        mesh.morphTargetInfluences[2]=1-Math.cos(steering);
+        mesh.morphTargetInfluences[3]=-Math.sin(steering);
+      }
     }
     noseGear.visible=gear>.052;
-    noseGear.rotation.set((t-1)*1.82,-steer*t-(1-ease(t*1.58))*PI/2,0,'XYZ');
+    noseGear.rotation.set((t-1)*1.82,-(1-ease(t*1.58))*PI/2,0,'XYZ');
     noseDoor.visible=gear>.015;noseDoor.rotation.z=(doorFraction-1)*1.435;
     for(const [s,unit,door] of gears) {
       const travel=1-ease((gear-.125-.009*s)/.82);

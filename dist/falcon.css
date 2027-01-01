@@ -475,7 +475,7 @@ body:has(#telemetry:not([hidden])) #flightKit{top:calc(max(17px,2.6vh) + 185px)}
 /* Community controls share the title utilities and their dividers. */
 #menu .community{display:flex;align-items:center;pointer-events:auto;position:relative}
 #menu #releaseMenu{
-  font:500 clamp(12px,.97vw,18px)/1 Mono,monospace;color:#edf1f4;text-shadow:0 1px 5px #000;
+  font:500 clamp(12px,.97vw,18px)/1 Mono,monospace;color:#edf1f4;text-shadow:none;
   white-space:nowrap;padding:0 1em;border-left:1px solid #fff5;
 }
 #menu #releaseMenu{
@@ -492,8 +492,9 @@ body:has(#telemetry:not([hidden])) #flightKit{top:calc(max(17px,2.6vh) + 185px)}
 #menu #releaseHistory{
   position:absolute;z-index:8;display:flex;flex-direction:column;overflow:hidden;
   width:min(clamp(440px,34vw,680px),calc(100vw - 24px));max-height:min(74vh,calc(var(--room-below,70vh) - env(safe-area-inset-bottom,0px)));
-  background:linear-gradient(118deg,#112639fa,#07121ffb 78%);border-top:2px solid var(--accent);
-  box-shadow:0 14px 42px #0007,0 0 0 1px #e3f5ff26;pointer-events:auto;
+  background:linear-gradient(118deg,#112639fa,#07121ffb 78%);
+  border:1px solid #e3f5ff30;border-top:2px solid var(--accent);border-radius:5px;
+  box-shadow:0 8px 24px #0004;pointer-events:auto;
   text-align:left;text-transform:none;letter-spacing:normal;white-space:normal;font:500 clamp(15px,1vw,21px)/1.42 Barlow,Arial,sans-serif;
 }
 #menu header:has(#releaseHistory:not([hidden])){z-index:9}
@@ -529,7 +530,7 @@ body:has(#telemetry:not([hidden])) #flightKit{top:calc(max(17px,2.6vh) + 185px)}
   font:600 clamp(15px,1.24vw,24px)/1 Cond,sans-serif;letter-spacing:.06em;text-transform:uppercase;
 }
 #menu #github{display:grid;place-items:center;width:clamp(44px,4vw,66px);height:44px;color:inherit;touch-action:manipulation}
-#menu #github svg{width:clamp(20px,1.65vw,30px);filter:drop-shadow(0 2px 4px #0009)}
+#menu #github svg{width:clamp(20px,1.65vw,30px);filter:none}
 #menu .community :is(button,a):is(:hover,:focus-visible){color:var(--accent);background:rgb(var(--slate)/.48)}
 #menu .community :is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 #menu #inspect:before{content:'';position:absolute;left:0;height:49%;border-left:1px solid #fff7}

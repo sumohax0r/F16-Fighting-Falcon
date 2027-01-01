@@ -1,3 +1,4 @@
+import {seekCraters} from './craters.js';
 import {mainViewMask} from './view-culling.js';
 import {profiles,sceneryRange} from './fidelity.js';
 import {graphicsEffects} from './render-options.js';
@@ -227,6 +228,7 @@ export async function makeGraphics(canvas,settings){
     camera.position.y=max(floor,camera.position.y);
     camera.up.copy(Y);camera.lookAt(aim);camera.rotateX(.039);camera.fov=56;
     camera.updateProjectionMatrix();camera.updateMatrixWorld();
+    return aim;
   }
   jet.group.traverse(o=>{if(o.isMesh && !o.material.transparent){o.castShadow=true;o.receiveShadow=true}});
   const maps=fronts.map(environment);
@@ -343,6 +345,7 @@ export async function makeGraphics(canvas,settings){
     if(owner!==f){owner=f;lastView=-1;camera.userData.shudder=0}
     const groundWeather=w;
     w=observerWeather(w,m.rescue?.pos.y??f.alt);
+    if(input.seek)seekCraters(f.time+(f.crashed?f.crashTime||0:0));
     if(wreck&&(!f.crashed||wreck!==f||input.seek)){crash.reset();wreck=null}
     if(f.crashed)view=2;
     camera.userData.motionBlur=effects.motionBlur;
@@ -365,6 +368,7 @@ export async function makeGraphics(canvas,settings){
     jet.group.quaternion.copy(f.rot).multiply(q.setFromAxisAngle(X,f.aoa)).multiply(q.setFromAxisAngle(Y,f.grounded?0:-.03*f.yaw));
     jet.update(dt,f,camera,canvas.height);
     const wreckTime=release(f,m.rescue);
+    let focus=f.pos;
     damage(f,dt,!!input.seek,wreckTime<0);
     if(m.rescue){
       if(wreckTime>=0){
@@ -374,11 +378,11 @@ export async function makeGraphics(canvas,settings){
         }
         crash.update(wreckTime,dt,f,jet);
       }
-    }else if(f.crashed)crashCamera(f,dt);
+    }else if(f.crashed)focus=crashCamera(f,dt);
     rescueRig(m.rescue,camera,dt,m.networkFrame,m.playerId,w,f);
     if(input.missionFilm||!follow&&!m.rescue&&!cockpit&&(f.crashed||view>=3)){
       if(input.missionFilm==='impact')clearEye(camera.position);
-      else protectCamera(camera,f.pos,ground);
+      else protectCamera(camera,focus,ground);
       camera.updateMatrixWorld();
     }
     shock(jet.group,f,w,camera);
@@ -391,7 +395,7 @@ export async function makeGraphics(canvas,settings){
     deckShip.visible=camera.position.distanceToSquared(deckShip.position)<(m.battle||settings.quality?42000:25000)**2;
     baseDamage(m,f,camera);
     // Water, weather and ground traffic keep moving after the jet is lost.
-    const sceneTime=f.time+(m.rescue?f.crashTime:0);
+    const sceneTime=f.time+(m.rescue||f.crashed?f.crashTime||0:0);
     deckShip.userData.updateDamage(sceneTime);
     if(deckShip.visible)deckShip.userData.updateSurface(sceneTime,groundWeather,tier,f,effects);
     station(sceneTime,camera,groundWeather);
@@ -419,7 +423,7 @@ export async function makeGraphics(canvas,settings){
     atmosphere.exposure(localLight.exposure);
     atmosphere.effects(m,sceneTime,follow?input.weaponCamera:null);
     camera.userData.focusDistance=(input.replay||input.missionFilm)&&!cockpit?
-      camera.position.distanceTo(input.missionFilm==='impact'&&m.blast||f.pos):0;
+      camera.position.distanceTo(input.missionFilm==='impact'&&m.blast||focus):0;
     sunlight(groundWeather,flash,f);key(w,flash,f,exposure,localLight,tier,effects);
     if(inspection&&!coverLight)coverLight=environment(w);
     planeScene.environment=inspection?coverLight:maps[w.deckStorm&&w.storm<.32?0:profile];

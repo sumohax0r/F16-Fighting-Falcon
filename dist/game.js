@@ -3,7 +3,8 @@ import {frameCadence,flightRates} from './instrumentation.js';
 import {preparing} from './assets.js';
 import {Flight,clamp,damp,DEG,FT,towHoldSeconds} from './flight.js';
 import {makeGraphics} from './visuals.js';
-import {ground,resetTerrain} from './terrain.js';
+import {ground,resetTerrain,riverWater} from './terrain.js';
+import {aircraftImpact} from './pressure.js';
 import {resetWorld} from './worldDamage.js';
 import {buzzCity} from './skyline.js';
 import {resetScenery} from './settlements.js';
@@ -73,12 +74,12 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     finishCombat(m,result);
     flights.end(reason);
   }
-  const play=(name,index,side)=>{
+  const play=(name,index,side,detail)=>{
     // The receiver handles hostile tracking and launch continuously. Do
     // not layer the generic three-beep caution over those same events.
     if(name==='alert'&&m?.sandbox&&(m.incoming||m.threat>=.32))return;
     if(name==='alert'&&m?.storyFlight&&missileTarget(m,f))return;
-    if(!impactAudio.capture(name,index,side))sound.play(name,index,side);
+    if(!impactAudio.capture(name,index,side))sound.play(name,index,side,detail);
   };
   const toast=(text,seconds=2,stores)=>{
     const notice=$('notice');
@@ -410,7 +411,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     $('flight').classList.toggle('online',!!net);
     $('notice').textContent='';
     graphics.resize(sizing.scale);
-    f=new Flight(net?net.spawn():id?missions[id].start:locations[settings.location||0].start,ground,play);
+    f=new Flight(net?net.spawn():id?missions[id].start:locations[settings.location||0].start,ground,play,riverWater);
     m=sortie(id,net?{}:id?{...settings,storyFlags}:settings);m.weather=net?0:settings.weather;
     if(!net&&m.sandbox)sound.prepareRadio(0);
     if(net)Object.assign(m,{online:true,sandbox:true,enemies:true,air:true,heard:true,playerId:net.id});
@@ -502,6 +503,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     }else if(!autopilot)watch.after(f,m,dt);
     impactAudio.update(f,m);
     if(f.crashed){
+      aircraftImpact(f,m);
       f.crashTime+=dt;
       if(m.tankers)serviceStep(f,m,dt,u,play,toast,net);
       f.impact=.175*Math.exp(-5*f.crashTime);

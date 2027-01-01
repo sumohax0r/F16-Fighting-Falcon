@@ -7,7 +7,7 @@ h1{width:96%;margin-bottom:5vh}
 h1 span{font:700 italic min(1.58vw,2.69vh,31px)/1.2 Chakra,sans-serif;letter-spacing:.28em}
 #menu:before{background:linear-gradient(90deg,#010d17ee,#03111e94 24%,transparent 45%),linear-gradient(0deg,#020e1cdc,transparent 28%,transparent 76%,#07172c59)}
 .utility{gap:0}
-.utility button,.utility button:hover{background:none;backdrop-filter:none;border:0;border-radius:0;position:relative;filter:drop-shadow(0 2px 4px #0009);width:clamp(43px,4vw,66px);height:40px}
+.utility button,.utility button:hover{background:none;backdrop-filter:none;border:0;border-radius:0;position:relative;filter:none;width:clamp(43px,4vw,66px);height:40px}
 .utility button+button:before{content:'';position:absolute;height:49%;left:0;border-left:1px solid #fff7}
 .homeActions{width:100%;gap:.4vh;grid-template-columns:minmax(0,1fr)}
 .homeActions button{white-space:nowrap}

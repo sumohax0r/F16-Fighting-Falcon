@@ -82,7 +82,7 @@ export function sweepJet(f,targets=providers){
     // Only expand the detailed probes for categories near the flight path.
     // The fifth argument lets a provider collect candidates for this
     // sweep. The following station tests always finish synchronously.
-    if(!(provider.query(start,f.pos,9,true,true)<=1))continue;
+    if(!(provider.query(start,f.pos,9,true,true,f)<=1))continue;
     if(!prepared){
       final.setFromAxisAngle(xAxis,f.aoa).premultiply(f.rot);
       for(const s of stations){
@@ -95,7 +95,9 @@ export function sweepJet(f,targets=providers){
     }
     for(const s of stations){
       if(f.losses>=s.loss||s.wheel&&Math.max(startGear,f.gear)<.01)continue;
-      const t=provider.query(s.a,s.b,s.r,true);
+      // Street providers use the jet's gear state to distinguish a
+      // rollable road from a gear-up impact on the same triangle.
+      const t=provider.query(s.a,s.b,s.r,true,false,f);
       if(t>=0&&t<=1&&t<best){best=t;hit=provider}
       if(best===0)break;
     }

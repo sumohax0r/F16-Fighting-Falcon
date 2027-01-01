@@ -2,6 +2,7 @@
 // T hands the sight back to the practice contacts. A released round stays
 // on its own flight path when the pilot changes modes or switches cameras.
 import {removeContact} from './duel-pair.js';
+import {burstMotion} from './burst-motion.js';
 import {position,clamp} from './flight.js';
 import {catalog,activeWeaponLabel,weaponCapacity,weaponChoices,weaponRail,weaponSide,missileSpec,spreadRocket,damageScale} from './payload.js';
 import {spendWeapon} from './reload.js';
@@ -136,7 +137,7 @@ function advance(f,m,dt,ground,toast){
     if(wall){b.pos.copy(wall);b.object=wall.kind;hit=true}
     // intercept clips b.pos. Testing the second contact against that
     // shortened segment also handles two silhouettes crossing each other.
-    let jet;
+    let jet,motion;
     if(m.wingman){
       for(const foe of m.foes)if(intercept(start,b.pos,foe.pos,9))jet=foe;
     }else if(m.foe&&intercept(start,b.pos,m.foe.pos,9))jet=m.foe;
@@ -148,12 +149,14 @@ function advance(f,m,dt,ground,toast){
       if(base&&m.site.disabled)toast(surface==='ship'?'Carrier hit':'Hangar hit');
       else toast(surface==='ship'?'Ship disabled':'Radar disabled');
     }else if(jet){
-      b.object='air';m.kills++;removeContact(m,jet,f.time);
+      b.object='air';motion=burstMotion(jet.rot??m.rotation,jet.speed);
+      m.kills++;removeContact(m,jet,f.time);
       damageReporter(m)?.('air');
       hit=true;toast('Jet down');
     }
     if(hit){
       const impact=registerImpact(f,m,b,ground,toast);
+      if(motion)impact.motion=motion;
       weaponResolved(m,b,true,impact.kind||'terrain');
     }else if(b.age>(b.kind==='bomb'?165:missileSpec(b.store).life)){
       weaponResolved(m,b,false,'none');

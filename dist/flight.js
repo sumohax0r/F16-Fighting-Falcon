@@ -16,8 +16,18 @@ function onShuttle(f){
   return abs(f.heading)<.25&&catapults.some(c=>abs(f.pos.x-carrier.x-c.x)<1&&abs(f.pos.z-carrier.z-c.z)<2);
 }
 export const baseY=airport.y;
+// Replay and live contact must agree even when a low, level jet hits a
+// solid object at speed instead of sliding along the ground.
+export function crashCue(f){
+  if(f?.surface==='water')return 'splash';
+  if(!f||f.surface==='air'||f.speed>=115||abs(f.climb)>=16||abs(f.bank)>=1.08)return 'impact';
+  if(f.speed>46&&/collision|structure|bridge|power lines/i.test(f.failure)&&!/flight deck/i.test(f.failure))return 'impact';
+  return 'scrape';
+}
 export {gearY};
-import {fieldSurface,infield as atAirfield,runwayNumber} from './field.js';
+import {fieldSurface,runwayNumber} from './field.js';
+import {support,steerOnGround,ride,unload,rollContact,rubWing} from './ground-ride.js';
+import {roadContact} from './road-contact.js';
 import './outpost.js';
 import './settlements.js';
 import './carrier-solids.js';
@@ -55,22 +65,32 @@ function fracturePlan(seed){
 }
 export const lossNames=['Left tank separated','Right tank separated','Right wingtip lost','Left outer wing lost','Vertical tail lost','Right wing lost','Left wing lost'];
 export class Flight{
-  constructor(start,ground,play){
+  constructor(start,ground,play,riverWater){
     this.pos=position(...start.pos);
     this.rot=new T.Quaternion().setFromEuler(new T.Euler((start.pitch||0)*RAD,-(start.hdg||0)*RAD,0,'YXZ'));
     this.forward=position();this.up=position();this.right=position();
-    this.ground=ground;
+    this.ground=ground;this.riverWater=riverWater;
+    this.contactPatch={};this.groundAngles=new T.Euler(0,0,0,'YXZ');
+    unload(this);
+    this.scrape=this.scrapeSide=this.leftWear=this.rightWear=0;
     this.play=play;
     this.speed=start.speed;this.lever=this.throttle=start.throttle;
     this.grounded=!!start.grounded;this.gear=this.gearTarget=start.gear||0;
     this.time=0;this.boomAge=Infinity; this.distance=0; this.maxG=1;this.maxMach=0; this.maxAlt=0;
     this.g=1; this.aoa=0;this.yaw=this.roll=this.pitch=this.burner=this.brake=this.stall=this.climb=0;
-    this.inertia=0;this.storeDrag=0;this.dry=false;this.response=1;
+    this.inertia=this.controlMass=0;this.storeDrag=0;this.dry=false;this.response=1;
     this.turnLoad=0;this.pull=0;this.strain=0;this.gDose=0;this.greyout=0;this.overG=0;this.vapor=0;this.impact=0;this.touch=0;this.steer=0;this.roughness=0;this.crashTime=0;
     this.strike=0;this.strikeRoll=0;
     this.strut=0;this.gearFailure='';this.gearSide=0;
     this.heave=0;this.heaveSpeed=0;this.rebound=false;this.settling=false;
     this.surface=this.grounded?(onDeck(this.pos.x,this.pos.z)?'carrier':fieldSurface(this.pos.x,this.pos.z)):'air';
+    if(this.grounded){
+      this.leftLoaded=this.rightLoaded=this.noseLoaded=true;
+      if(this.surface!=='carrier'){
+        const {x,z}=this.pos;
+        this.surface=support(this,x,z,this.ground(x,z),false).type;
+      }
+    }
     this.arrest=0;this.catapult=0;this.hook=false;this.hookExtension=0;this.caughtWire=null;
     this.deckHold=this.arrested=this.catReady=this.catAligned=false;
     this.deckDeparture=false;this.towHold=0;this.tow=null;
@@ -95,7 +115,9 @@ export class Flight{
     this.heading=atan2(this.forward.x,-this.forward.z);
     const {x,y,z}=this.pos;
     this.alt=y;
-    this.agl=max(0,y-(onDeck(x,z)?carrier.y:max(0,this.ground(x,z)))-gearY);
+    let floor=onDeck(x,z)?carrier.y:this.ground(x,z);
+    if(y-max(0,floor)<220&&!onDeck(x,z))floor=roadContact(x,z,floor,y-gearY)??floor;
+    this.agl=max(0,y-max(0,floor)-gearY);
     const air=atmosphereAt(max(0,y));
     this.mach=this.speed/air.sound;
     this.pressure=air.pressure;
@@ -180,41 +202,6 @@ export class Flight{
         if(this.breakup>1.35){this.failure='Airframe breakup after sustained overspeed.';this.surface='air';this.crashed=true;this.play('impact')}
       }
     }
-  }
-  // Resolve suspension travel independently of forward speed. Damping
-  // absorbs a soft flare. A firm contact can unload both wheels and
-  // launch the aircraft into a short ballistic hop before the next stroke.
-  suspension(dt){
-    if(!this.settling)return;
-    let y=this.heave,v=this.heaveSpeed;
-    const grass=this.landingSurface==='grass';
-    const hops=this.rebound;
-    const n=Math.ceil(dt*480),h=dt/n;
-    const omega=(grass?18:22)/sqrt(1+this.inertia);
-    const damping=this.landingSurface==='carrier'?.64:(grass||this.gearFailure) ? .58 : .34;
-    for(let i=0;i<n;i++){
-      if(this.rebound){
-        // Residual lift unloads the wheels. Holding back extends the hop.
-        v-=h*(9.81-clamp(this.ias/173)*clamp(.3+.45*this.pitch,0,.69)*9.81);
-        y+=h*v;
-        if(y<=0){
-          y=0;this.rebound=false;
-          this.touch=clamp(-v*.22);
-          if(v<-.75)this.play('touchdown',-v);
-        }
-      }else{
-        v-=h*(omega*omega*y+2*damping*omega*v);
-        y+=h*v;
-        if(y>0){
-          if(v>.57){this.rebound=true;y=0}
-          else{this.settling=false;v=y=0;break}
-        }
-      }
-    }
-    this.heave=y;this.heaveSpeed=v;this.strut=clamp(-y,0,.31);
-    this.grounded=!this.rebound;
-    this.climb=v;
-    if(this.rebound!==hops)this.surface=this.rebound?'air':this.landingSurface;
   }
   toggleGear(){
     if(this.grounded||this.settling)return;
@@ -358,6 +345,7 @@ export class Flight{
     // A wheel rolling into thin air loses support, not its momentum.
     // Preserve suspension velocity if the last contact was a bounce.
     this.climb=this.settling?this.heaveSpeed:0;
+    unload(this);
     this.grounded=this.settling=this.rebound=this.hook=this.deckHold=false;
     this.arrested=this.catReady=this.catAligned=this.deckParked=false;this.caughtWire=null;
     this.launchHold=this.launchNeutral=0;
@@ -403,6 +391,7 @@ export class Flight{
     this.envelope(dt);
     if(this.failure)return;
     this.touch=max(0,this.touch-dt*1.7);
+    this.scrape=max(0,this.scrape-dt*5);
     if(this.hook||this.hookExtension)
       this.hookExtension=clamp(this.hookExtension+(this.hook?dt/.6:-dt/.9));
     beginSweep(this);
@@ -425,15 +414,12 @@ export class Flight{
     }else if(assist){
       roll=clamp((roll*1.19-bank)*1.52,-1,1);
     }else if(!roll && abs(bank)<.065) roll=-bank*.76;
-    // Loaded wings take slightly longer to reverse roll. Keep the
-    // original response during taxi, approach and recovery.
     const inertia=this.grounded||level?0:(1-this.gear)*(.33+.67*this.turnLoad);
-    // Stores farther from the centre of mass resist changes of attitude
-    // more than straight-line acceleration. Blend through weapon release
-    // and jettison. Within 4% of reference trim use the existing small
-    // corrections to control authority, then transition to loaded tuning.
-    const excess=this.inertia*ease((abs(this.inertia)-.04)/.1);
-    this.response=damp(this.response,1/(1+.72*excess+.72*max(0,excess)),7,dt);
+    // Blend toward the new moment after firing a weapon or dropping
+    // tanks. Rate and available acceleration both depend on gross load.
+    const moment=this.controlMass*(1-.56*this.gear);
+    const handling=clamp(1/(1+1.23*moment),.6,1.42);
+    this.response=damp(this.response,handling,4.2,dt);
     const response=this.grounded?1:this.response;
     this.roll=damp(this.roll,roll,(7.4-1.8*inertia)*response,dt);
     this.pitch=damp(this.pitch,pitch,(6-1.55*inertia)*response,dt);
@@ -466,9 +452,9 @@ export class Flight{
     // stored angular momentum, then lift and roll response wash out.
     const demand=this.grounded?0:clamp((this.pitch-.78)/.2)*(1-this.gear);
     this.pull=damp(this.pull,demand,demand>this.pull?2.6:2,dt);
-    const low=clamp((145+this.pull*65-this.ias)/54);
-    this.stall=damp(this.stall,this.grounded?0:low,low>this.stall?2.3:1.4,dt);
-    const authority=(1-.18*this.strike)*(1-.89*this.stall)/(1+this.inertia-excess)*response*clamp(1-(this.alt-16200)/7000,.09,1)*(this.losses>=4?.41:1);
+    const low=clamp((145*sqrt(1+(.62-.49*this.gear)*this.inertia)+this.pull*65-this.ias)/54);
+    this.stall=damp(this.stall,this.grounded||this.settling?0:low,low>this.stall?2.3:1.4,dt);
+    const authority=(1-.18*this.strike)*(1-.89*this.stall)*response*clamp(1-(this.alt-16200)/7000,.09,1)*(this.losses>=4?.41:1);
     const condensation=clamp((this.g-2.33+storm*.82)/5.65)*clamp(this.density*1.6)*(.86+.14*storm);
     const pulse=.91+.055*sin(t*11.52)+.055*cos(19.9*t+.51*sin(9*t));
     this.vapor=damp(this.vapor,condensation*pulse,condensation>this.vapor?11.5:6.3,dt);
@@ -492,15 +478,20 @@ export class Flight{
     // again here would square the falloff and make the throttle indication lie.
     const thrust=(.96*this.engine+16.9*this.throttle**1.48+13.9*this.burner)*(.456+.544*density);
     const waveDrag=max(0,this.mach-1.76)**2*68;
+    const induced=turnDrag*.61*this.inertia;
     const soft=this.grounded&&this.surface==='grass';
     const flat=this.gearFailure==='tire';
     const wheelDrag=this.grounded?(flat?4.7+8.4*this.brake:soft?2.95+min(3.9,v*.05)+6.6*this.brake:1.26+11*this.brake)*(1-.19*storm):0;
     this.roughness=damp(this.roughness,flat&&this.grounded?clamp(v/54)*.87:soft?clamp(v/35)**.7:0,soft?8:5,dt);
     // At taxi speeds the normal airborne speed floor and stall drag would
     // inject or erase momentum as soon as the wheels lose the deck.
-    const gravity=this.deckDeparture?0:9.81*this.forward.y;
-    const resistance=this.deckDeparture?drag*ease(this.ias/85):drag;
-    this.speed=clamp(v+dt*((thrust-resistance-waveDrag-wheelDrag)/(1+this.inertia)-gravity-4.1*this.brake),this.grounded||this.deckDeparture?0:35,790);
+    const gravity=this.deckDeparture?0:9.81*(this.grounded?sin(this.groundPitch):this.forward.y);
+    const resistance=this.deckDeparture?drag*ease(this.ias/85):drag+induced;
+    this.speed=clamp(v+dt*((thrust-resistance-waveDrag-wheelDrag)/(1+this.inertia)-gravity-4.1*this.brake),this.grounded||this.settling||this.deckDeparture?0:35,790);
+    // The crew may start service at walking speed. Check alignment
+    // again at the actual stopping point before enabling a launch.
+    if(deck&&this.deckParked&&!this.speed&&!this.arrested&&!this.catAligned&&onShuttle(this))
+      this.catAligned=true;
     if(this.arrest){
       this.speed=max(0,v-dt*this.arrest);
       if(!this.speed){
@@ -511,22 +502,14 @@ export class Flight{
     }else if(this.catapult)this.speed=v+dt*this.catapult;
     const previousZ=this.pos.z,falling=this.deckDeparture;
     if(this.grounded||this.settling){
-      // Kinematic nosewheel at walking speeds, grip-limited as speed rises.
-      // No wheel travel means no yaw, even with full rudder and stick.
-      const turn=clamp(this.yaw+.74*(input.roll||0),-1,1);
-      const wheelAngle=.47*turn/(1+.012*v*v);
-      this.steer=damp(this.steer,wheelAngle,9,dt);
-      const grip=(this.rebound?0:flat?.55:soft?.68:1)*(1-.24*storm);
-      const steering=grip*(clamp(Math.tan(this.steer)*v/3.52,-.52,.52)+
-        (flat?this.gearSide*.055*clamp(v/50):0));
-      const nose=clamp((v-53)/31)*(this.catapult?1:this.arrest?0:clamp(this.pitch))*.155;
-      const heading=this.catapult||this.arrest?damp(this.heading,0,4,dt):this.heading+steering*dt;
-      this.rot.setFromEuler(new T.Euler(damp(e,nose,4,dt),-heading,flat?-.0475*this.gearSide:0,'YXZ'));
+      const rotation=steerOnGround(this,dt,input,storm);
       this.g=damp(this.g,1,6,dt);
       this.aoa=0;
-      if(!flat&&!this.arrest&&!this.settling&&e>.045 && this.ias>(this.catapult?160:139)){
+      if(!flat&&!this.arrest&&!this.settling&&rotation>.045&&e-this.groundPitch>.045&&
+          this.ias>(this.catapult?160:139+max(0,this.inertia)*31)){
         this.grounded=false;this.surface='air';this.pos.y+=.35;
         this.catapult=0;this.hook=false;
+        unload(this);
       }
     }else{
       this.steer=damp(this.steer,0,9,dt);
@@ -563,20 +546,26 @@ export class Flight{
     if(!falling){
       this.forward.set(0,0,-1).applyQuaternion(this.rot);
       const ds=this.speed*dt;
-      this.pos.addScaledVector(this.forward,ds);
+      if(this.grounded||this.settling){
+        const track=-this.groundAngles.y+this.slip;
+        this.pos.x+=sin(track)*ds;
+        this.pos.z-=cos(track)*ds;
+      }else this.pos.addScaledVector(this.forward,ds);
       this.distance+=ds;
       this.climb=this.grounded?0:this.forward.y*this.speed;
     }
     // At peak height a zoom climb becomes ballistic. Gravity pitches the nose over
     // even if the aircraft ran out of energy nearly vertically.
-    if(!this.grounded&&!falling&&this.speed<47&&this.forward.y>.05){
+    if(!this.grounded&&!this.settling&&!falling&&this.speed<47&&this.forward.y>.05){
       this.rot.multiply(q.setFromAxisAngle(X,-dt*.52));
     }
     const {x,z}=this.pos,aboard=onDeck(x,z),h=aboard?carrier.y:this.ground(x,z);
     if(!aboard&&(deck&&this.grounded||this.settling&&this.landingSurface==='carrier'))this.leaveDeck();
-    if(this.grounded||this.settling){
-      this.suspension(dt);
-      this.pos.y=max(0,h)+gearY+this.heave-(flat?.056:0);
+    const rolling=this.grounded||this.settling;
+    const patch=rolling||this.pos.y-max(0,h)<220?support(this,x,z,h,aboard):null;
+    if(rolling){
+      this.bank=-this.groundAngles.z;this.elevation=this.groundAngles.x;this.heading=-this.groundAngles.y;
+      if(patch.type!=='water')ride(this,patch,dt);
     }
     const priorMach=this.mach,below=priorMach<1;
     this.sync();
@@ -607,59 +596,65 @@ export class Flight{
     this.maxAlt=max(this.maxAlt,this.alt);this.maxMach=max(this.maxMach,this.mach);this.maxG=max(this.maxG,this.g);
     const obstacle=sweepJet(this);
     if(this.agl>75&&!obstacle)return;
-    const infield=aboard||atAirfield(x,z);
-    const floor=aboard?'carrier':h<=0?'water':infield?fieldSurface(x,z):'rock';
+    const floor=patch?.type??'rock';
     if(obstacle){
       if(this.surface==='field')this.surface=floor;
-    }else if(this.rebound){
-      // The next tire contact is handled by suspension(), not the
-      // fuselage collision path, while still checking airport obstacles.
-      if(!infield||floor==='water')this.failure='Bounced beyond the airfield.';
-    }else if(this.grounded){
-      this.surface=floor;
-      if(floor==='water')this.failure='Water impact.';
-      else if(!infield)this.failure='The wheels struck rough terrain beyond the airfield.';
-      else if(floor==='grass'&&this.speed>103)this.failure='The landing gear collapsed on rough ground.';
+    }else if(rolling){
+      if(floor==='water'){this.surface=floor;this.failure='Water impact.'}
+      else if(floor==='grass'&&this.speed>112){
+        this.gearFailure='strut';this.play('collapse');
+        this.failure='The landing gear collapsed on rough ground.';
+      }
     }else{
-      // Check extremities against the slope as well as the centre. The
-      // landing gear is not an invisible pair of skis when retracted.
-      let strike=false,deckStrike=aboard&&this.pos.y<carrier.y+1;
-      if(this.agl<26 && (h>0||abs(z-carrier.z)<carrier.halfLength+8)){
+      let strike=false,wing=0,deckStrike=aboard&&this.pos.y<carrier.y+1;
+      if(this.agl<26&&(h>0||abs(z-carrier.z)<carrier.halfLength+8)){
         for(const [axis,r] of probes){
-          const dir=this[axis];
-          // A trailing probe can still be over the lip as the jet falls
-          // away. Keep the hull solid on approach and on re-entry.
-          if((!this.deckDeparture||aboard)&&this.pos.y+dir.y*r-.16<=carrier.y&&onDeck(x+dir.x*r,z+dir.z*r)){deckStrike=true;break}
-          if(this.pos.y+dir.y*r-.16<=this.ground(x+dir.x*r,z+dir.z*r)){strike=true;break}
+          const dir=this[axis],px=x+dir.x*r,pz=z+dir.z*r,py=this.pos.y+dir.y*r-.16;
+          const edge=(!this.deckDeparture||aboard)&&py<=carrier.y&&onDeck(px,pz);
+          if(!edge&&py>this.ground(px,pz))continue;
+          if(axis==='right'&&this.gear>=.96&&this.agl<.85&&abs(this.bank-patch.bank)<.58){
+            wing=Math.sign(r);continue;
+          }
+          if(edge)deckStrike=true;
+          else strike=true;
+          break;
         }
       }
-      if(!strike&&!deckStrike&&this.pos.y>max(0,h)+(1.16+.76*this.gear))return;
+      if(!strike&&!deckStrike&&!wing&&this.pos.y>max(0,patch.y)+(1.16+.76*this.gear))return;
       this.surface=floor;
+      // Resolve the sink normal to the surface. A rising slope can be a
+      // hard landing even when the vertical speed indicator reads zero.
+      const sink=max(0,(this.speed*cos(this.elevation)*patch.slope-this.climb)/hypot(1,patch.slope));
+      const lean=abs(this.bank-patch.bank),grass=floor==='grass';
       if(deckStrike){this.surface='carrier';this.failure='Collision with the flight deck.'}
       else if(floor==='water')this.failure='Water impact.';
-      else if(!infield)this.failure='Terrain impact.';
       else if(this.gear<.96)this.failure='The landing gear was up.';
-      else if(abs(this.bank)>.24||strike)this.failure='A wingtip or the nose struck the ground.';
-      else if(this.climb<-(floor==='grass'?7.5:10.5)||this.speed>(floor==='grass'?104:132)){
+      else if(strike||lean>.58||abs(this.elevation-patch.pitch)>.29||abs(patch.pitch)>.23||abs(patch.bank)>.29||patch.step>.52)
+        this.failure='Airframe struck steep terrain.';
+      else if(sink>(grass?8.2:10.5)||this.speed>(grass?112:132)){
         this.gearFailure='strut';this.play('collapse');
         this.failure='Landing gear collapsed. Reduce speed and flare before touchdown.';
       }else{
         this.deckDeparture=false;
-        this.grounded=true; this.touch=clamp(.26-this.climb*.116); this.landSpeed=this.speed; this.landRate=max(0,-this.climb);
-        this.settling=this.landRate>.01;this.heave=0;this.heaveSpeed=-this.landRate;
-        if(this.landRate>(floor==='grass'?5.3:6.8)||this.speed>(floor==='grass'?97:119)){
+        this.grounded=true;this.touch=clamp(.26+sink*.116);this.landSpeed=this.speed;this.landRate=sink;
+        this.settling=sink>.01;this.heave=0;this.heaveSpeed=-sink;
+        this.lastFloor=patch.y;this.floorRate=patch.slope*this.speed;
+        this.groundPitch=patch.pitch;this.groundBank=patch.bank;
+        if(sink>(grass?5.9:6.8)||this.speed>(grass?100:119)){
           this.gearFailure='tire';this.gearSide=this.bank>0?1:-1;
           this.play('blowout');this.queue.push((this.gearSide>0?'Right':'Left')+' tire burst  ·  Brake and steer');
         }
         this.landingSurface=floor;
-        // A deck contact may retain a deployed hook. It must never
-        // create one for a bow landing or a pass outside the lane.
         this.hook=aboard&&this.hook&&!this.gearFailure&&this.forward.z<-.95;
         this.landingRunway=runwayNumber(x,z,this.forward);
-        this.pos.y=h+gearY;
-        this.rot.setFromEuler(new T.Euler(0,-this.heading,0,'YXZ'));
-        this.climb=this.aoa=0;
-        this.play('touchdown',this.landRate);this.sync();
+        // Carry the flare and bank through first contact. Settle the
+        // nosewheel under its own load instead of snapping level.
+        this.elevation=patch.pitch+clamp(this.elevation+this.aoa-patch.pitch,0,.13);
+        this.rot.setFromEuler(this.groundAngles.set(this.elevation,-this.heading,-this.bank,'YXZ'));
+        this.climb=this.floorRate;this.aoa=0;
+        if(wing)rubWing(this,wing,dt,0);
+        rollContact(this,patch,dt);
+        this.play('touchdown',sink,this);this.sync();
       }
     }
     if(this.hook&&!this.arrest&&this.grounded&&!this.failure){
@@ -668,7 +663,7 @@ export class Flight{
     }
     if(this.failure){
       this.crashed=true;
-      this.play(this.surface==='water'?'splash':this.speed<115&&abs(this.climb)<16?'scrape':'impact');
+      this.play(crashCue(this));
     }
   }
 }

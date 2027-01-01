@@ -1,104 +1,148 @@
 import * as T from './three.module.js';
 import {position,clamp} from './flight.js';
 import {wingPanels} from './panels.js';
+import {releasePart,movePart} from './damage-release.js';
+import {damageFlash} from './damage-flash.js';
+import {damageStreaks} from './damage-streaks.js';
+import {damagePlume} from './damage-plume.js';
 
-// Disconnected airframe sections keep their release velocity. Bluff-body drag
-// pulls them back into the slipstream as their inertia carries them outward.
+// The burst starts on the remaining side of each break. The detached
+// section has its own centre of mass, usually well outboard of the joint.
+const joints=[
+  [-2.158,-.29,.13],[2.158,-.29,.13],
+  [3.74,.10,1.61],[-2.82,.12,1.37],[0,.73,4.92],
+  [1.39,.16,1.04],[-1.39,.16,1.04]
+];
+function sequence(seed){
+  return ()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+}
+
 export function damageModel(scene,jet){
-  const panels=wingPanels(scene,jet);
-  const debris=[];
-  const max=160,locations=new Float32Array(max*3),colors=new Float32Array(max*3);
-  const geom=new T.BufferGeometry();
-  geom.setAttribute('position',new T.BufferAttribute(locations,3).setUsage(T.DynamicDrawUsage));
-  geom.setAttribute('color',new T.BufferAttribute(colors,3).setUsage(T.DynamicDrawUsage));
-  const sparks=new T.Points(geom,new T.PointsMaterial({size:.079,vertexColors:true,transparent:true,blending:T.AdditiveBlending,depthWrite:false}));
-  sparks.visible=false;sparks.frustumCulled=false;scene.add(sparks);
-  const particles=Array.from({length:max},()=>({pos:position(),vel:position(),age:3}));
-  let count=0,prev=-1,start=0,live=0;
-  function scatter(piece,origin){
+  const panels=wingPanels(scene,jet),debris=[];
+  const effects=new T.Group();
+  effects.name='Airframe damage';scene.add(effects);
+  const flash=damageFlash(effects),sparks=damageStreaks(effects),plume=damagePlume(effects);
+  const point=position(),velocity=position(),normal=position(),birth=position();
+  let count=0,clock=-1,seed,damage=0,strike=0,vent=null;
+
+  function anchor(site){
+    const [x,y,z]=site;
+    point.set(x,y,z).applyQuaternion(jet.group.quaternion).add(jet.group.position);
+    normal.set(Math.sign(x),y<0?-1.5:.81,.27).normalize().applyQuaternion(jet.group.quaternion);
+  }
+  function rupture(site,power,id,duration){
+    anchor(site);
+    const random=sequence(seed^Math.imul(id+1,0x513a17));
+    flash.burst(point,velocity,normal,power,random);
+    sparks.burst(point,velocity,normal,power,random);
+    if(duration)vent={site,last:point.clone(),start:clock,next:clock,duration,random};
+  }
+  function hitSite(f,power){
+    // Replays before strikeRoll can still identify the impacted wing from
+    // the odd/even slots in the original fracture mask.
+    const side=Math.sign(f.strikeRoll)||(f.skinMask&42?1:f.skinMask&21?-1:seed&1?1:-1);
+    const innerLost=count>(side>0?5:6);
+    const span=innerLost?1.18:Math.min(3.38-power*2.1,count>=4?2.62:3.38);
+    return [side*span,.15,1.23+power*.73];
+  }
+  function trail(f,now,step,severity){
+    const burning=severity>=.48;
+    if(!vent){
+      // Resume a sustained fire after seeking without replaying the strike.
+      if(!burning||!step)return;
+      const site=count>=4?joints[count-1]:hitSite(f,severity);
+      anchor(site);
+      vent={site,last:point.clone(),start:now-1,next:now,duration:0,random:sequence(seed^count)};
+    }
+    const v=vent;
+    if(!burning&&now-v.start>v.duration){vent=null;return}
+    anchor(v.site);
+    // Use the actual motion of the wound, including the slow departure
+    // from the seat rails. Space emissions in flight time across each frame.
+    if(step>0&&v.next<now)velocity.subVectors(point,v.last).multiplyScalar(1/step);
+    v.next=Math.max(v.next,now-.18);
+    for(;v.next<=now;v.next+=1/75){
+      const age=now-v.next;
+      birth.lerpVectors(point,v.last,step?age/step:0);
+      const ignite=clamp((v.next-v.start-.075)*6);
+      const heat=burning?ignite*(.52+.48*clamp((severity-.48)*2.6)):0;
+      plume.emit(birth,velocity,normal,heat,v.random,age);
+    }
+    v.last.copy(point);
+  }
+  function scatter(piece,f,airborne){
     const group=jet.parts[piece];
     if(!group)return;
-    // Follow the same seeded spin and sparks on a replay. Bare pylons
-    // can shed hot fragments but cannot shed a second copy of a tank.
-    let state=(origin.skinSeed|0)^Math.imul(piece+1,0x513a17);
-    const random=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
+    // Empty racks still throw sparks. Never duplicate a jettisoned tank.
     const bare=piece<2&&!group.visible;
-    const obj=bare?new T.Object3D():group.clone(true);
-    group.getWorldPosition(obj.position);group.getWorldQuaternion(obj.quaternion);
-    const v=origin.forward.clone().multiplyScalar(origin.speed);
-    if(origin.crashed&&origin.surface!=='air'){
-      v.multiplyScalar(.095+random()*.085);
-      v.y=6+random()*15;
+    if(!bare){
+      const obj=group.clone(true);
+      group.getWorldPosition(obj.position);group.getWorldQuaternion(obj.quaternion);
+      obj.traverse(o=>{if(o.isSprite)o.visible=false});
+      scene.add(obj);
+      debris.push(releasePart(obj,piece,f,sequence(seed^Math.imul(piece+1,0x37a91))));
     }
-    const side=piece===4?0:Math.sign(group.position.x)||1;
-    v.addScaledVector(origin.right,side*(piece<2?2.4:9)).addScaledVector(origin.up,piece<2?-3:piece===4?7:2);
-    const spin=position(random()-.5,random()-.5,random()-.5).normalize();
     group.visible=false;
-    if(bare)obj.position.addScaledVector(origin.up,.411);
-    else{
-      scene.add(obj);debris.push({obj,v,spin,t:0,drag:piece<2?.00022:.00056});
+    if(airborne){
+      const tank=piece<2&&!bare&&(!f.loadout||f.loadout.extra);
+      const power=piece<2?.25:piece<4?.41:.65;
+      rupture(joints[piece],power,piece,tank?.48:piece>=2?.74:0);
     }
-    for(let j=0;j<40;j++){
-      const spark=particles[start++%max];
-      spark.pos.copy(obj.position);spark.vel.copy(v).multiplyScalar(.93+random()*.067);
-      spark.vel.addScaledVector(origin.up,random()*19-9).addScaledVector(origin.right,random()*17-8);
-      spark.age=0;
-    }
-    live=Math.min(max,live+40);
   }
   function reset(){
-    count=start=live=0;
+    count=0;vent=null;
     for(const part of jet.parts)part.visible=true;
     for(const d of debris)scene.remove(d.obj);
-    debris.length=0;particles.forEach(p=>p.age=3);sparks.visible=false;
+    debris.length=0;
+    flash.reset();sparks.reset();plume.reset();
   }
   return (f,dt,snap=false,abandoned=false)=>{
-    const lost=!abandoned&&f.crashed&&f.surface!=='water'&&(f.speed>=145||Math.abs(f.climb)>23)?7:f.losses;
-    const restore=snap||prev>f.time||lost<count||prev<0;
+    // After ejection the flight clock stops but the released jet continues
+    // moving. The crash renderer takes over the explosion once it breaks up.
+    const now=f.time+(f.crashTime||0);
+    const wreck=f.crashed&&!abandoned;
+    const breakup=wreck&&f.surface!=='water'&&(f.surface==='air'||f.speed>=145||Math.abs(f.climb)>23);
+    const lost=breakup?jet.parts.length:f.losses||0;
+    const restore=snap||clock>now||lost<count||clock<0||seed!==f.skinSeed;
+    const step=now-clock,delta=(f.damage||0)-damage,hit=(f.strike||0)-strike;
+    clock=now;seed=f.skinSeed;damage=f.damage||0;strike=f.strike||0;
     if(restore)reset();
     panels(f,dt,restore);
-    prev=f.time;
-    if(lost===0)return;
     if(restore){
       while(count<lost)jet.parts[count++].visible=false;
       return;
     }
-    if(count<lost)jet.group.updateMatrixWorld(true);
-    while(count<lost)scatter(count++,f);
-    for(let i=debris.length-1;i>=0;i--){
-      const d=debris[i];d.t+=dt;
-      d.v.y-=dt*9.81;
-      d.v.multiplyScalar(1-clamp(d.drag*d.v.length()*dt));
-      d.obj.position.addScaledVector(d.v,dt);
-      if(d.drag)d.obj.rotateOnAxis(d.spin,(d.drag>.0003?6.3:2.8)*dt);
-      const floor=Math.max(0,f.ground(d.obj.position.x,d.obj.position.z))+.29;
-      if(d.obj.position.y<floor){
-        d.v.x*=.76;d.v.z*=.76;d.v.y=Math.abs(d.v.y)*.26;
-        d.obj.position.y=floor;
-        if(d.v.lengthSq()<1.21)d.drag=0;
+    if(step>0){
+      flash.step(step);sparks.step(step);plume.step(step);
+      for(let i=debris.length-1;i>=0;i--){
+        const d=debris[i];
+        const expired=d.t+step>=6;
+        if(!expired)movePart(d,f,step);
+        if(expired||d.obj.position.distanceToSquared(f.pos)>290000){
+          scene.remove(d.obj);debris.splice(i,1);
+        }
       }
-      if(d.t>6 || d.obj.position.distanceToSquared(f.pos)>290000){scene.remove(d.obj);debris.splice(i,1)}
     }
-    if(!live)return;
-    // The newest embers occupy the tail of the ring. Once the first
-    // cold one is reached all older slots are cold too.
-    const decay=Math.exp(-dt*.44);
-    let n=0;
-    for(;n<live;n++){
-      const p=particles[(start-1-n)%max];
-      p.age+=dt;
-      if(p.age>=1/1.12)break;
-      p.vel.multiplyScalar(decay);p.vel.y-=dt*9.81;
-      p.pos.addScaledVector(p.vel,dt);
-      p.pos.toArray(locations,n*3);
-      const fire=clamp(1-p.age*1.12);
-      const hot=fire*fire,white=hot*hot;
-      colors[n*3]=fire*2;colors[n*3+1]=hot*.75+white*.32;colors[n*3+2]=white*.41;
+    const airborne=!wreck&&!f.grounded&&jet.group.visible;
+    // A scrape or general fatigue can change damage without a weapon hit.
+    const legacy=f.strike==null&&!f.scrapeSide&&!f.scrape;
+    const legacyHit=legacy&&lost===count&&delta>.11;
+    const impact=legacyHit?delta:Math.max(0,hit);
+    const separating=lost>count;
+    // Abrasion on both tips can total 48% damage. Only combat strikes
+    // and a broken wing expose enough fuel to sustain a fire.
+    const severity=lost>=4?Math.max(.5,damage):legacy?damage:strike;
+    if(!airborne)vent=null;
+    if(!separating&&(!airborne||(!impact&&!vent&&severity<.48)))return;
+    velocity.copy(f.forward).multiplyScalar(f.speed);
+    if(separating)jet.group.updateMatrixWorld(true);
+    while(count<lost)scatter(count++,f,airborne);
+    if(!airborne)return;
+    if(impact){
+      const power=clamp(.25+impact*.97);
+      rupture(hitSite(f,power),power,17+Math.round(strike*1000),.24+power*.83);
     }
-    live=n;
-    geom.setDrawRange(0,n);sparks.visible=n>0;
-    if(n)for(const attr of [geom.attributes.position,geom.attributes.color]){
-      attr.clearUpdateRanges();attr.addUpdateRange(0,n*3);attr.needsUpdate=true;
-    }
+    if(impact||separating)sparks.step(0);
+    trail(f,now,step,severity);
   };
 }

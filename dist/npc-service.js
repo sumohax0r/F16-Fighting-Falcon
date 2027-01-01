@@ -176,7 +176,7 @@ function outboundBudget(a,target){
 
 // Returns true while this controller owns motion. The caller suppresses
 // locks and launches, and handles loss after a fuel-starved glide.
-export function stepNpcService(a,dt,ground,target){
+export function stepNpcService(a,dt,ground,target,surface=ground){
   const p=a.pos,x=p.x??p[0],y=p.y??p[1],z=p.z??p[2];
   a.servicePhase??='';a.fuel??=coreFuel;a.gear??=0;
   a.engagementTime??=0;a.engagementDistance??=0;a.serviceReason??='';
@@ -224,7 +224,9 @@ export function stepNpcService(a,dt,ground,target){
     a.speed=max(75,a.speed-10*dt);a.burner=0;
     const nx=x+sin(h)*a.speed*dt,nz=z-cos(h)*a.speed*dt,ny=y-a.speed*dt*.14;
     pose(a,nx,ny,nz,h,-.14,dt);
-    if(ny<=ground(nx,nz)+gearY)a.servicePhase='lost';
+    // The navigation floor can include a broad clearance over cities.
+    // Glide all the way to the physical surface, including sea level.
+    if(ny<=max(0,surface(nx,nz))+gearY)a.servicePhase='lost';
   }else if(takingOff)launch(a,a.sortie,z,dt);
   else if(a.servicePhase==='rejoin')rejoin(a,x,y,z,ground,target,dt);
   else inbound(a,a.sortie,ground,y,dt);

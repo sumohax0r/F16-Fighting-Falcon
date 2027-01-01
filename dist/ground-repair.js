@@ -1,7 +1,7 @@
 // A stop is local to this airframe. Neither the flight snapshot nor the
 // loadout needs to serialize repair bookkeeping.
 const jobs=new WeakMap();
-const wear=['damage','strike','strikeRoll','skinWear','brakeWear','strain','overG','buffet','breakup'];
+const wear=['damage','leftWear','rightWear','strike','strikeRoll','skinWear','brakeWear','strain','overG','buffet','breakup'];
 
 // Structural damage and missile damage overlap. Count that damage only
 // once, but show a maintenance deficit for torn skin or a blown tire too.

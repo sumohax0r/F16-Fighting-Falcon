@@ -4,6 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSound,receiverCue,missileTarget} from '../dist/sound.js';
 import {NOVA_SOUND} from '../dist/nova.js';
+import {pressure} from '../dist/pressure.js';
+import {createImpactAudio} from '../dist/impact-audio.js';
 import {actor} from '../dist/story-tools.js';
 import {flightRadio} from '../dist/flight-radio.js';
 import {playMissionFilm} from '../dist/mission-film.js';
@@ -338,6 +340,83 @@ test('intermittent restarts follow the relight window and stop when dry',async t
   assert.equal(played.filter(p=>p.file==='ignition.mp3').length,1);
 });
 
+test('rolling speed and surface control the two main tire chirps independently of sink rate',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  function wheels(time,jet){
+    const before=nodes.length;
+    context.currentTime=time;
+    sound.play('touchdown',2,jet);
+    return nodes.slice(before).filter(n=>n.buffer&&!n.loop);
+  }
+  const jet={speed:78,landingSurface:'road',bank:.12};
+  const right=wheels(0,jet);
+  assert.equal(right.length,2);
+  assert.ok(right[0].to.to.pan.value>0&&right[1].to.to.pan.value<0);
+  assert.ok(right[0].startTime<right[1].startTime);
+  assert.notEqual(right[0].playbackRate.value,right[1].playbackRate.value);
+  const samples=right[0].buffer.getChannelData(0);
+  assert.equal(Math.abs(samples[0]),0);
+  assert.equal(Math.abs(samples.at(-1)),0);
+  assert.ok(samples.every(x=>Math.abs(x)<=1)&&rms(samples)>.1);
+  const again=wheels(.38,jet);
+  assert.ok(again[0].to.gain.value<.15*right[0].to.gain.value);
+  const left=wheels(4,{speed:33,bank:-.1,landingSurface:'carrier'});
+  assert.ok(left[0].to.to.pan.value<0&&left[0].to.gain.value<right[0].to.gain.value);
+  assert.equal(left[0].buffer,right[0].buffer);
+  assert.equal(wheels(8,{...jet,landingSurface:'grass'}).length,0);
+  assert.equal(wheels(12,{...jet,speed:0}).length,0);
+  assert.equal(wheels(16).length,2,'older mission replays include sink rate only');
+});
+
+test('drift and wing scrape follow contact, reuse their sources and fade on lift-off or pause',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  const first=nodes.length;
+  const loops=()=>nodes.slice(first).filter(n=>n.loop&&n.stopTime===undefined);
+  const frame=state=>{
+    context.currentTime+=.05;
+    sound.update(.05,{grounded:true,surface:'road',speed:60,engine:1,skid:.8,...state});
+  };
+  frame({speed:0});frame({grounded:false});frame({skid:0});
+  assert.equal(loops().length,0);
+  frame({});
+  const [tire]=loops(),rubber=tire.to.to.gain;
+  const level=rubber.targets.at(-1)[0];
+  frame({brake:1,skid:1});
+  assert.ok(rubber.targets.at(-1)[0]>level);
+  frame({skid:1,brake:1,surface:'grass'});
+  assert.ok(tire.to.Q.targets.at(-1)[0]<2&&rubber.targets.at(-1)[0]<level);
+  for(let i=0;i<14;i++)frame({scrape:.8,bank:-.22});
+  const [same,wing]=loops();
+  assert.equal(same,tire);
+  assert.ok(wing.to.to.to.pan.value<0);
+  assert.equal(loops().length,2);
+  frame({grounded:false});
+  for(const band of [tire,wing]){
+    const [gain,when,lag]=band.to.to.gain.targets.at(-1);
+    assert.ok(gain===0&&lag>.01&&band.stopTime>when+5*lag);
+  }
+  frame({});
+  const [next]=loops();
+  frame({paused:true});
+  assert.ok(next.stopTime>context.currentTime);
+});
+
+test('rough-ground rumble tracks distance travelled and stops when the wheels unload',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  const tread=nodes.find(n=>n.loop&&n.offset===1.77).to.to.gain;
+  function frame(roughness,distance,overrides={}){
+    context.currentTime+=.05;
+    sound.update(.05,{grounded:true,speed:45,distance,roughness,...overrides});
+    return tread.targets.at(-1)[0];
+  }
+  const pavement=frame(0,100), turf=frame(.8,100);
+  assert.ok(turf>pavement);
+  assert.equal(frame(.8,100),turf);
+  assert.notEqual(frame(.8,102),turf);
+  assert.equal(frame(.8,104,{grounded:false}),0);
+  assert.equal(frame(.8,104,{speed:0}),0);
+});
+
 test('gear failure has its own metal rupture and delays the fuel blast',async t=>{
   const {sound,nodes,context,played}=await graph(t);
   function touch(hardness){
@@ -465,6 +544,85 @@ test('NOVA keeps a single pressure crack, distant bass and a finite tail on both
   assert.ok(distant.level>close.level*.5&&distant.level<close.level*.65);
   const standard=shot(17,'blastWave',16000,2.4);
   assert.ok(standard.tail<3.5&&standard.level<distant.level*.4);
+});
+
+test('simultaneous camera impacts share one blast and a later hit plays again',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  const first=nodes.length;
+  const starts=()=>nodes.slice(first).filter(n=>n.startTime!==undefined).length;
+  sound.play('cameraImpact',.9);
+  const single=starts();
+  assert.ok(single>0);
+  for(let i=1;i<50;i++)sound.play('cameraImpact',.9);
+  assert.equal(starts(),single);
+  context.currentTime+=.1;
+  sound.play('cameraImpact',.9);
+  assert.ok(starts()>single&&starts()<=single+3,'a salvo adds only a short attack');
+  const salvo=starts();
+  context.currentTime+=1;
+  sound.play('cameraImpact',.9);
+  assert.equal(starts(),salvo+single);
+});
+
+test('the camera and arriving wave share debris while the aircraft turns',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  const f={time:0,pos:new Vector3(340,100,0),right:new Vector3(1,0,0),grounded:true};
+  const pos=new Vector3(0,100,0);
+  const watch={phase:'impact',impactPoint:pos,impactAge:0};
+  const audio=createImpactAudio(watch,sound.play);
+  function strike(kind,turn){
+    const m={impacts:[{kind,pos,time:f.time,scale:.8}]};
+    const first=nodes.length;
+    pressure(f,m,sound.play);
+    audio.update(f,m);
+    const shots=from=>nodes.slice(from).filter(n=>n.buffer&&!n.loop);
+    const [,left,right]=shots(first);
+    assert.ok(left.buffer===right.buffer&&left.startTime<right.startTime);
+    watch.phase='idle';
+    audio.update(f,m);
+    m.impacts.length=0;
+    f.right.x=turn;
+    context.currentTime=++f.time;
+    const next=nodes.length;
+    pressure(f,m,sound.play);
+    const [front,pieces]=shots(next);
+    assert.equal(Math.sign(front.to.to.to.to.pan.value),-turn);
+    assert.equal(pieces.buffer,left.buffer);
+    context.currentTime=++f.time;
+    watch.phase='impact';
+    return pieces.buffer;
+  }
+  const rubble=strike('house',-1),metal=strike('air',1);
+  assert.notEqual(rubble,metal);
+});
+
+test('zero and NaN blast scales are silent at the camera and on arrival',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  for(const scale of [0,NaN]){
+    for(const args of [['cameraImpact',scale],['blastWave',100,scale]]){
+      context.currentTime+=1;
+      const first=nodes.length;
+      sound.play(...args);
+      assert.ok(!nodes.slice(first).some(n=>n.startTime!==undefined),args.join(' '));
+    }
+  }
+});
+
+test('seat release fades every delayed part of a land or water crash',async t=>{
+  const {sound,nodes,context}=await graph(t);
+  for(const event of ['impact','splash']){
+    const first=nodes.length;
+    sound.play(event);
+    const shots=nodes.slice(first).filter(n=>n.startTime!==undefined);
+    assert.ok(shots.some(n=>n.startTime>context.currentTime+.16));
+    sound.play('seatRelease');
+    for(const source of shots){
+      let bus=source;
+      while(bus&&!bus.gain?.targets.some(([level,,fade])=>level===0&&fade>.05))bus=bus.to;
+      assert.ok(bus,event+' has a source outside the fading wreck');
+    }
+    context.currentTime+=4;
+  }
 });
 
 test('rescue effects play after the aircraft bus is muted, with finite one-shot envelopes',async t=>{

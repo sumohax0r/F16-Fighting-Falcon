@@ -41,7 +41,7 @@ function fly(shore=620,sea=190){
       const alt=[680,1210,shore,sea][m.index];
       const path=clamp((alt-f.alt)*.001,-.12,.14);
       const pitch=(path-f.elevation-.05*f.pitch)+.007*f.bank*f.bank;
-      input={roll:bank/1.19,pitch:clamp(pitch*4,-1,1),throttle:f.ias<276?1:f.ias>284?-1:0};
+      input={roll:bank/1.19,pitch:clamp(pitch*4,-1,1),throttle:f.ias<266?1:f.ias>274?-1:0};
     }
     f.step(1/120,input);f.step(1/120,input);
     assert.equal(crossingImpact(f,1/60),null);

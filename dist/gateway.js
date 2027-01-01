@@ -146,13 +146,17 @@ function motorway({zone,ground,poles,stamp}){
       const strip=(layer,col,a,b,h=0,k=h,kind=0)=>layer.face(col,
         [last.point(a,h),last.point(b,k),point(b,k),point(a,h)],kind,abs(a-b),last.distance,distance);
       const nose=i===2||i===step-1,median=i>=2&&i<=step-1;
+      const middleStart=g.cursor;
       strip(g,median?0x736f65:asphalt,-1.36,1.36);
+      g.markRoad(middleStart);
       for(const side of sides){
         // Each half has two lanes with its own painted shoulders. Adjacent
         // surfaces share vertices along the verge and centre reservation.
         const merge=abs(middle-120)>158&&abs(middle-120)<223;
+        const lane=g.cursor;
         strip(g,asphalt,side*1.36,side*11.46,0,0,merge?6.44:6);
         strip(g,merge?asphalt:0x656766,side*11.46,side*12.5);
+        g.markRoad(lane);
         const skirt=(P,side)=>{
           const a=P(side*12.5);a[1]=open?a[1]-1.22:ground(a[0],a[2])-.37;return a;
         };
@@ -168,7 +172,9 @@ function motorway({zone,ground,poles,stamp}){
       if(open)strip(g,0x464b50,-12.5,12.5,-1.22);
       if(last.open!==undefined&&last.open!==open){
         const end=s=>{const a=last.point(s);a[1]=ground(a[0],a[2])-.25;return a};
+        const plate=g.cursor;
         g.face(stone,[last.point(-12.5),last.point(12.5),end(12.5),end(-12.5)]);
+        g.markRoad(plate,false);
         const into=open?1:-1;
         for(const u of [-11.6,-7.7,-3.85,0,3.85,7.7,11.6]){
           const bearing=frame(...last.point(u));
@@ -236,7 +242,9 @@ function motorway({zone,ground,poles,stamp}){
       if(previous){
         const {inner,outer,start}=previous,tip=outside===lip;
         const span=abs(inside[0]-outside[0]);
+        const lane=g.cursor;
         g.face(asphalt,tip?[inner,outer,lip]:[inner,outer,outside,inside],span<5?5.4:5,span,start,d);
+        g.markRoad(lane);
         const toe=([x,,z])=>[x,ground(x,z)-.12,z];
         g.face(0x756f61,[outer,outside,toe(outside),toe(outer)]);
         if(inside!==lip)g.face(0x756f61,[inner,inside,toe(inside),toe(inner)]);

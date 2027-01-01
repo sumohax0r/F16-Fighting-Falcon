@@ -78,7 +78,7 @@ test('Paper Cargo · missile strike, airborne intercept and low road pass using 
 });
 
 test('Paper Cargo · late arrival costs the charts but the book survives',t=>{
-  const {f,m,s,health,impact}=fly({approach:232});
+  const {f,m,s,health,impact}=fly({approach:245});
   assert.match(impact,/Impact in 0:08/);
   assert.deepEqual([...health],['Book truck HP 2/3']);
   assert.ok(m.done,f.failure);

@@ -305,10 +305,18 @@ export function tick(f,m,dt,play,toast,ground){
   const station=alongCrosswind(f.pos.x,f.pos.z);
   const carrierFinal=f.pos.z>carrier.z-1100&&f.pos.z<carrier.z+3300&&Math.abs(f.pos.x-carrier.x)<carrier.halfWidth*2&&
     f.forward.z<-.96&&f.alt>=carrier.y+gearY;
-  const landing=carrierFinal||f.pos.z>-1900 && f.pos.z<6000 && Math.abs(f.pos.x-2000)<90 ||
+  // Gear down on a stable off-field final. Do not silence alerts for a
+  // cliff, water approach, a steep dive, or an obstacle across the path.
+  const offField=!id&&f.gear>.95&&f.gearTarget&&f.speed<108&&f.agl<140&&
+    f.climb>=-6&&f.climb<=1&&Math.abs(f.bank)<.2&&[0,1.3,2.7].every(t=>{
+      const x=f.pos.x+t*f.speed*f.forward.x,z=f.pos.z+t*f.speed*f.forward.z;
+      const h=ground(x,z);
+      return h>0&&!f.riverWater?.(x,z,h)&&h<f.alt+1.5&&h>f.alt-f.agl-9;
+    });
+  const landing=offField||carrierFinal||f.pos.z>-1900 && f.pos.z<6000 && Math.abs(f.pos.x-2000)<90 ||
     Math.abs(acrossCrosswind(f.pos.x,f.pos.z))<90&&station> -4000&&station<crosswind.clearLength;
   let warn='';
-  if(!f.grounded){
+  if(!f.grounded&&!f.settling){
     const gorge=id===5||id===8||id===18||id===25||id===37||id===0&&f.agl<700&&inPass(f.pos);
     const range=f.speed*3.7;
     const conflict=gorge?passHazard(f,ground):f.pos.y+range*f.forward.y-

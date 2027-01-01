@@ -246,11 +246,11 @@
 #flight.online #taskText{margin-top:2px;background:linear-gradient(90deg,#04111edb,#04111e70);
   padding:.38em .55em;font:600 clamp(13px,1vw,19px)/1.15 Cond,sans-serif}
 #flight.online #progress{margin:0;height:2px}
-#population{display:flex;align-items:center;gap:1em;margin-right:.85em;color:#dce5ed;
-  font:600 clamp(13px,1.05vw,21px)/1.15 Cond,sans-serif;letter-spacing:.065em;
-  white-space:nowrap;text-transform:uppercase;text-shadow:0 1px 4px #041420}
+#population{display:flex;align-items:center;gap:1em;margin:0;padding-inline:1.1em;color:#e2eef9;
+  font:600 clamp(12px,.85vw,18px)/1.15 Cond,sans-serif;letter-spacing:.055em;
+  white-space:nowrap;text-transform:uppercase;text-shadow:none}
 #population span:first-child:before{content:"";display:inline-block;width:.48em;height:.48em;border-radius:50%;
-  margin:0 .49em .1em 0;background:#7ff8b1;box-shadow:0 0 7px #79ffbf99}
+  margin:0 .57em .1em 0;background:#7ff8b1;box-shadow:0 0 0 3px #78fabc20}
 #population b{color:white;font-variant-numeric:tabular-nums}
 #population[hidden]{display:none}
 @media(max-width:1024px),(max-height:560px){

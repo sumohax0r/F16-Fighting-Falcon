@@ -13,7 +13,8 @@ const original=globalThis.fetch;
 globalThis.fetch=async url=>new Response(await readFile(url));
 try{await createTerrain(new Scene()).ready}finally{globalThis.fetch=original}
 
-function fly(flags={},fire=true,light=true){
+function fly(flags={},{fire=true,light=true,lateIntercept=false}={}){
+  const speed=lateIntercept?315:330;
   const quiet=()=>{},s={actors:[],flags},m=prepareOperation({id:39,difficulty:1,storyFlight:s});
   const f=new Flight(mission.spec.start,ground,quiet);
   attach(f,m,{});
@@ -38,9 +39,14 @@ function fly(flags={},fire=true,light=true){
       const delta=extend?0:orbit?turn-1.57+clamp((f.pos.distanceTo(p)-3400)/1500,-1,1):turn;
       input={roll:clamp(delta*1.7+(orbit?.58:0),-1,1),yaw:clamp(delta,-.4,.4),
         pitch:clamp((clamp(((orbit||extend?1450:550)-f.alt)*.001,-.15,.15)-f.elevation)*4,-1,1),
-        throttle:f.ias<325?1:f.ias>335?-1:0,burner:f.ias<295};
+        throttle:f.ias<speed-5?1:f.ias>speed+5?-1:0,burner:f.ias<speed-35};
     }
-    m.action=m.ready&&fire;
+    // Fly the same late intercept with and without the rescue crew.
+    // Wait for the last three seconds of the headland countdown
+    // so the launcher gets its round away during our missile flight.
+    const gun=s.guns.at(-1);
+    const wait=lateIntercept&&s.focus===gun&&gun.delay>3&&!s.rounds.length&&!s.hits&&!s.spent;
+    m.action=m.ready&&fire&&!wait;
     f.step(1/60,input,true);
     tickStoryFlight(f,m,1/60,quiet,log,ground);
     if(s.beat)beats.add(s.beat);
@@ -50,7 +56,7 @@ function fly(flags={},fire=true,light=true){
 }
 
 test('Eighty-Six Names · physical steering through Lume Strait',()=>{
-  const {f,m,s,beats}=fly();
+  const {f,m,s,beats}=fly({},{lateIntercept:true});
   assert.ok(m.done,f.failure||'Incomplete at '+f.time);
   assert.deepEqual([...beats],[1,2]);
   assert.ok(f.time>300&&f.time<600);
@@ -65,9 +71,11 @@ test('Eighty-Six Names · physical steering through Lume Strait',()=>{
 });
 
 test('Lume rescue intercepts a round even after its launcher is gone',()=>{
-  const {f,m,s}=fly({boat:'people'});
+  const {f,m,s,notices}=fly({boat:'people'},{lateIntercept:true});
   assert.ok(m.done,f.failure);
   assert.ok(s.spent&&s.clean);
+  const kill=notices.findIndex(msg=>msg.includes('Headland gun destroyed'));
+  assert.ok(kill>=0&&notices.findIndex(msg=>msg.includes('crew intercepted'))>kill);
   assert.equal(s.hits,0);
   assert.equal(s.flags.c14,true);
   assert.match(s.reward,/June’s crew.*Kite.*7\.5 seconds/);
@@ -84,13 +92,13 @@ test('The survey permits an early second release and the ferry stays in navigabl
 });
 
 test('Withholding fire costs the crossing',()=>{
-  const {f,s}=fly({},false);
+  const {f,s}=fly({},{fire:false});
   assert.ok(s.hits>0&&f.damage>0);
   assert.ok(f.failure);
 });
 
 test('Shooting alone cannot open the closed gate',()=>{
-  const {f,s,m}=fly({},true,false);
+  const {f,s,m}=fly({},{light:false});
   assert.match(f.failure,/struck the south gate/);
   assert.match(f.failure,/4 seconds inside 2\.4 NM/);
   assert.equal(s.gates[0].open,0);

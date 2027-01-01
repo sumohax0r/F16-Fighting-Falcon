@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.1.10 · Alpha
+
+- Try emergency landings on grass and clear city streets. Independent suspension, tire squeal and skids make each surface feel different.
+- Heavy fuel and weapon loads slow turns and acceleration. Feel the jet get more agile as you burn fuel or drop stores.
+- A wingtip scrape can leave sparks and damage on one wing. Harder crashes scatter wreckage and can carve trenches in solo play.
+- Blasts can undermine nearby buildings. Watch walls fall toward the crater and steer clear of collapsing sections.
+- The desktop menu has a slimmer translucent toolbar, more room for the online count and clearer release notes.
+
 ## 0.1.9 · Alpha
 
 - Fly with a new mobile stick and throttle slider. Hold A/B for afterburner, switch weapons from the bottom bar and find Eject in the flight menu.

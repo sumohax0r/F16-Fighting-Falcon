@@ -1,4 +1,5 @@
 import {cityPlan,gateways} from './skyline-plan.js';
+import {indexRoads} from './road-contact.js';
 import * as T from './three.module.js';
 import {craterShader} from './craters.js';
 
@@ -362,7 +363,9 @@ function pavement(city){
   // (-2), and sidewalk strips (-3 - road ID) sharing the road lamp phase.
   // Two bits for lane type, then the road ID, then three direction bits
   // per approach. The sidewalk keeps the same ID for its lamp phase.
+  let asphalt;
   for(const walk of [true,false]){
+    if(!walk)asphalt=indices.length;
     const y=walk?.14:.18;
     for(const {id,width,path,a,b} of spans){
       const r=width+(walk?(width>7?5.5:3):0),code=4*id+a.kind;
@@ -446,6 +449,7 @@ function pavement(city){
   g.setAttribute('course',new T.Float32BufferAttribute(attr,4));
   g.setAttribute('approach',new T.BufferAttribute(approach,2));
   g.setIndex(indices);
+  indexRoads(g,[{start:asphalt,end:indices.length}],city);
   return g;
 }
 
