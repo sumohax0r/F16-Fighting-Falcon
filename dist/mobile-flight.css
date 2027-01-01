@@ -6,17 +6,17 @@
   --right: max(12px,env(safe-area-inset-right));
   --top: max(8px,env(safe-area-inset-top));
   --bottom: max(12px,env(safe-area-inset-bottom));
-  --tool: clamp(37px,10.7 * var(--vh),47px);
-  --key: clamp(40px,11.6 * var(--vh),54px);
+  --tool: clamp(44px,10.7 * var(--vh),48px);
+  --key: clamp(44px,11.6 * var(--vh),54px);
   --cell: clamp(45px,min(6.8vw,13.8 * var(--vh)),63px);
   --gap: clamp(4px,1.45 * var(--vh),7px);
   --columns: calc(3 * var(--cell) + 2 * var(--gap));
   --guard: calc(max(var(--left),var(--right)) + var(--columns) + 8px);
   --deck: var(--bottom);
-  --stick: clamp(98px,30 * var(--vh),150px);
-  --glass: linear-gradient(170deg,#353d45be,#12171cce 72%);
+  --stick: clamp(104px,31 * var(--vh),150px);
+  --glass: linear-gradient(150deg,#152d41d9,#06121fd9 80%);
   --line: #eaf3ff4d;
-  --green: #99ffc1;
+  --green: #91ffcf;
   --label: clamp(11px,3.05 * var(--vh),14px);
   padding:var(--top) var(--right) var(--bottom) var(--left);
   -webkit-touch-callout:none;
@@ -31,7 +31,7 @@
   padding:0;
   color:#fff;
   border:1px solid var(--line);
-  border-radius:10px;
+  border-radius:4px;
   background:var(--glass);
   box-shadow:inset 0 1px #fff1,0 2px 5px #05080f29;
   text-shadow:0 1px 2px #0006;
@@ -74,168 +74,131 @@
 }
 .touchDevice #flight .flightbar .pause {fill:currentColor;stroke-width:1}
 
-/* Left thumb. The knob moves 29% of the pad diameter at full deflection. */
+/* The outer rings are stationary. Only the inner grip translates. */
 .touchDevice #flight #stick {
   left:calc(var(--left) + (var(--columns) - var(--stick)) / 2);
-  bottom:calc(var(--deck) + var(--tool) + var(--gap));
-  width:var(--stick);
-  height:var(--stick);
-  border:1px solid #eaf2fa70;
-  background:radial-gradient(circle,#151b2042 30%,#161b215b 55%,#161c254d);
-  box-shadow:inset 0 0 16px #0b131954,0 2px 4px #0001;
+  bottom:calc(var(--deck) + var(--tool) + var(--gap) * 1.8);
+  width:var(--stick);height:var(--stick);
+  border:1px solid #e1fff680;
+  background:radial-gradient(closest-side,#0a203e35 52%,#0b202e95 54%,#091322ae 93%,#07121dd4 94%);
+  box-shadow:0 0 0 3px #0814205c,inset 0 0 0 4px #07141f48;
   touch-action:none;
 }
 .touchDevice #flight #stick::before,
-.touchDevice #flight #stick::after {
-  position:absolute;
-  content:"";
-  border-radius:50%;
-  pointer-events:none;
+.touchDevice #flight #stick::after,
+.touchDevice #flight #stick i::before,
+.touchDevice #flight #stick i::after {
+  position:absolute;content:"";border-radius:50%;pointer-events:none;
 }
 .touchDevice #flight #stick::before {
-  inset:13%;
-  border:1px solid #fff4;
+  inset:4%;
+  background:repeating-conic-gradient(from -1.6deg,#e4fffb 0deg 3.2deg,transparent 3.2deg 90deg),
+    repeating-conic-gradient(from -.7deg,#dcffffa6 0deg 1.4deg,transparent 1.4deg 15deg);
+  mask:radial-gradient(closest-side,transparent 85%,black 87%);
+  -webkit-mask:radial-gradient(closest-side,transparent 85%,black 87%);
 }
 .touchDevice #flight #stick::after {
-  inset:4%;
-  background:repeating-conic-gradient(from -1.5deg,#fff9 0deg 3deg,transparent 3deg 90deg);
-  mask:radial-gradient(closest-side,transparent 72%,black 74%);
-  -webkit-mask:radial-gradient(closest-side,transparent 72%,black 74%);
+  inset:13%;border:1px solid #d8fff659;
+  background:linear-gradient(90deg,transparent 49%,#e6f9ff40 50%,transparent 51%),
+    linear-gradient(transparent 49%,#e6f9ff40 50%,transparent 51%);
 }
 .touchDevice #flight #stick i {
-  z-index:1;
-  display:grid;
-  place-items:center;
-  width:40%;
-  height:40%;
-  background:linear-gradient(#ffffff9c,#d9e3ea5e);
-  border:1px solid #ffffffe0;
-  box-shadow:inset 0 2px 4px #fff4,0 2px 6px #10171c57;
+  position:relative;z-index:1;width:40%;height:40%;
+  background:linear-gradient(155deg,#35485bfa,#0d2234fa 75%);
+  border:2px solid #effffd;
+  box-shadow:inset 0 0 0 3px #254553,0 2px 6px #081527a3;
 }
-.touchDevice #flight #stick i::before {
-  content:"";
-  width:14%;
-  height:14%;
-  background:#fff;
-  border-radius:50%;
-}
-.touchDevice #flight #stick.engaged {border-color:#fffd}
-.touchDevice #flight #stick.engaged i {background:#f8fcffd9}
-.touchDevice #flight #stick.engaged i::before {background:#151d28}
+.touchDevice #flight #stick i::before {inset:16%;border:1px solid #b1deec66}
+.touchDevice #flight #stick i::after {inset:41%;background:var(--green);box-shadow:0 0 8px #86ffce8f}
+.touchDevice #flight #stick.engaged {border-color:var(--green)}
+.touchDevice #flight #stick.engaged i {background:#126758eb;border-color:var(--green)}
 .touchDevice #flight .motion {
-  left:var(--left);
-  width:var(--columns);
-  bottom:var(--deck);
-  gap:0;
-  padding:2px;
-  border-radius:11px;
-  background:var(--glass);
+  left:var(--left);width:var(--columns);bottom:var(--deck);
+  gap:0;padding:0;background:var(--glass);border-radius:4px;
   box-shadow:inset 0 0 0 1px var(--line);
 }
 .touchDevice #flight .motion button {
-  gap:2px;
-  flex-direction:column;
-  height:calc(var(--tool) - 4px);
-  min-width:0;
-  width:50%;
-  font:600 var(--label)/1 Cond,sans-serif;
-  letter-spacing:.04em;
-  border:0;
-  border-radius:9px;
-  background:transparent;
-  box-shadow:none;
+  gap:5px;height:var(--tool);min-width:0;width:50%;color:#d2deed;
+  font:600 calc(var(--label) + 1px)/1 Cond,sans-serif;
+  letter-spacing:.04em;border:none;border-radius:3px;background:none;box-shadow:none;
 }
 .touchDevice #flight .motion button[aria-pressed=true] {
-  background:#ecf2f6;
-  color:#182129;
-  text-shadow:none;
-  box-shadow:0 1px 3px #0003;
+  background:#153e40b3;color:var(--green);box-shadow:inset 0 -2px var(--green);
 }
-.touchDevice #flight .motion button svg {
-  width:calc(var(--tool) * .4);
-  height:calc(var(--tool) * .4);
-}
+.touchDevice #flight .motion button svg {width:18px;height:18px;flex:none}
 .touchDevice #flight #center {
-  position:absolute;
-  left:calc(var(--left) + (var(--columns) - var(--stick)) / 2);
+  position:absolute;left:calc(var(--left) + (var(--columns) - var(--stick)) / 2);
   bottom:calc(var(--deck) + var(--tool) + var(--gap) + (var(--stick) - var(--key)) / 2);
-  width:var(--stick);
-  height:var(--key);
-  font:600 calc(var(--label) + 2px) Cond,sans-serif;
-  text-transform:uppercase;
-  letter-spacing:.05em;
+  width:var(--stick);height:var(--key);font:600 calc(var(--label) + 2px) Cond,sans-serif;
+  text-transform:uppercase;letter-spacing:.05em;
 }
 
-/* The top-left pair is reserved for Fire. Other controls stay fixed
-   when the weapon changes or the trigger disappears after a shot. */
-.touchDevice #flight .systems,
+/* Reserve the two spaces above Gear and Level for mission actions.
+   The power rail stays under the right thumb when a target is lost. */
 .touchDevice #flight .power {
-  bottom:var(--deck);
-  gap:var(--gap);
+  bottom:var(--deck);right:var(--right);gap:var(--gap);display:grid;
+  grid-template-columns:repeat(3,var(--cell));grid-template-rows:repeat(3,var(--key));
 }
-.touchDevice #flight .power {
-  right:var(--right);
-  display:grid;
-  grid-template-columns:repeat(2,var(--cell));
-  grid-template-rows:repeat(3,var(--key));
-}
-.touchDevice #flight [data-act=burner] {grid-column:2;grid-row:1}
-.touchDevice #flight [data-act=brake] {grid-column:2;grid-row:2}
-.touchDevice #flight [data-act=level] {grid-column:2;grid-row:3}
-.touchDevice #flight [data-act=faster] {grid-column:1;grid-row:2}
-.touchDevice #flight [data-act=slower] {grid-column:1;grid-row:3}
-.touchDevice #flight .systems {
-  right:calc(var(--right) + 2 * (var(--cell) + var(--gap)));
-}
-.touchDevice #flight .systems button,
+.touchDevice #flight [data-act=burner] {grid-area:1 / 3}
+.touchDevice #flight [data-act=brake] {grid-area:3 / 1 / 4 / 3}
+.touchDevice #flight [data-act=level] {grid-area:2 / 2}
+.touchDevice #flight [data-tap=gear] {grid-area:2 / 1}
 .touchDevice #flight .power button {
-  flex-direction:column;
-  width:var(--cell);
-  height:var(--key);
-  gap:2px;
-  font:700 var(--label)/1 Barlow,sans-serif;
-  letter-spacing:.035em;
+  flex-direction:column;width:100%;height:var(--key);gap:2px;
+  font:700 calc(var(--label) + 1px)/1 Cond,sans-serif;letter-spacing:.065em;text-transform:uppercase;
 }
-.touchDevice #touch svg {
-  width:calc(var(--key) * .41);
-  height:calc(var(--key) * .41);
-  stroke:currentColor;
-  stroke-width:1.9;
-  stroke-linecap:round;
-  stroke-linejoin:round;
-  fill:none;
+.touchDevice #touch svg,
+.touchDevice #flightActions [data-act=eject] svg {
+  width:calc(var(--key) * .43);height:calc(var(--key) * .43);
+  stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none;
 }
-.touchDevice #flight .systems [data-tap=gear] svg {display:none}
-.touchDevice #flight .systems [data-act=eject] {color:#ffbf95;border-color:#ffac767a}
-.touchDevice #flight .systems [data-act=eject].active {background:#803522}
+.touchDevice #flight .power [data-act=brake] {flex-direction:row;gap:7px}
+.touchDevice #flight [data-tap=gear] svg {display:none}
 .touchDevice #flight [data-tap=gear] span {
-  font:700 var(--label)/1 Cond,sans-serif;
-  background:#07101666;
-  color:#e8edf3;
-  width:86%;
-  border-radius:4px;
-  padding:3px 0;
+  font:600 var(--label)/1 Cond,sans-serif;letter-spacing:.06em;
+  display:flex;align-items:center;gap:4px;color:#cbdbe8;
 }
+.touchDevice #flight [data-tap=gear] span::before {content:"";width:5px;height:5px;border:1px solid currentColor;border-radius:50%}
 .touchDevice #flight [data-tap=gear][aria-pressed=true] span {color:var(--green)}
 .touchDevice #flight [data-tap=gear][aria-pressed=mixed] span {color:#ffd085}
-.touchDevice #flight [data-tap=gear][aria-pressed=true] circle {fill:var(--green);stroke:var(--green)}
-.touchDevice #flight [data-tap=gear][aria-pressed=mixed] circle {fill:#ffd085;stroke:#ffd085}
-.touchDevice #flight .power :is([data-act=faster],[data-act=slower]) {
-  font:500 30px/1 Barlow,sans-serif;
-  padding-bottom:2px;
-}
+.touchDevice #flight [data-tap=gear]:not([aria-pressed=false]) span::before {background:currentColor}
 .touchDevice #flight .power [data-act=burner] {
-  border-color:#adf7c99c;
-  color:#c5ffdc;
-  background:linear-gradient(165deg,#243e36ca,#111f23dc);
+  border-color:#ffcc75b5;color:#ffd28b;
+  background:linear-gradient(145deg,#49341ee0,#1e1b1bec);
+  box-shadow:inset 0 2px #ffc36d,0 1px 4px #09101649;
 }
 .touchDevice #flight .power [data-act=burner]:is(.active,.burning,:active) {
-  background:var(--green);
-  color:#0c261b;
-  text-shadow:none;
-  border-color:#e2ffeb;
-  box-shadow:0 0 12px #6bffb647;
+  background:#ffbd5a;color:#221605;text-shadow:none;border-color:#fff2c6;
 }
+#thrustRail {
+  grid-area:2 / 3 / 4 / 4;position:relative;touch-action:none;pointer-events:auto;
+  background:var(--glass);border-radius:4px;box-shadow:inset 0 0 0 1px var(--line);
+  color:var(--green);cursor:ns-resize;
+}
+#thrustRail::before,#thrustRail>div {position:absolute;inset:9px 15% 21px}
+#thrustRail::before {
+  content:"";background:repeating-linear-gradient(0deg,#e1eefc8f 0 1px,transparent 1px 10%) left bottom/18% 100%,
+    repeating-linear-gradient(0deg,#e1eefc8f 0 1px,transparent 1px 10%) right bottom/18% 100%,
+    linear-gradient(#7c94a865,#7c94a865) center/12% 100%;
+  background-repeat:no-repeat;
+}
+#thrustRail i {
+  position:absolute;bottom:0;left:44%;width:12%;height:var(--lever,0%);background:currentColor;
+}
+#thrustRail i::before {
+  content:"";position:absolute;top:-4px;left:50%;transform:translateX(-50%);
+  width:calc(var(--cell) * .54);height:6px;border:1px solid #dcffef;border-radius:1px;
+  background:currentColor;box-shadow:0 0 0 2px #061620c7,0 0 6px #80ffdf4d;
+}
+#thrustRail b {position:absolute;inset:auto 0 3px;text-align:center;font:500 var(--label)/1 Mono,monospace}
+#thrustRail.engaged {background:#0b262df2;box-shadow:inset 0 0 0 1px currentColor}
+#flight #flightActions [data-act=eject]{display:none}
+.touchDevice #flight #flightActions [data-act=eject] {
+  display:flex;color:#ffb695;background:#3d2120;gap:1px;flex-direction:column;
+  font:700 10px/1 Cond,sans-serif;letter-spacing:.08em;
+}
+.touchDevice #flight #flightActions [data-act=eject].active {background:#a63d29;color:white}
+
 .touchDevice #flight #trigger {
   right:calc(var(--right) + var(--cell) + var(--gap));
   left:auto;
@@ -244,23 +207,33 @@
   width:calc(2 * var(--cell) + var(--gap));
   height:var(--key);
   transform:none;
-  gap:7px;
+  gap:8px;border-color:#bdedffd6;
+  background:linear-gradient(120deg,#203a50eb,#081626ec);
+  letter-spacing:.065em;
   font:700 clamp(15px,4 * var(--vh),18px)/1 Cond,sans-serif;
 }
 .touchDevice #flight #trigger::before {
   content:"";
-  width:7px;
-  height:7px;
-  border:1.5px solid currentColor;
-  border-radius:50%;
+  flex:none;width:20px;height:20px;
+  background:radial-gradient(circle,currentColor 0 1px,transparent 1.5px 5px,currentColor 5.5px 6.5px,transparent 7px),
+    linear-gradient(currentColor,currentColor) center top/2px 5px,
+    linear-gradient(currentColor,currentColor) center bottom/2px 5px,
+    linear-gradient(currentColor,currentColor) left center/5px 2px,
+    linear-gradient(currentColor,currentColor) right center/5px 2px;
+  background-repeat:no-repeat;
 }
 .touchDevice #flight #trigger.ready {
   background:var(--green);
   border-color:#deffe7;
   color:#0b2517;
   text-shadow:none;
+  box-shadow:0 0 12px #86ffcb42;
 }
-.touchDevice #flight #trigger.ready::before {background:currentColor}
+.touchDevice #flight #trigger span {min-width:0;overflow-wrap:anywhere;line-height:1.05}
+@media(max-width:715px) {
+  .touchDevice #flight #trigger {gap:4px;font-size:14px;letter-spacing:.03em}
+  .touchDevice #flight #trigger::before {zoom:.85}
+}
 
 /* Stores are a single row between the thumbs. Fuel and brief notifications
    share the slot under the camera bar, away from the flight path marker. */
@@ -282,7 +255,7 @@ body:not(.touchDevice) #flightKit .icon {display:none}
   stroke-width:1.9;
 }
 .touchDevice #flight #flightKit button {
-  flex:0 1 6em;
+  flex:0 1 6.25em;
   flex-direction:column;
   gap:2px;
   min-width:0;
@@ -291,6 +264,11 @@ body:not(.touchDevice) #flightKit .icon {display:none}
   font:600 calc(var(--label) + 1px)/1.07 Cond,sans-serif;
   letter-spacing:.035em;
 }
+.touchDevice #flight #flightKit #weapon {
+  order:3;color:var(--green);border-color:#99fcd973;box-shadow:inset 0 -2px currentColor;
+}
+.touchDevice #flight #flightKit #nextTarget {order:2}
+.touchDevice #flight #flightKit #weapon:active {color:#04151d}
 .touchDevice #flight #flightKit #reload:enabled {color:#bcffd3;border-color:#aaffc58c}
 .touchDevice #flight #flightKit #reload:enabled:active {color:#16202b}
 .touchDevice #flight #flightKit #reload:disabled {color:#d2d8de;border-color:#fff3}
@@ -364,18 +342,23 @@ body:not(.touchDevice) #flightKit .icon {display:none}
 }
 @media (max-width:590px) and (orientation:landscape) {
   .touchDevice #flight {
-    --cell:40px;
-    --tool:35px;
+    --cell:44px;
+    --tool:44px;
     --gap:4px;
     --left:max(8px,env(safe-area-inset-left));
     --right:max(8px,env(safe-area-inset-right));
   }
 }
+@media (max-width:715px) {
+  .touchDevice #flight .motion button {flex-direction:column;gap:2px;font-size:11px}
+  .touchDevice #flight #flightKit button {font-size:11px}
+}
 @media (orientation:portrait) {
+  .touchDevice #flight .motion button {flex-direction:column;gap:2px}
   .touchDevice #flight {
-    --tool:clamp(37px,10.6vw,46px);
-    --cell:clamp(42px,14vw,59px);
-    --key:clamp(41px,min(12.8vw,7 * var(--vh)),52px);
+    --tool:clamp(44px,10.6vw,46px);
+    --cell:clamp(44px,14vw,59px);
+    --key:clamp(44px,min(12.8vw,7 * var(--vh)),52px);
     --gap:clamp(4px,1.4vw,7px);
     --stick:clamp(96px,min(35vw,19 * var(--vh)),150px);
     --label:clamp(11px,3.15vw,14px);
@@ -422,6 +405,6 @@ body.touchDevice:has(#flight:not([hidden]) #notice:not(:empty)) #telemetry {visi
   body.touchDevice:has(#telemetry:not([hidden])) #flight:has(#task:not([hidden])) #fuelReadout {display:none}
 }
 @media (orientation:portrait) {
-  body.touchDevice:has(#flight:not([hidden])) #telemetry {top:calc(max(8px,env(safe-area-inset-top)) + clamp(37px,10.6vw,46px) + 5px)}
+  body.touchDevice:has(#flight:not([hidden])) #telemetry {top:calc(max(8px,env(safe-area-inset-top)) + clamp(44px,10.6vw,46px) + 5px)}
   body.touchDevice:has(#telemetry:not([hidden])) #flight #task {max-width:calc(100% - 190px)}
 }

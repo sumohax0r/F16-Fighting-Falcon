@@ -434,7 +434,9 @@ export async function makeGraphics(canvas,settings){
     waterfalls(sceneTime,groundWeather);
     crossings(camera,sceneTime);
     const plume=effects.spray&&view!==3&&!f.crashed?waterfallSpray(camera.position):0;
-    camera.userData.spray=spray(f,view,plume,!effects.spray||input.seek||!!f.crashed);
+    // Clear lingering spray once. A reset also restarts cockpit rain.
+    const clearSpray=!effects.spray&&camera.userData.spray?.film>0;
+    camera.userData.spray=spray(f,view,plume,clearSpray||input.seek||!!f.crashed);
     strike(f,w,flash,settings.quality);
     ice(f,w,camera,input);
     wash(f,groundWeather,input,effects);
@@ -488,6 +490,7 @@ export async function makeGraphics(canvas,settings){
     return bay??=import('./hangar.js').then(({makeBay})=>makeBay(renderer,jet,mounts,coverLight||maps[0],()=>effects)).catch(err=>{bay=null;throw err});
   }
   return {draw,resize,camera,stats,sampleFrame,hangar,noise:atmosphere.noiseTex,
+    renderInfo:renderer.info,
     sceneryStats:terrain.sceneryStats,settleScenery:terrain.settleScenery,
     get unscaled(){return budget.scale===1&&scenery.scale===1},
     get sceneryWidth(){return atmosphere.sceneryWidth}};

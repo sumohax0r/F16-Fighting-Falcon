@@ -19,7 +19,35 @@ export function ejectionSeat(g){
   }
   function cap(color,x,y,z,w,h,axis=2,n=10){
     const at=t=>[x+(axis===0?h*t:0),y,z+(axis===2?h*t:0)];
-    tube(color,[at(0),at(.83),at(1),at(1.01)],i=>[w,w,.81*w,.0001][i],alloy,n);
+    tube(color,[at(0),at(.83),at(1),at(1.01)],i=>[w,w,.81*w,.0001][i],alloy,w<=.013?Math.min(n,6):n);
+  }
+  // Cut the caution bands on a bias, matching adjacent edges exactly.
+  // Level the two end cuts so the red caps and pull loop fit flush.
+  function grip(s,vertical){
+    const r=vertical?.014:.023,step=vertical?.021:.018;
+    for(let band=0;band<10;band++){
+      surface(band%2?yellow:ink,vinyl,12,2,(i,k,u)=>{
+        const j=band+i,a=2*PI*u,across=r*sin(a),out=r*cos(a);
+        const t=step*j+(j&&j<10?across*.65:0);
+        const shade=.81+.19*cos(2*a);
+        if(vertical)vertex(.063*s+across,.852+t,-.279+out,shade,vinyl);
+        else vertex(s*(.286+out),.877+across,-.23+t,shade,vinyl);
+      });
+    }
+  }
+  // Painted rescue arrow on the outboard head guard. The dark backing
+  // provides contrast around the yellow arrow even in direct sun.
+  function headMarker(s){
+    surface(soot,paint,2,4,(i,k)=>{
+      const [y,w]=[[1.695,.033],[1.7,.041],[1.731,.041],[1.736,.033]][i];
+      vertex(s*(.209-.046*(y-1.695)),y,.305+(2*k-1)*w,.87,paint);
+    },false);
+    surface(yellow,vinyl,2,5,(i,k)=>{
+      const [z,w]=[[.27,.0001],[.295,.016],[.2955,.006],[.332,.006],[.334,.004]][i];
+      const y=1.716+(2*k-1)*w;
+      vertex(s*(.21-.046*(y-1.695)),y,z,1,vinyl);
+    },false);
+    for(const z of [.271,.339])cap(bright,s*.2,1.702,z,.0027,s*.011,0,6);
   }
   // A regulator dial faces outboard. Build the painted scale as short
   // tangent strips on the ivory face, with a separate needle and hub.
@@ -116,10 +144,7 @@ export function ejectionSeat(g){
   for(const s of sides){
     const x=.063*s;
     lathe(caseColor,x,-.279,[[.797,.026],[.848,.025],[.853,.019],[.853,.01]],paint,12);
-    for(let i=0;i<10;i++){
-      const y=.852+.021*i;
-      lathe(i%2?yellow:ink,x,-.279,[[y,.014],[y+.021,.014]],vinyl,10);
-    }
+    grip(s,true);
   }
   tube(yellow,[[-.063,1.06,-.279],[-.061,1.076,-.279],[-.05,1.087,-.279],
     [-.036,1.092,-.279],[.036,1.092,-.279],[.05,1.087,-.279],[.061,1.076,-.279],[.063,1.06,-.279]],.014,vinyl,12);
@@ -154,6 +179,7 @@ export function ejectionSeat(g){
       pad(soot,x,y,.307,.012,.027,.061,vinyl);
       pad(edge,x+s*.003,y+.006,.307,.015,.007,.049,alloy);
     }
+    headMarker(s);
     cap(bright,.125*s,1.695,.458,.007,.017,2,6);
     cap(edge,.099*s,1.807,.38,.014,.046);
     pad(soot,s*.094,1.498,.41,.059,.034,.046,paint);
@@ -233,10 +259,7 @@ export function ejectionSeat(g){
     cap(soot,.284*s,.863,.061,.029,.005*s,0);
     cap(bright,.288*s,.863,.061,.014,.008*s,0,6);
     tube(edge,path([[.28,.867,.058],[.28,.881,.011],[.286,.877,-.062],[.286,.877,-.228]]),.014,alloy,10);
-    for(let i=0;i<10;i++){
-      const z=-.23+.018*i;
-      tube(i%2?yellow:ink,path([[.286,.877,z],[.286,.877,z+.018]]),.023,vinyl,12,[1,0,0]);
-    }
+    grip(s,false);
     cap(red,.286*s,.877,-.225,.02,-.012);
     // Asymmetric equipment bottles, curved shoulders, retaining bands,
     // valve stem, manifold and bundled return hoses.

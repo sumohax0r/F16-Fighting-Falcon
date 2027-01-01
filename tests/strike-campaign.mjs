@@ -57,7 +57,7 @@ for(const id of [9,10,11])test(missions[id].name+' can be flown end to end with 
   assert.equal(m.loadout.outer,s.plan.store);
   assert.equal(m.loadout.inner,'recon');
   const dt=1/30,visited=new Set();
-  let lock=0,minimum=Infinity,zoom=false,fuse=false;
+  let lock=0,minimum=Infinity,zoom=false,fuse=false,review='';
   for(let i=0;i<360/dt&&!m.done&&!f.failure;i++){
     visited.add(m.index);
     const u=s.optics?strikeControls(f,m,slew(s),dt):steer(f,m);
@@ -66,6 +66,7 @@ for(const id of [9,10,11])test(missions[id].name+' can be flown end to end with 
     minimum=Math.min(minimum,f.agl);
     if(s.refining&&!m.bomb)zoom=true;
     if(m.code==='FUSE')fuse=true;
+    if(s.review!=null)review=m.text;
   }
   assert.ok(!f.failure,f.failure);
   assert.ok(m.done,'Incomplete at '+m.text);
@@ -78,6 +79,7 @@ for(const id of [9,10,11])test(missions[id].name+' can be flown end to end with 
   assert.ok(zoom);
   assert.equal(fuse,id===11);
   assert.equal(s.evidence,id===11?1:0);
+  assert.match(review,id===9?/Pass 1 · \d+% precision/:id===10?/% guided · Goal 95%/:/% precision · Film saved/);
   assert.equal(m.loadout.bombs,1);
   assert.ok(s.site.disabled);
   assert.equal(m.ratio,1);
@@ -184,7 +186,7 @@ for(const lead of [1.65,.3])test('Blind Spot queues a single command '+lead+' s 
   assert.ok(m.done,f.failure||m.text);
   assert.equal(m.shots,1);
   assert.equal(s.hits,1);
-  assert.ok(s.precision>.65);
+  assert.ok(s.precision>.85);
 });
 
 test('leaving the sensor cancels a queued drop, and a late press keeps both bombs for the shorter retry',()=>{

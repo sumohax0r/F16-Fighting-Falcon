@@ -32,6 +32,57 @@ export function controls(api,settings){
   let x=0,y=0,horiz=0,vert=0,gamepad=false,previous=[];
   const pad=$('stick'),dot=pad.firstElementChild;
   const wheels=document.querySelector('[data-tap=gear]'),burner=document.querySelector('[data-act=burner]');
+  const rail=$('thrustRail');
+  // A drag sets the engine lever. Engine spool and afterburner still
+  // follow the normal flight model. A parked catapult needs a live hold.
+  let dragPower=null,command=0,indicated=-1,onShuttle=false;
+  function indicatePower(value){
+    const pct=Math.round(100*value);
+    if(pct===indicated)return;
+    indicated=pct;
+    rail.setAttribute('aria-valuenow',String(pct));
+    rail.firstElementChild.style.setProperty('--lever',pct+'%');
+    rail.lastElementChild.textContent=pct+'%';
+  }
+  function stopPower(){
+    if(!dragPower)return;
+    dragPower=null;
+    rail.classList.remove('engaged');
+    indicatePower(command);
+  }
+  function setPower(value){
+    if(!onShuttle){
+      api.throttle(value-command);
+      command=value;
+    }
+    indicatePower(value);
+  }
+  function slidePower(e){
+    if(!dragPower||dragPower.id!==e.pointerId)return;
+    const {bottom,travel}=dragPower;
+    dragPower.value=clamp((bottom-e.clientY)/travel);
+    setPower(dragPower.value);
+  }
+  rail.onpointerdown=e=>{
+    if(!enabled||rescue||dragPower||e.button>0)return;
+    e.preventDefault();
+    const rect=rail.getBoundingClientRect();
+    rail.setPointerCapture(e.pointerId);
+    rail.classList.add('engaged');
+    // The bottom 21px hold the readout. Keep the endpoints inside the bezel.
+    dragPower={id:e.pointerId,bottom:rect.bottom-21,travel:Math.max(1,rect.height-30)};
+    slidePower(e);
+  };
+  rail.onpointermove=slidePower;
+  rail.onpointercancel=rail.onpointerup=rail.onlostpointercapture=e=>{
+    if(dragPower?.id===e.pointerId)stopPower();
+  };
+  rail.onkeydown=e=>{
+    if(!enabled||rescue||onShuttle)return;
+    const target={Home:0,End:1,ArrowUp:command+.05,ArrowDown:command-.05}[e.code];
+    if(typeof target!=='number')return;
+    e.preventDefault();e.stopPropagation();setPower(clamp(target));
+  };
   const canopy=$('canopyControls'),slow=$('chuteBrake'),cut=$('cutChute'),progress=$('cutProgress');
   let rescue=null,open=false,padCutReady=false,padEjectReady=false,padLaunchReady=false;
   // The DOM owns the safe area. Read it only at startup and after a screen
@@ -51,9 +102,12 @@ export function controls(api,settings){
       nav:nav.width,bar:nav.height,key:key.height,stack:innerHeight-lever.top,
       columns:innerWidth-lever.left-parseFloat(style.paddingRight)};
   }
-  window.addEventListener('resize',()=>{bounds=null});
+  window.addEventListener('resize',()=>{bounds=null;stopPower()});
   function sync(f){
     if(!settings.touch)return;
+    if(onShuttle!==!!f.deckParked){stopPower();onShuttle=!!f.deckParked}
+    command=f.lever??0;
+    if(!dragPower)indicatePower(command);
     const gear=f.gear===1?'true':f.gear>0||f.gearTarget?'mixed':'false';
     if(wheels.getAttribute('aria-pressed')!==gear){
       wheels.setAttribute('aria-pressed',gear);
@@ -161,6 +215,7 @@ export function controls(api,settings){
   });
   window.addEventListener('keyup',e=>{keys.delete(e.code);if(e.code==='KeyL'){keyboardLook=false;eyeEnd()}});
   function reset(){
+    stopPower();
     firingPointer=null;keyboardLook=false;eyeEnd();keys.clear();taps.clear();release();
     padCutReady=padEjectReady=padLaunchReady=false;
     document.querySelectorAll('[data-act].active').forEach(e=>e.classList.remove('active'));
@@ -337,8 +392,8 @@ export function controls(api,settings){
       roll:unit(lateral+motion.roll),
       yaw:unit(rudder+b(5)-b(4)),
       // Opposing throttle inputs never count as a neutral release on deck.
-      deckBlocked:!!(gamepad&&!padLaunchReady||has('KeyS')||taps.has('slower')||b(13)),
-      throttle:unit(has('KeyW')-has('KeyS')+taps.has('faster')-taps.has('slower')+b(12)-b(13)),
+      deckBlocked:!!(gamepad&&!padLaunchReady||has('KeyS')||onShuttle&&dragPower&&dragPower.value<.9||b(13)),
+      throttle:unit(has('KeyW')-has('KeyS')+Number(onShuttle&&dragPower?.value>=.9)+b(12)-b(13)),
       burner:!rescue&&(b(7)||has('ShiftLeft')||has('ShiftRight')||taps.has('burner')),
       brake:b(6)||has('KeyB')||taps.has('brake'),level:b(0)||has('ControlLeft')||has('ControlRight')||taps.has('level'),
       orbitX:-(horiz+stickLook+sweep)||0,orbitY:unit(vert+ax(3)),looking,

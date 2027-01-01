@@ -59,7 +59,8 @@ export function summitFrontage(layer,b,lot,city){
   panel(0x425664,u-door+.1,u+door-.1,.34,2.68,d+.24,-4);
   panel(zinc,u-.055,u+.055,.32,2.69,d+.27);
   panel(iron,u-door,u+door,2.07,2.2,d+.28);
-  if(!home)shopSign(layer,P,hand*(w-.47),3.04,d,1,enamel[(key>>>16)%4],key);
+  const accent=enamel[(key>>>16)%4];
+  if(!home)shopSign(layer,P,hand*(w-.47),3.04,d,1,accent,key);
   const stain=(key&1)?0xdda85c:0xe4d3b0;
   for(const s of sides){
     panel(stain,u+s*.16-.04,u+s*.16+.04,.92,1.44,d+.3);
@@ -73,10 +74,19 @@ export function summitFrontage(layer,b,lot,city){
     const post=u+s*(bay/2-.34);
     box(post,0,d+1.48,.31,2.83,.31,wood);
     const A=(offset,y)=>P(post-s*offset,y,d+1.48);
-    face(wood,A(0,1.96),A(.87,2.83),A(.58,2.83),A(0,2.25));
+    face(home?stain:accent,A(0,1.96),A(.87,2.83),A(.58,2.83),A(0,2.25));
     panel(iron,post-.155,post+.155,0,.44,d+1.65);
-    panel(stain,post-.155,post+.155,2.28,2.39,d+1.65);
-    panel(wood,post-.25,post+.25,2.65,2.83,d+1.66);
+  }
+  if(!pitched){
+    // A shallow peaked pediment above the doors on the flat-roofed
+    // blocks. The painted bargeboards pick up the projecting shop sign.
+    const span=Math.min(bay*.44,3.6),v=d+1.82;
+    face(home?wood:accent,P(u-span,3.12,v),P(u+span,3.12,v),P(u,3.58,v));
+    for(const s of sides){
+      const end=u+s*span;
+      face(stain,P(end,3.12,v+.03),P(u,3.58,v+.03),
+        P(u,3.46,v+.03),P(end-s*span*.26,3.12,v+.03));
+    }
   }
   const rail=home||design===2?wood:stone;
   for(let y=3.8;y<h-.5;y+=3.8){
@@ -84,11 +94,17 @@ export function summitFrontage(layer,b,lot,city){
     face(iron,P(u-bay/2,y,d),P(u+bay/2,y,d),P(u+bay/2,y,outer),P(u-bay/2,y,outer));
     panel(rail,u-bay/2,u+bay/2,y-.18,y+.74,outer,rail===wood?-2:-1);
     if(y===3.8&&(key&8)){
-      // Inlaid lozenges on the lowest gallery sit between the uprights.
+      // Some joiners use a continuous sawtooth frieze instead of the
+      // individual lozenges. Cut complete peaks even on the narrow bays.
       const n=Math.max(2,Math.round(bay/2.14));
-      for(let i=0;i<n;i++){
-        const x=u+bay*((i+.5)/n-.5);
-        face(stain,P(x-.41,y+.27,outer+.035),P(x,y+.58,outer+.035),
+      const peaks=rail===wood&&(key&32),count=peaks?n-n%2:n;
+      for(let i=0;i<count;i++){
+        const x=u+bay*((i+.5)/count-.5);
+        if(peaks){
+          const r=bay/(2*count),t=i%2?-.28:.28;
+          face(stain,P(x-r,y+.2-t,outer+.035),P(x+r,y+.2+t,outer+.035),
+            P(x+r,y+.35+t,outer+.035),P(x-r,y+.35-t,outer+.035));
+        }else face(stain,P(x-.41,y+.27,outer+.035),P(x,y+.58,outer+.035),
           P(x+.41,y+.27,outer+.035),P(x,y-.04,outer+.035));
       }
     }
@@ -106,8 +122,20 @@ export function summitFrontage(layer,b,lot,city){
     const rim=peak-D*slope,coverCode=design===2?-7:cover===2?-8:-9;
     roofBank(layer,P,b,key,hand,peak,slope);
     for(const s of sides){
-      face(wood,P(s*w,h,-d),P(s*w,h,d),P(s*w,peak,0));
-      box(s*w,h,0,.21,rise-.06,.31,iron);
+      // The attic lights rake up to a shared king post. Stay inside the
+      // end of the roof and draw only the exposed faces of the joinery.
+      const gable=(v,f,out=.04)=>P(s*(w+out),h+rise*f,v);
+      layer.face(wood,[gable(-d,0,0),gable(d,0,0),gable(0,1,0)],-1);
+      const span=Math.min(d*.51,3.1);
+      for(const t of sides){
+        const a=t*.14,b=t*span;
+        layer.face(lodge?0x527080:0x302d2c,[gable(a,.13),gable(b,.13),
+          gable(b,.38),gable(a,.76)],lodge?-4:-1);
+      }
+      face(stain,gable(-.13,0,.105),gable(.13,0,.105),
+        gable(.13,.95,.105),gable(-.13,.95,.105));
+      face(stain,gable(-span-.22,.08,.08),gable(span+.22,.08,.08),
+        gable(span+.22,.13,.08),gable(-span-.22,.13,.08));
       const drip=D-.14,heel=rim+.14*slope;
       layer.face(roof,[P(-W,heel,s*drip),P(W,heel,s*drip),P(W,peak,0),P(-W,peak,0)],coverCode);
       // Folded zinc gutter behind the drip edge.
@@ -141,12 +169,14 @@ export function summitFrontage(layer,b,lot,city){
     const low=peak-front*slope,edge=h+rise*.53,tip=h+rise*.88;
     for(let j=0;j<count;j++){
       const a=lodge?u:(j-(count-1)/2)*w*.62;
-      face(wood,P(a-half,low,front),P(a+half,low,front),P(a+half,edge,front),P(a-half,edge,front));
+      // The open louvred shutters fill the reveals on either side of
+      // the window. Use the existing dormer wall behind the glass.
+      panel(accent,a-half,a+half,low,edge,front,-1);
       face(wood,P(a-half,edge,front),P(a+half,edge,front),P(a,tip,front));
       const pane=half*.62,v=front+.04;
       capVolume(a,low,(front+d*.12)/2,2*half,edge-low,front-d*.12,tip-edge);
       panel(0x476071,a-pane,a+pane,low+.14,edge-.1,v,-4);
-      panel(stain,a-pane-.14,a+pane+.14,edge-.13,edge+.01,v+.03);
+      panel(stain,a-half,a+half,edge-.13,edge+.01,v+.03);
       if(lodge){
         panel(0x342d28,a-.49,a+.49,edge+.12,edge+(tip-edge)*.68,v,-1);
         for(const s of sides){

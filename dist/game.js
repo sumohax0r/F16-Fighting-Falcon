@@ -371,7 +371,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
         if($('duel').dataset.team!==m.team)$('duel').dataset.team=m.team;
       }
       const photo=m.id===3&&m.idRemaining!==undefined;
-      $('exposure').hidden=!m.radar&&!photo;
+      $('exposure').hidden=!m.radar&&!photo&&!m.order?.line;
       if(photo){
         const left=Math.ceil(m.idRemaining),speed=Math.round(Math.abs(m.closing)/5)*5;
         const trend=speed<10?'Speed matched':(m.closing>0?'Closing ':'Opening ')+speed+' kt';
@@ -382,6 +382,10 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
         const line=m.exposure>.004?'Radar exposure  '+Math.round(m.exposure*100)+'%':'Below radar';
         if($('exposure').textContent!==line)$('exposure').textContent=line;
         $('exposure').classList.toggle('hot',m.exposure>.01);
+      }else if(m.order){
+        const strip=$('exposure');
+        if(strip.textContent!==m.order.line)strip.textContent=m.order.line;
+        strip.classList.toggle('hot',m.order.missed);
       }
       instruction($('taskText'),taskKey(settings,u.gamepad,m,f,tilt),m.text);
       $('progress').firstElementChild.style.width=clamp(m.ratio)*100+'%';

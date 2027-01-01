@@ -126,7 +126,7 @@ function fasteners({ctx,profile},points,r=.009){
 
 // Directional film behind seals, drains and vent louvers. The two axes
 // of each atlas have different scales, particularly on the fuselage.
-function wash({ctx,patch,random,profile},x,y,width,reach,angle=0){
+function wash({ctx,random,profile},x,y,width,reach,angle=0){
   ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(reach,width);
   if(profile){
     // Dirt catches at the seal and fans out downstream.
@@ -135,11 +135,16 @@ function wash({ctx,patch,random,profile},x,y,width,reach,angle=0){
     chart.fillStyle=runoff;chart.beginPath();chart.moveTo(0,-.41);
     chart.lineTo(1,-.79);chart.lineTo(1,.72);chart.lineTo(0,.39);chart.fill();
   }
+  // A soft deposit fades across the flow as well as along it. Keep the
+  // narrow, longer oil tracks inside the width of the source fitting.
+  const film=ctx.createRadialGradient(0,0,0,.25,0,.75);
+  film.addColorStop(0,'rgba(42,32,22,.29)');
+  film.addColorStop(.46,'rgba(71,56,41,.13)');
+  film.addColorStop(1,'rgba(67,52,32,0)');
+  ctx.fillStyle=film;ctx.fillRect(0,-.75,1,1.5);
   const trail=ctx.createLinearGradient(0,0,1,0);
-  trail.addColorStop(0,'rgba(42,32,22,.29)');
-  trail.addColorStop(.24,'rgba(71,56,41,.15)');
+  trail.addColorStop(0,'rgba(52,39,28,.25)');
   trail.addColorStop(1,'rgba(67,52,32,0)');
-  patch([[0,-.45],[.73,-.73],[1,.17],[.91,.67],[0,.46]],trail);
   ctx.fillStyle=trail;
   for(let i=0;i<11;i++)ctx.fillRect(0,random()-.5,.15+random()*.84,.018+random()*.049);
   ctx.restore();
@@ -174,17 +179,24 @@ function shield(p,ax,ay,bx,by,width){
 }
 
 function cover(p,x,y,r){
-  const {circle,line}=p;
+  const {ctx,circle,line}=p;
   if(p.profile){
     const chart=p.profile.align(p.ctx);
     chart.beginPath();chart.arc(x,y,r,0,Math.PI*2);
     chart.fillStyle='#ae7834';chart.fill();
     chart.lineWidth=.016;chart.strokeStyle='#25cae7';chart.stroke();
+    chart.beginPath();chart.arc(x,y,r*.56,0,Math.PI*2);
+    chart.lineWidth=.012;chart.strokeStyle='#4c75d2';chart.stroke();
   }
+  // Rolled lip and a recessed quarter-turn lock. The countersink also
+  // catches dirt in the profile without painting over the screw heads.
+  const lip=ctx.createLinearGradient(x-r,y-r,x+r,y+r);
+  lip.addColorStop(0,'#828f9a');lip.addColorStop(.37,'#d1d5d2');
+  lip.addColorStop(.72,'#a6b0b7');lip.addColorStop(1,'#777f86');
   circle(x,y+.006,r+.004,'rgba(246,245,232,.75)');
   circle(x,y,r+.003,'#59636c');
-  circle(x,y,r-.007,'#b4bdc3');
-  circle(x,y,r*.58,'#747f85');
+  circle(x,y,r-.007,lip);
+  circle(x,y,r*.58,'#515c63');
   circle(x,y+.003,r*.46,'#cdd2d4');
   line([[x-r*.23,y-.004],[x+r*.23,y+.004]],'#4e565b',.011);
   const bolts=[];
@@ -195,21 +207,65 @@ function cover(p,x,y,r){
   fasteners(p,bolts,.007);
 }
 
+const flaperon=x=>1.899+(x-1.071)*.167;
+
+function wingSkin({ctx,patch,line,profile}){
+  // Slightly different sun fade between the existing rows of rivets.
+  // Use the long swept joints, leaving the control surfaces independent.
+  const cool='rgba(35,53,70,.075)',warm='rgba(248,235,213,.084)';
+  patch([[1.51,.176],[2.08,.15],[2.08,.816],[1.51,.833]],cool);
+  patch([[2.08,.15],[2.112,.148],[2.64,.506],[2.64,.798],[2.08,.816]],warm);
+  patch([[3.26,.924],[3.79,1.281],[3.26,1.295]],cool);
+  patch([[2.64,1.31],[3.26,1.295],[3.26,1.534],[2.64,1.55]],cool);
+  patch([[3.26,1.534],[3.91,1.518],[3.91,1.889],[3.26,1.906]],warm);
+
+  // A rounded, rubbed lip on either side of the flaperon gap. The
+  // shadow reaches farther onto the moving surface behind the seal.
+  const a=1.387,b=3.74,za=flaperon(a),zb=flaperon(b);
+  const seal=ctx.createLinearGradient(a+.005,za-.03,a-.02,za+.12);
+  seal.addColorStop(0,'rgba(40,46,55,0)');
+  seal.addColorStop(.11,'rgba(235,231,212,.28)');
+  seal.addColorStop(.2,'rgba(21,30,37,.59)');
+  seal.addColorStop(.39,'rgba(40,46,55,.21)');
+  seal.addColorStop(1,'rgba(40,46,55,0)');
+  patch([[a,za-.031],[b,zb-.031],[b,zb+.125],[a,za+.125]],seal);
+  if(profile){
+    const chart=profile.align(ctx);
+    chart.beginPath();chart.moveTo(a,za);chart.lineTo(b,zb);
+    chart.strokeStyle='#8ece48';chart.lineWidth=.042;chart.stroke();
+    chart.strokeStyle='#2837dc';chart.lineWidth=.017;chart.stroke();
+  }
+
+  // The non-slip coating is burnished along the route to the crew step.
+  const track=[[1.378,-.76],[1.39,.491],[1.49,.671],[1.443,1.209],[1.218,1.56],[1.085,2.57]];
+  patch([[1.293,-.92],[1.45,-.83],[1.45,.434],[1.589,.65],[1.532,1.252],
+    [1.27,1.632],[1.148,2.71],[.877,2.71],[1.114,.01]],'rgba(37,45,54,.23)');
+  ctx.save();ctx.lineJoin='round';ctx.lineCap='round';
+  line(track,'rgba(220,211,186,.08)',.148);
+  line(track,'rgba(236,228,208,.105)',.078);
+  ctx.restore();
+  if(profile){
+    const chart=profile.align(ctx);
+    chart.save();chart.lineJoin='round';chart.lineCap='round';chart.beginPath();
+    for(const [x,z] of track)chart.lineTo(x,z);
+    chart.strokeStyle='rgba(128,12,217,.41)';chart.lineWidth=.17;chart.stroke();
+    chart.strokeStyle='rgba(128,212,14,.57)';chart.lineWidth=.078;chart.stroke();
+    chart.restore();
+  }
+}
+
 export function wingDetails(p,edge){
   const {line,patch}=p;
+  wingSkin(p);
   shield(p,1.39,edge(1.39),4.68,edge(4.68),.064);
   shield(p,1.075,4.077,2.924,5.706,.08);
-  // Wing-root non-slip coating and the polished path to the step.
-  patch([[1.293,-.92],[1.45,-.83],[1.45,.434],[1.589,.65],[1.532,1.252],
-    [1.27,1.632],[1.148,2.71],[.877,2.71],[1.114,.01]],'rgba(37,45,54,.18)');
-  line([[1.378,-.76],[1.39,.491],[1.49,.671],[1.443,1.209],[1.218,1.56]],'rgba(226,222,209,.13)',.09);
   for(const [x,z] of [[1.8,.48],[1.8,.70],[1.8,.92],[2.35,.48],[2.35,.70],[2.35,.92],[2.9,.92]]){
     cover(p,x,z,.066);
   }
   cover(p,1.27,4.53,.087);
   // The hinge grease and access slots follow each flaperon pivot.
   for(const x of [1.53,1.989,2.41,2.653,2.924,3.287,3.637]){
-    const z=1.899+(x-1.071)*.167;
+    const z=flaperon(x);
     wash(p,x,z+.015,.079,.43,Math.PI/2);
     const plate=[[x-.051,z-.012],[x-.041,z-.077],[x-.022,z-.095],[x+.031,z-.086],[x+.052,z+.004]];
     patch(plate,'rgba(173,175,172,.51)');
@@ -248,6 +304,24 @@ export function bodyDetails(p,side){
   for(let j=0;j<4;j++)line([[-.128,.002+.018*j],[.121-.018*(j%3),.002+.018*j]],'#54575b',.009);
   ctx.restore();
 
+  // Side vents share the six slots already drawn on each hatch. A
+  // recessed throat and rolled upper edge resolve even at half size.
+  const vents=[-5.27,-2.18,-.82,1.32,3.81],chart=p.profile?.align(ctx);
+  const slot=ctx.createLinearGradient(0,1.512,0,1.7);
+  slot.addColorStop(0,'rgba(34,37,39,.26)');
+  slot.addColorStop(.18,'rgba(22,30,36,.72)');
+  slot.addColorStop(.86,'rgba(42,47,53,.57)');
+  slot.addColorStop(1,'rgba(149,153,149,.21)');
+  ctx.fillStyle=slot;
+  if(chart)chart.fillStyle='#4240dd';
+  for(const x of vents)for(let i=0;i<6;i++){
+    const u=x+.027*i;
+    ctx.fillRect(u-.008,1.512,.016,.188);
+    chart?.fillRect(u-.008,1.512,.016,.188);
+  }
+  ctx.fillStyle='rgba(244,239,224,.45)';
+  for(const x of vents)for(let i=0;i<6;i++)ctx.fillRect(x+.027*i+.008,1.525,.006,.157);
+
   // The three louver banks face aft. Light dust collects on the lips,
   // darker streaks start between slats and disperse over the next frame.
   for(const [x,y] of [[-.174,.591],[1.598,.591],[3.407,.707]]){
@@ -269,9 +343,22 @@ export function bodyDetails(p,side){
   const hot=ctx.createLinearGradient(3.64,0,5.32,0);
   hot.addColorStop(0,'rgba(85,64,53,0)');
   hot.addColorStop(.67,'rgba(87,67,48,.089)');
-  hot.addColorStop(.9,'rgba(69,56,53,.18)');
-  hot.addColorStop(1,'rgba(36,44,55,.34)');
+  hot.addColorStop(.8,'rgba(128,92,54,.16)');
+  hot.addColorStop(.89,'rgba(87,67,74,.23)');
+  hot.addColorStop(.95,'rgba(53,63,85,.32)');
+  hot.addColorStop(1,'rgba(36,44,55,.42)');
   ctx.fillStyle=hot;ctx.fillRect(3.64,0,1.68,Math.PI);
+  // Burnished collar where the painted skin meets the nozzle shroud.
+  const collar=ctx.createLinearGradient(5.23,0,5.315,0);
+  collar.addColorStop(0,'#414652');collar.addColorStop(.21,'#85818a');
+  collar.addColorStop(.58,'#aca79c');collar.addColorStop(.81,'#848485');
+  collar.addColorStop(1,'#414857');
+  ctx.fillStyle=collar;ctx.fillRect(5.23,0,.085,Math.PI);
+  if(p.profile){
+    const chart=p.profile.align(ctx);
+    chart.fillStyle='#94a31b';chart.fillRect(5.237,0,.071,Math.PI);
+    chart.fillStyle='#516aa0';chart.fillRect(5.302,0,.013,Math.PI);
+  }
   for(let i=0;i<16;i++){
     const y=.176+i*.182;
     wash(p,4.97,y,.036+random()*.05,.24+random()*.25);

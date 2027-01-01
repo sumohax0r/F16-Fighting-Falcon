@@ -17,6 +17,9 @@ const pavers=[0xe6d5bf,0xbfa88e,0xd4b596,0xeee0ca,0xd1cbc0,0xb3b1a3];
 const canvas=[0x167d82,0x21618a,0xd55f44,0xe59e39,0x34836d];
 const decks=['pool','garden','terrace','garden','terrace'];
 const white=0xfffaec,stone=0xdac8b3,teak=0x845133;
+// Four cuts per bay, from shallow segmental arches to pointed ones.
+// Shoulder position as a fraction of the span, then the two heights in metres.
+const arches=[[.24,2.31,2.76],[.15,2.10,2.68],[.30,2.31,2.64]];
 
 export function solanaFrontage(layer,b,lot,city){
   const {x,z,w,d,bottom,dx,dz,glassId}=b;
@@ -55,8 +58,13 @@ export function solanaFrontage(layer,b,lot,city){
     for(const s of [-1,1]){
       const u=w+.42,v=s*(d+.45);
       layer.face(paint,[P(s*w,h,-d),P(s*w,h,d),P(s*w,h+pitch,0)]);
-      layer.face(0x675143,[P(s*(w+.025),h+.3,-.53),P(s*(w+.025),h+.3,.53),
-        P(s*(w+.025),h+1.02,.53),P(s*(w+.025),h+1.02,-.53)],-1);
+      // Glazed ceramic surrounds on the gable vents, clear of the eaves.
+      const vent=(radius,out,color,surface)=>{
+        const a=s*(w+out),y=h+pitch*.42;
+        layer.face(color,[P(a,y,-radius),P(a,y-radius,0),P(a,y,radius),P(a,y+radius,0)],surface);
+      };
+      vent(.82,.035,key&64?tile:accent,0);
+      vent(.57,.065,0x594034,-1);
       layer.face(tile,[P(-u,h,v),P(u,h,v),P(u,h+pitch,0),P(-u,h+pitch,0)],-8);
       panel(0x87432d,-u,u,h-.2,h,v);
       panel(white,-w,w,h-.44,h-.2,s*(d+.03));
@@ -175,24 +183,28 @@ export function solanaFrontage(layer,b,lot,city){
     }
     strike(0,3.03,front+.14,2*r+.84,.19,.36);
     strike(0,.03,d+.94,2*r+.64,.18,1.81);
+    const [run,foot,shoulder]=arches[(key>>>12)%arches.length];
+    const arch=[foot,shoulder,2.92,shoulder,foot];
+    const trim=key&32?tile:stone;
     for(let i=0;i<=3;i++){
       const a=r*(2*i/3-1);
       block(a,.21,front,.36,2.91,.4,white);
       strike(a,.21,front,.36,2.91,.4);
       panel(stone,a-.25,a+.25,.21,.55,front+.22);
       if(key&2)panel(accent,a-.18,a+.18,.55,.69,front+.22);
-      panel(stone,a-.26,a+.26,2.24,2.42,front+.22);
-      panel(white,a-.26,a+.26,2.42,2.42,front-.2,front+.22);
+      layer.face(trim,[P(a-.18,foot-.07,front+.22),P(a+.18,foot-.07,front+.22),
+        P(a+.29,foot+.11,front+.22),P(a-.29,foot+.11,front+.22)]);
+      panel(white,a-.29,a+.29,foot+.11,foot+.11,front-.2,front+.22);
       if(i===3)break;
-      const arch=k=>2.31+.61*Math.sin(k*Math.PI/4);
-      const mid=a+r/3;
-      layer.face(key&32?tile:stone,[P(mid-.135,2.88,front+.19),P(mid+.135,2.88,front+.19),
+      const mid=a+r/3,span=2*r/3;
+      const cuts=[a,a+span*run,mid,a+span*(1-run),a+span];
+      layer.face(trim,[P(mid-.135,2.88,front+.19),P(mid+.135,2.88,front+.19),
         P(mid+.21,3.19,front+.19),P(mid-.21,3.19,front+.19)]);
       for(let j=0;j<4;j++){
-        layer.face(white,[P(a+r*j/6,arch(j),front+.16),P(a+r*(j+1)/6,arch(j+1),front+.16),
-          P(a+r*(j+1)/6,3.19,front+.16),P(a+r*j/6,3.19,front+.16)]);
-        layer.face(stone,[P(a+r*j/6,arch(j),front+.16),P(a+r*(j+1)/6,arch(j+1),front+.16),
-          P(a+r*(j+1)/6,arch(j+1),front-.18),P(a+r*j/6,arch(j),front-.18)]);
+        const left=cuts[j],right=cuts[j+1],low=arch[j],high=arch[j+1];
+        const A=P(left,low,front+.16),B=P(right,high,front+.16);
+        layer.face(white,[A,B,P(right,3.19,front+.16),P(left,3.19,front+.16)]);
+        layer.face(trim,[A,B,P(right,high,front-.18),P(left,low,front-.18)]);
       }
     }
   }else{
@@ -205,16 +217,20 @@ export function solanaFrontage(layer,b,lot,city){
     // storefront has a low stone plinth and a shaded fanlight above it.
     const opening=Math.min(1.34,r*.22);
     for(let i=0;i<9;i++){
-      const a=r*(2*i/9-1),c=i%2?white:accent;
-      panel(c,a,a+2*r/9,3.56,2.98,d,d+2.24);
-      panel(c,a,a+2*r/9,2.98,2.71,d+2.24);
+      const a=r*(2*i/9-1),b=a+2*r/9,c=i%2?white:accent;
+      panel(c,a,b,3.56,2.98,d,d+2.24);
+      // Scalloped canvas between the stays. The lowest point still
+      // meets the same swept edge as the straight canvas on other shops.
+      const hem=key&64?2.71:2.84;
+      panel(c,a,b,2.98,hem,d+2.24);
+      if(hem>2.71)layer.face(c,[P(a,hem,d+2.24),P(b,hem,d+2.24),P((a+b)/2,2.71,d+2.24)]);
       if(i===1||i===7)panel(teak,a,a+.18,.39,3.43,d+.09);
     }
     panel(teak,-r,r,2.37,2.49,d+.09);
     panel(stone,-r,r,.38,.55,d+.1);
     panel(teak,-opening,opening,.04,2.4,d+.145);
     panel(white,-opening,opening,2.49,2.68,d+.145);
-    panel(accent,-r,r,2.71,2.78,d+2.27);
+    panel(accent,-r,r,2.91,2.98,d+2.27);
     strike(0,2.71,d+2.2,2*r,.27,.08);
     for(const side of [-1,1]){
       block(side*r,0,d+.64,.56,h-.43,1.56,white);
@@ -240,15 +256,24 @@ export function solanaFrontage(layer,b,lot,city){
         strike(0,y+.22,edge,2*r,.84,.08);
         panel(0xb19c87,-r,r,y-.29,y-.29,s*d,edge);
         panel(white,-r,r,y+1.06,y+1.06,edge,edge-s*.15);
-        // Recessed timber screens shade the end bays. The alternating
-        // opening leaves the corner view clear on every second floor.
+        // Some louvres fold out over the balcony on a triangular stay.
+        // Keep them below the slab and inside the existing glass returns.
+        const floor=Math.round(y/3.8);
         for(const t of [-1,1]){
           sidePanel(stone,t*r,y-.29,y,s*d,edge);
           sidePanel(0x729b99,t*r,y,y+.95,s*d,edge,-4);
           sidePanel(white,t*r,y+.95,y+1.06,s*d,edge);
           const a=t*r*.5;
           panel(white,a-.065,a+.065,y+.22,y+.95,edge+s*.03);
-          const end=t*(r-.38),inside=end-t*(Math.round(y/3.8)%2?1.34:2.04);
+          const end=t*(r-.38),inside=end-t*(floor%2?1.34:2.04);
+          if(((key>>>16)+floor+(t===sign?1:0))%3){
+            const hinge=s*(d+.1),tip=s*(d+(floor%2?1.22:.94));
+            layer.face(key&8?teak:accent,[P(end,y+1.43,tip),P(inside,y+1.43,tip),
+              P(inside,y+3.02,hinge),P(end,y+3.02,hinge)],-1);
+            layer.face(stone,[P(end,y+1.43,tip),P(end,y+1.43,hinge),P(end,y+3.02,hinge)]);
+            panel(white,end,inside,y+1.31,y+1.43,tip);
+            continue;
+          }
           layer.face(teak,[P(end,y,s*(d+.18)),P(inside,y,s*(d+.18)),
             P(inside,y+2.87,s*(d+.18)),P(end,y+2.87,s*(d+.18))],-1);
           panel(white,inside-.065,inside+.065,y,y+2.87,s*(d+.21));

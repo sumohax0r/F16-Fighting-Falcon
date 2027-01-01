@@ -13,8 +13,11 @@ uniform float treadBias[${patches}];
 uniform vec4 treadBounds;
 float tireMark(vec2 point){
   if(!surfaceTracks||treadBounds.x>treadBounds.z)return 0.;
-  float pixel=max(length(dFdx(point)),length(dFdy(point)));
-  if(pixel>=.53||any(lessThan(point,treadBounds.xy))||any(greaterThan(point,treadBounds.zw)))return 0.;
+  vec2 dx=dFdx(point),dy=dFdy(point);
+  if(any(lessThan(point,treadBounds.xy))||any(greaterThan(point,treadBounds.zw)))return 0.;
+  float area=max(dot(dx,dx),dot(dy,dy));
+  if(area>=.53*.53)return 0.;
+  float pixel=sqrt(area);
   float ink=0.;
   for(int i=0;i<${patches};i++){
     vec4 stamp=treadStamp[i]; // length, inking at start and stop, fade
@@ -31,8 +34,11 @@ float tireMark(vec2 point){
     // Let loading widen the patch, filtering out the ribs before the edges.
     float radius=.074+.03*rubber,aa=.015+.4*pixel;
     float width=1.-smoothstep(radius-aa,radius+aa,edge);
+    // Feather the shoulder of a lightly loaded tire. Average out the
+    // three grooves once their spacing is smaller than a pixel.
     float rib=min(edge,abs(edge-.034));
-    width*=1.-.58*(1.-smoothstep(.002,.006,rib))*(1.-smoothstep(.004,.019,pixel));
+    float grooves=mix(.125,1.-smoothstep(.002,.006,rib),1.-smoothstep(.004,.019,pixel));
+    width*=(1.-.58*grooves)*(1.-.31*(1.-rubber)*smoothstep(.044,.10,edge));
     float ends=1.-smoothstep(0.,.1,max(-reach,reach-stamp.x));
     ink=max(ink,width*ends*rubber*stamp.w);
   }
@@ -53,7 +59,7 @@ export function surfaceClimate(site,noiseTexture){
   };
   const markedAt=new Float64Array(patches);
   const axis=new Vector3(),axle=new Vector3();
-  let head=-1,writing=false,alive=false;
+  let head=-1,writing=false,alive=false,fadeAt=Infinity;
 
   function contact(time,dt,f){
     const paved=site===carrier?f?.surface==='carrier':f?.surface==='runway'||f?.surface==='pavement';
@@ -93,14 +99,17 @@ export function surfaceClimate(site,noiseTexture){
         writing=alive=true;
       }
     }else writing=false;
-    if(!alive)return;
+    // Stationary stamps retain their exact opacity and bounds for 75 s.
+    if(!alive||(!writing&&time<fadeAt))return;
     bounds.set(Infinity,Infinity,-Infinity,-Infinity);
+    fadeAt=Infinity;
     alive=false;
     for(let i=0;i<patches;i++){
       const mark=stamps[i];
       if(mark.w<=0)continue;
       mark.w=unit((120-(time-markedAt[i]))/45);
       if(mark.w<=0)continue;
+      fadeAt=Math.min(fadeAt,markedAt[i]+75);
       const line=lines[i],x=line.x+line.z*mark.x,z=line.y+line.w*mark.x;
       bounds.x=Math.min(bounds.x,line.x-1.6,x-1.6);
       bounds.y=Math.min(bounds.y,line.y-1.6,z-1.6);

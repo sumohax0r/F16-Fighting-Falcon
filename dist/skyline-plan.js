@@ -100,8 +100,10 @@ function plan(city){
   const bucket=(x,z)=>Math.floor(x/96)*65536+Math.floor(z/96);
   const streets=new Map(),blocks=new Map();
   function add(grid,key,item){
-    if(!grid.has(key))grid.set(key,[]);
-    grid.get(key).push(item);
+    const items=grid.get(key);
+    if(!items)grid.set(key,[item]);
+    // Consecutive samples of a long street share several buckets.
+    else if(items[items.length-1]!==item)items.push(item);
   }
   function occupy(l){
     const key=bucket(l.x-city.x,l.z-city.z);
@@ -118,15 +120,19 @@ function plan(city){
   }
   // Place frontage on real links, leaving gaps at junctions and along
   // greenways. Keep the wings of each building clear of advancing roads.
-  function clearance(x,z){
-    let best=1e6;
-    for(const s of streets.get(bucket(x,z))||[]){
-      const u=x-s.x,v=z-s.z;
-      if(Math.abs(u)>s.len+86||Math.abs(v)>s.len+86)continue;
+  function nearStreet(x,z,pad){
+    const links=streets.get(bucket(x,z));
+    if(!links)return false;
+    // All callers need only a clearance threshold. Stop at the first
+    // obstruction and avoid measuring a length for every nearby street.
+    for(const s of links){
+      const u=x-s.x,v=z-s.z,r=s.width+pad;
+      if(Math.abs(u)>s.len+r||Math.abs(v)>s.len+r)continue;
       const t=Math.min(s.len,Math.max(0,u*s.dx+v*s.dz));
-      best=Math.min(best,Math.hypot(u-t*s.dx,v-t*s.dz)-s.width);
+      const dx=u-t*s.dx,dz=v-t*s.dz;
+      if(dx*dx+dz*dz<r*r)return true;
     }
-    return best;
+    return false;
   }
   for(const {line,width,length,district} of roads){
     const rural=district==='rural',homes=district==='suburb';
@@ -155,7 +161,7 @@ function plan(city){
         const x=px+side*dz*reach,z=pz-side*dx*reach;
         if(x>a*120-8&&x<b*120+8&&z>c*120-8&&z<d*120+8)continue;
         const wx=Math.abs(dx)*w+Math.abs(dz)*depth,wz=Math.abs(dz)*w+Math.abs(dx)*depth;
-        if(Math.abs(x)<wx/2+21||Math.abs(z)<wz/2+21||clearance(x,z)<size+4)continue;
+        if(Math.abs(x)<wx/2+21||Math.abs(z)<wz/2+21||nearStreet(x,z,size+4))continue;
         const X=x+city.x,Z=z+city.z;
         if(blocks.get(bucket(x,z))?.some(l=>Math.abs(X-l.x)<(wx+(l.wx??l.w))/2+5&&Math.abs(Z-l.z)<(wz+(l.wz??l.d))/2+5))continue;
         // Long drives must not run through the house on the next bend.
@@ -163,7 +169,7 @@ function plan(city){
           let obstructed=false;
           for(let t=width+4;t<reach-depth/2-3;t+=4){
             const fx=px+side*dz*t,fz=pz-side*dx*t;
-            if(clearance(fx,fz)<2.8||blocks.get(bucket(fx,fz))?.some(l=>
+            if(nearStreet(fx,fz,2.8)||blocks.get(bucket(fx,fz))?.some(l=>
               Math.abs(fx+city.x-l.x)<(l.wx??l.w)/2+3&&Math.abs(fz+city.z-l.z)<(l.wz??l.d)/2+3)){
               obstructed=true;break;
             }
@@ -191,7 +197,7 @@ function plan(city){
       const v=(rand()-.5)*(l.core?82:l.d+11);
       const dx=l.dx??1,dz=l.dz??0;
       const a=x+dx*u-dz*v,b=z+dz*u+dx*v;
-      if(Math.min(Math.abs(a),Math.abs(b))<24||clearance(a,b)<3.6)continue;
+      if(Math.min(Math.abs(a),Math.abs(b))<24||nearStreet(a,b,3.6))continue;
       if(blocks.get(bucket(a,b))?.some(m=>m!==l&&Math.abs(m.x-city.x-a)<(m.wx??m.w)/2+3&&Math.abs(m.z-city.z-b)<(m.wz??m.d)/2+3))continue;
       const height=5+rand()*6.5;
       trees.push([a+city.x,city.y,b+city.z,height,height*.76,rand()]);
@@ -216,7 +222,7 @@ function plan(city){
       const x=u+dz*r,z=v-dx*r;
       const wx=Math.abs(dx)*w+Math.abs(dz)*depth,wz=Math.abs(dz)*w+Math.abs(dx)*depth;
       const key=bucket(x,z),size=Math.hypot(w,depth)*.5;
-      if(clearance(x,z)<size+5||Math.min(Math.abs(x),Math.abs(z))<size+22)continue;
+      if(nearStreet(x,z,size+5)||Math.min(Math.abs(x),Math.abs(z))<size+22)continue;
       const X=x+city.x,Z=z+city.z;
       if(blocks.get(key)?.some(m=>Math.abs(m.x-X)<(wx+(m.wx??m.w))/2+5&&
         Math.abs(m.z-Z)<(wz+(m.wz??m.d))/2+5))continue;
@@ -230,7 +236,7 @@ function plan(city){
       }
       for(let t=0;t<r&&!blocked;t+=3){
         const ax=u+dz*t,az=v-dx*t;
-        blocked=clearance(ax,az)<4||blocks.get(bucket(ax,az))?.some(m=>m!==l&&
+        blocked=nearStreet(ax,az,4)||blocks.get(bucket(ax,az))?.some(m=>m!==l&&
           Math.abs(m.x-city.x-ax)<(m.wx??m.w)/2+4&&Math.abs(m.z-city.z-az)<(m.wz??m.d)/2+4);
       }
       if(blocked)continue;
@@ -285,18 +291,22 @@ export function cityLots(city){return cityPlan(city).lots}
 
 export function inCity(x,z,padding=0){
   for(const c of cities){
-    if(Math.abs(x-c.x)>2350+padding||Math.abs(z-c.z)>2350+padding)continue;
+    const dx=x-c.x,u=Math.abs(dx);
+    if(u>2350+padding)continue;
+    const dz=z-c.z,v=Math.abs(dz);
+    if(v>2350+padding)continue;
     // Protect the two marked low-level approaches from isolated treetops.
-    const u=Math.abs(x-c.x),v=Math.abs(z-c.z);
     if(Math.min(u,v)<20+padding&&Math.max(u,v)<820+padding)return true;
-    if(padding>480||cityPlan(c).distance(x-c.x,z-c.z)<padding+12)return true;
+    if(padding>480||cityPlan(c).distance(dx,dz)<padding+12)return true;
   }
   return false;
 }
 
 export function trafficHeight(x,z,height){
   for(const c of cities){
-    const d=Math.hypot(x-c.x,z-c.z);
+    const dx=x-c.x,dz=z-c.z;
+    if(Math.abs(dx)>=3200||Math.abs(dz)>=3200)continue;
+    const d=Math.hypot(dx,dz);
     if(d<3200)height=Math.max(height,c.y+Math.max(55,510-.33*Math.max(0,d-750)));
   }
   return height;

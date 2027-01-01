@@ -67,8 +67,12 @@ function buildFerry(){
     for(const k of sides){
       pad(vest,k*.105,1.213,-.147,.165,.434,.084);
       pad(vest,k*.147,1.408,-.026,.105,.076,.28);
-      pad(ivory,k*.147,1.448,-.064,.088,.014,.076);
-      pad(ivory,k*.107,1.352,-.192,.078,.085,.015);
+      // Sewn reflective patches have only one visible face.
+      const u=k*.147,v=k*.107;
+      close.panel(ivory,p(u-.044,1.455,-.102),p(u-.044,1.455,-.026),
+        p(u+.044,1.455,-.026),p(u+.044,1.455,-.102));
+      close.panel(alloy,p(v-.039,1.31,-.2),p(v-.039,1.395,-.2),
+        p(v+.039,1.395,-.2),p(v+.039,1.31,-.2),ivory);
     }
     pad(rubber,0,1.094,0,.394,.043,.39);
     pad(alloy,0,1.094,-.198,.072,.062,.023);
@@ -411,6 +415,69 @@ function buildFerry(){
 // fittings across all decks drop out together as the camera pulls away.
 function fittings(shell,{box,line,post,rod,panel,finish}){
   const yellow=0xf9b637,alloy=0xb7c7ca,seam=0x364853;
+  // Weathered boarding lanes. Stagger the butt joints on successive
+  // strips and let the steel deck show through the narrow caulking gaps.
+  const plank=[0x99816c,0xa38c72,0x947965,0x99806c,0xaa9277];
+  for(const s of sides){
+    for(let j=0;j<16;j++){
+      const w=.245,x=s*(1.183+j*.261)-(s<0?w:0);
+      let z=13.85;
+      for(let i=0;z<27.1;i++){
+        const end=Math.min(27.1,z+(i?3.35:.7+.83*(j%4)));
+        const color=plank[(i*3+j*7+s+1)%plank.length];
+        panel(color,[x,7.015,z],[x,7.015,end],[x+w,7.015,end],[x+w,7.015,z],0x806c5b);
+        z=end+.018;
+      }
+    }
+    for(const z of [16,18.58,21.16,23.74,26.32]){
+      const a=s*3-1.71,b=s*3+1.71;
+      // Soft contact shade between the seat supports.
+      for(const k of sides){
+        const x=k>0?a:b,u=k>0?b:a;
+        panel(0x594c41,[x,7.024,z],[x,7.024,z+k*.31],[u,7.024,z+k*.31],[u,7.024,z],0x85705e);
+      }
+    }
+    // Match the flare of the straight midship plating. Iron oxide washes
+    // out below the drain slots and each fender leaves a different scuff.
+    const skin=(y,z)=>[s*(7*(1+(y-3.8)*.005/.7)+.013),y,z];
+    for(let j=0;j<12;j++){
+      const z=-10+j*2.87,r=(j*5+7+s)%9;
+      for(const k of sides){
+        const t=z+k*.505,h=3.13+.026*((r+3*k+9)%8);
+        panel(0xc8beb0,skin(h,t-.014*s),skin(3.375,t-.064*s),skin(3.375,t+.064*s),
+          skin(h,t+.014*s),r%3?0x946644:0x735846);
+      }
+    }
+    for(const z of [4,11,18]){
+      for(let j=0;j<5;j++){
+        const h=1.74+j*.19,offset=.019*((z+j*3)%9-4),x=s*7.176;
+        panel(0x313c41,[x,h,z+offset-.11*s],[x,h+.035,z+offset-.1*s],
+          [x,h+.078,z+offset+.124*s],[x,h+.049,z+offset+.128*s],j===2?0x968675:0x566064);
+      }
+    }
+    // Painted load line and graduated freeboard marks beside the rub rail.
+    const load=(y,z)=>[s*(7*(.974+.02*(y-.7)/1.88)+.014),y,z];
+    const mark=(j,r)=>load(1.79+r*Math.cos(j*Math.PI/10),2+s*r*Math.sin(j*Math.PI/10));
+    for(let j=0;j<20;j++)panel(ivory,mark(j,.233),mark(j,.287),mark(j+1,.287),mark(j+1,.233));
+    const dash=(y,z,h,w)=>panel(ivory,load(y-h,z-w*s),load(y+h,z-w*s),load(y+h,z+w*s),load(y-h,z+w*s));
+    dash(1.79,2,.027,.448);
+    dash(1.823,1.376,.37,.025);
+    for(let j=0;j<5;j++)dash(1.51+j*.154,1.22,.021,.167);
+  }
+  // A folded swallowtail pennant on the starboard spreader. The two
+  // skins share the crease so either side reads on a banking pass.
+  line(alloy,.037,[2.61,16.23,-8],[2.61,17.7,-8]);
+  const folds=[[0,0,0],[.41,.12,.036],[.86,-.11,-.08],[1.28,.19,-.125],[1.92,.08,-.21]];
+  const flag=(i,f)=>{
+    const [z,x,y]=folds[i];
+    return [2.61+x,17.31+y+f*(.415-.024*i),-8+z-(i===4&&!f?.49:0)];
+  };
+  for(let i=0;i<4;i++)for(const k of sides){
+    const c=!i?ivory:k>0?blue:red;
+    const a=flag(i,0),b=flag(i,k),d=flag(i+1,k),e=flag(i+1,0);
+    panel(c,a,b,d,e);
+    panel(c,e,d,b,a);
+  }
   // Aft saloon exits face the boarding ramp and the upper bench aisle.
   for(const [y,z] of [[3.8,22.5],[7,13.5]]){
     shell.box(navy,0,y+1.3,z+.06,2.35,2.6,.1);

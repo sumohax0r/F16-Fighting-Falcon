@@ -53,7 +53,7 @@ test('Low Water · assisted flights from spawn with and without position fixes',
 });
 
 test('Low Water · only 135 frames on both banks earn the early signal',()=>{
-  for(const [west,east] of [[134,135],[135,134],[135,135]]){
+  for(const [west,east] of [[134,134],[134,135],[135,134],[135,135]]){
     const {m,s,f}=setup({c04:true,boat:'evidence'});
     s.phase='survey';s.side=1;
     for(let k=0;k<west;k++)s.strips[0].add(k);
@@ -64,12 +64,14 @@ test('Low Water · only 135 frames on both banks earn the early signal',()=>{
     }
     if(east===134){
       assert.ok(m.ready&&!m.done);
+      assert.match(m.text,west===135?/1 more for 90%/:/West bank below 90%/);
       m.action=true;
       tickStoryFlight(f,m,.1,quiet,quiet,ground);
     }
     assert.ok(m.done);
     assert.equal(s.flags.c11,west===135&&east===135);
     assert.match(s.reward,new RegExp('West '+west+'/150 .*East '+east+'/150'));
+    assert.match(s.reward,s.flags.c11?/north gate early/:/wait for soundings/);
   }
 });
 
@@ -117,6 +119,7 @@ test('Low Water · repeat frames, banking and overspeed cannot beat the tide',()
   assert.equal(s.strips[0].size,1);
   for(let i=0;i<5500;i++)tick();
   assert.match(f.failure,/rising tide/);
+  assert.match(f.failure,/West bank needed 112 more frames/);
   assert.ok(!m.done);
 });
 
@@ -131,10 +134,27 @@ test('Low Water · returning over a missing section repairs the survey',()=>{
   for(let k=0;k<=150;k++)pass(k,true);
   assert.equal(s.strips[0].size,105);
   assert.match(m.text,/Fill gap/);
-  for(let k=149;k>=45;k--)pass(k,false);
+  pass(149,false);
+  assert.match(m.text,/Next gap · 5\.6 NM/);
+  for(let k=148;k>=45;k--)pass(k,false);
   assert.equal(s.strips[0].size,105);
+  assert.match(m.text,/Filling gap/);
   for(let k=44;k>=0;k--)pass(k,false);
   assert.equal(s.strips[0].size,150);
   assert.equal(s.phase,'battle');
   assert.equal(s.battle.remaining,2);
+});
+
+test('Low Water · accepting the minimum closes the west strip without firing on the patrol',()=>{
+  const {f,m,s}=setup({c04:true,boat:'evidence'});
+  const messages=[];
+  f.forward.set(0,0,-1);
+  for(let k=0;k<=151;k++){
+    f.pos.set(-21400,k<113?180:400,7450-100*k);
+    m.action=k===151;
+    low.tick(f,m,.1,quiet,line=>messages.push(line),ground,s);
+  }
+  assert.equal(s.phase,'battle');
+  assert.equal(m.shots,0);
+  assert.match(messages.at(-1),/West accepted · No early signal/);
 });

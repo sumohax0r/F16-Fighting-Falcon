@@ -85,6 +85,27 @@ test('a pitched touchdown puts the skid under the compressed main gear and stops
   assert.deepEqual(u.treadStamp.value,before);
 });
 
+test('idle tire marks retain their bounds until they drain away, then accept a fresh landing',()=>{
+  const field=surfaceClimate(airport),u=field.uniforms;
+  const jet={surface:'runway',grounded:true,speed:62,touch:.6,pos:new Vector3(airport.x,37,30)};
+  field.update(1,{},4,jet);
+  jet.pos.z--;
+  field.update(1.02,{},4,jet);
+  const bounds=u.treadBounds.value.clone(),stamp=u.treadStamp.value.find(s=>s.w===1);
+  assert.ok(stamp);
+  field.update(75,{},4);
+  assert.deepEqual(u.treadBounds.value,bounds);
+  assert.equal(stamp.w,1);
+  field.update(98.52,{},4);
+  assert.ok(Math.abs(stamp.w-.5)<1e-6);
+  field.update(122,{},4);
+  assert.ok(u.treadBounds.value.x>u.treadBounds.value.z);
+  jet.pos.z=100;
+  field.update(122.02,{},4,jet);
+  assert.ok(u.treadStamp.value.some(s=>s.w===1));
+  assert.ok(u.treadBounds.value.y>bounds.w);
+});
+
 test('both runway surfaces and apron keep one pair of wheel tracks through a crosswind landing',t=>{
   const scene=new Scene(),cam=new PerspectiveCamera(),ctx=new Proxy({},{get:()=>()=>{}});
   const doc=globalThis.document;

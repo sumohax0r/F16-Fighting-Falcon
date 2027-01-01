@@ -1,7 +1,9 @@
 import * as T from './three.module.js';
+import {PressedMetal} from './mission-finish.js';
 
 // Metres, +Y up, -Z forward. Bake each static assembly into two draws.
-const paint=new T.MeshStandardMaterial({vertexColors:true,roughness:.78});
+const paint=new PressedMetal({vertexColors:true,roughness:.68});
+paint.defines.GROUND_COAT=1;
 const lamps=new T.MeshBasicMaterial({vertexColors:true,toneMapped:false});
 const iron=0x374349, rubber=0x1e2628, alloy=0x8b999c, ivory=0xe1e3d9,
   ochre=0xefa72c, vermilion=0xb84329, glass=0x244653, olive=0x677155,
@@ -12,38 +14,58 @@ const up=new T.Vector3(0,1,0);
 function assembly(name){
   const root=new T.Group();
   root.name=name;
-  const bins=[paint,lamps].map(material=>({material,p:[],n:[],c:[],i:[]}));
-  const v=new T.Vector3(), q=new T.Quaternion(), m=new T.Matrix4(), normal=new T.Matrix3();
+  const bins=[paint,lamps].map(material=>({material,parts:[],vertices:0,indices:0}));
+  const v=new T.Vector3(), scale=new T.Vector3(), q=new T.Quaternion(), angles=new T.Euler();
+  const start=new T.Vector3(), delta=new T.Vector3(), normal=new T.Matrix3(), color=new T.Color();
   function part(shape,tint,x,y,z,w,h,d,rotation,lit=false){
-    const {p,n,c,i}=bins[+lit], offset=p.length/3, color=new T.Color(tint);
-    m.compose(v.set(x,y,z),rotation || q.identity(),new T.Vector3(w,h,d));
-    normal.getNormalMatrix(m);
-    const {position,normal:normals}=shape.attributes;
-    for(let j=0;j<position.count;j++){
-      v.fromBufferAttribute(position,j).applyMatrix4(m).toArray(p,p.length);
-      v.fromBufferAttribute(normals,j).applyNormalMatrix(normal).toArray(n,n.length);
-      color.toArray(c,c.length);
-    }
-    for(const index of shape.index.array)i.push(offset+index);
+    const bin=bins[+lit];
+    // Classify before applying the dust gradients and the mission light bake.
+    const code=tint===glass||tint===0x315569||tint===0x345461?3:
+      tint===alloy||tint===0xc3ceca||tint===0x596569||tint===0x526063?2:
+      tint===rubber||tint===0x242728||tint===0x35393a||tint===0x292c2d?1:0;
+    const matrix=new T.Matrix4().compose(v.set(x,y,z),rotation||q.identity(),scale.set(w,h,d));
+    bin.parts.push({shape,tint,code,matrix});
+    bin.vertices+=shape.attributes.position.count;
+    bin.indices+=shape.index.count;
   }
   function box(t,x,y,z,w,h,d,rx=0,ry=0,rz=0,lit=false){
-    part(block,t,x,y,z,w,h,d,q.setFromEuler(new T.Euler(rx,ry,rz)),lit);
+    part(block,t,x,y,z,w,h,d,q.setFromEuler(angles.set(rx,ry,rz)),lit);
   }
   function drum(t,x,y,z,r,h,rx=0,rz=0,lit=false){
-    part(round,t,x,y,z,r,h,r,q.setFromEuler(new T.Euler(rx,0,rz)),lit);
+    part(round,t,x,y,z,r,h,r,q.setFromEuler(angles.set(rx,0,rz)),lit);
   }
   function bar(t,a,b,width){
-    const start=new T.Vector3(...a), delta=new T.Vector3(...b).sub(start);
+    start.fromArray(a);delta.fromArray(b).sub(start);
     const middle=start.addScaledVector(delta,.5);
     part(block,t,middle.x,middle.y,middle.z,width,delta.length(),width,q.setFromUnitVectors(up,delta.normalize()));
   }
   function finish(){
-    for(const {material,p,n,c,i} of bins){
-      if(!i.length) continue;
+    // Vertex order is also the address into the offline light bake. Write
+    // straight into the final buffers, retaining that order for all LODs.
+    for(const {material,parts,vertices,indices} of bins){
+      if(!indices)continue;
+      const p=new Float32Array(vertices*3),n=new Float32Array(p.length),c=new Float32Array(p.length);
+      const codes=material===paint?new Uint8Array(vertices):null;
+      const i=vertices>65535?new Uint32Array(indices):new Uint16Array(indices);
+      let base=0,index=0;
+      for(const {shape,tint,code,matrix} of parts){
+        const {position,normal:normals}=shape.attributes,src=shape.index.array;
+        normal.getNormalMatrix(matrix);
+        color.set(tint);
+        for(let j=0,k=base*3;j<position.count;j++,k+=3){
+          v.fromBufferAttribute(position,j).applyMatrix4(matrix).toArray(p,k);
+          v.fromBufferAttribute(normals,j).applyNormalMatrix(normal).toArray(n,k);
+          color.toArray(c,k);
+        }
+        if(codes&&code)codes.fill(code,base,base+position.count);
+        for(let j=0;j<src.length;j++)i[index++]=base+src[j];
+        base+=position.count;
+      }
       const g=new T.BufferGeometry();
       for(const [key,data] of [['position',p],['normal',n],['color',c]])
-        g.setAttribute(key,new T.Float32BufferAttribute(data,3));
-      g.setIndex(i);
+        g.setAttribute(key,new T.BufferAttribute(data,3));
+      if(codes)g.setAttribute('finishCode',new T.BufferAttribute(codes,1));
+      g.setIndex(new T.BufferAttribute(i,1));
       g.computeBoundingSphere();
       root.add(new T.Mesh(g,material));
     }

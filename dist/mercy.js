@@ -1,8 +1,9 @@
 import * as T from './three.module.js';
+import {PressedMetal} from './mission-finish.js';
 
 // Rescue 06. The cabin and each independently rotating assembly are one draw each.
 export function mercy(){
-  const ship=new T.Group(), paint=new T.MeshStandardMaterial({
+  const ship=new T.Group(), paint=new PressedMetal({
     vertexColors:true,side:T.DoubleSide,roughness:.54,metalness:.12
   });
   const snow=0xf8f5e9,flare=0xff4915,blue=0x153969,black=0x151c24,

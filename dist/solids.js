@@ -21,21 +21,31 @@ export function solidHit(a,b,r=0){
 
 // Slab test with explicit parallel handling, including a point on a face.
 export function boxHit(a,b,r,x0,y0,z0,x1,y1,z1){
+  // Most probes miss the entire box. Reject separated intervals before
+  // dividing, and finish stationary camera probes with just containment.
+  x0-=r;x1+=r;
+  if(a.x<x0&&b.x<x0||a.x>x1&&b.x>x1)return Infinity;
+  y0-=r;y1+=r;
+  if(a.y<y0&&b.y<y0||a.y>y1&&b.y>y1)return Infinity;
+  z0-=r;z1+=r;
+  if(a.z<z0&&b.z<z0||a.z>z1&&b.z>z1)return Infinity;
+  if(a===b)return 0;
   let lo=0,hi=1;
-  for(let i=0;i<3;i++){
-    const start=i===0?a.x:i===1?a.y:a.z;
-    const delta=(i===0?b.x:i===1?b.y:b.z)-start;
-    const near=(i===0?x0:i===1?y0:z0)-r-start;
-    const far=(i===0?x1:i===1?y1:z1)+r-start;
-    if(delta===0){
-      if(near>0||far<0)return Infinity;
-    }else{
-      lo=Math.max(lo,(delta>0?near:far)/delta);
-      hi=Math.min(hi,(delta>0?far:near)/delta);
-      if(hi<lo)return Infinity;
-    }
+  const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z;
+  if(dx!==0){
+    lo=Math.max(lo,((dx>0?x0:x1)-a.x)/dx);
+    hi=Math.min(hi,((dx>0?x1:x0)-a.x)/dx);
   }
-  return lo;
+  if(dy!==0){
+    lo=Math.max(lo,((dy>0?y0:y1)-a.y)/dy);
+    hi=Math.min(hi,((dy>0?y1:y0)-a.y)/dy);
+    if(hi<lo)return Infinity;
+  }
+  if(dz!==0){
+    lo=Math.max(lo,((dz>0?z0:z1)-a.z)/dz);
+    hi=Math.min(hi,((dz>0?z1:z0)-a.z)/dz);
+  }
+  return hi<lo?Infinity:lo;
 }
 
 // The same fuselage, wing, stabilator and fin stations as drone contact,

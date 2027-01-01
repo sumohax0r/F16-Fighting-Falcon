@@ -25,7 +25,7 @@ for(const [i,speed] of [[0,355],[0,310],[1,310]])test('fly from spawn to protect
   const {m,f,s,step}=setup(i===1);
   const dt=1/60;
   const phases=new Set(),beats=new Set();
-  let missiles=0,hurried=false;
+  let missiles=0,hurried=false,cover=false;
   for(let k=0;k<600/dt&&!m.done&&!f.failure&&!f.crashed;k++){
     const p=s.phase==='choose'?s.lanes[i].gun.pos:m.target;
     const e=Math.atan2(p.x-f.pos.x,f.pos.z-p.z)-f.heading;
@@ -35,6 +35,7 @@ for(const [i,speed] of [[0,355],[0,310],[1,310]])test('fly from spawn to protect
     f.step(dt,{roll:m.incoming?(i?-1:1):clamp(turn*3,-1,1),pitch:clamp(4*pitch,-1,1),throttle:clamp((speed-f.ias)*.1,-1,1)},true,1);
     step(dt);
     phases.add(s.phase);beats.add(s.beat);
+    if(s.phase==='return'&&s.status.includes('Storm cover in reach'))cover=true;
     if(m.incoming?.battery)missiles++;
     if(s.status.includes('Speed up')){
       assert.equal(s.phase,'cross');
@@ -49,6 +50,8 @@ for(const [i,speed] of [[0,355],[0,310],[1,310]])test('fly from spawn to protect
   assert.equal(s.beat,2);
   assert.equal(s.first.hits,0);
   const late=speed===310&&!s.flags.c06;
+  assert.equal(cover,!late);
+  assert.match(s.reward,i?/180 m.*Chapter 11/:/stop one missile.*Chapter 14/);
   if(late){
     assert.ok(hurried);
     assert.match(s.reward,/2 hits/);
@@ -61,6 +64,16 @@ for(const [i,speed] of [[0,355],[0,310],[1,310]])test('fly from spawn to protect
   assert.equal(m.loadout.missiles,2);
   assert.equal(s.clean,!late);
   assert.ok(f.time>=300&&f.time<480);
+});
+
+test('a slow approach gets a warning while both headings remain visible',()=>{
+  const {s,f,step}=setup();
+  f.speed=95;
+  step(1);
+  assert.match(s.status,/045° Rescue.*Hurry 1:44.*135° Charts/);
+  f.speed=220;
+  step(1);
+  assert.match(s.status,/Salvo 1:43/);
 });
 
 test('both routes stay visible past the first call and the selector follows aim',()=>{

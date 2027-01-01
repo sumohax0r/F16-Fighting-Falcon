@@ -271,9 +271,70 @@ function towGear(){
   fireMonitor(kit);
   winchControls(kit);
   roofEquipment(kit);
+  workingDeck(kit);
   const mesh=finish().children[0];
   mesh.userData.closeFittings=true;
   return mesh;
+}
+
+function workingDeck({box,line,panel}){
+  const iron=0x333c40,zinc=0xb3bcb6;
+  for(const s of sides){
+    // Aft-facing deck lights in fork mounts, aimed down at the winch.
+    const x=s*.444,z=1.213,y=3.81,tilt=.43;
+    const lens=(u,v,d)=>[x+u,y+v*Math.cos(tilt)-d*Math.sin(tilt),z+v*Math.sin(tilt)+d*Math.cos(tilt)];
+    box(iron,x,3.621,z,.398,.041,.155);
+    for(const k of sides){
+      box(steel,x+.177*k,3.728,z,.025,.195,.062);
+      box(zinc,x+.197*k,y,z,.021,.045,.045,tilt);
+    }
+    box(iron,x,y,z,.33,.219,.171,tilt);
+    box(zinc,...lens(0,.114,.03),.336,.021,.231,tilt);
+    box(rubber,...lens(0,0,.091),.301,.184,.016,tilt);
+    for(let j=-2;j<=2;j++){
+      const a=j*.055;
+      panel(0xe7e8d6,lens(a-.024,-.073,.101),lens(a+.024,-.073,.101),
+        lens(a+.024,.073,.101),lens(a-.024,.073,.101),0x8ca6a9);
+      line(steel,.015,lens(a,-.076,-.088),lens(a,.08,-.088));
+    }
+
+    // Slack grab line threaded through the four white bands of each buoy.
+    const point=j=>{
+      const a=j*Math.PI/8,r=.402+.052*Math.abs(Math.cos(2*a));
+      return [s*1.352,1.958+r*Math.cos(a),-1.374+r*Math.sin(a)];
+    };
+    for(let i=0;i<16;i++)line(0xd9c79e,.024,point(i),point(i+1));
+
+    // Abrasion across the raised pads on the two pushing knees. The
+    // exposed face points forward (-Z), including on the port knee.
+    for(let j=0;j<8;j++){
+      const h=.656+j*.221,u=.53*s;
+      for(let k=0;k<3;k++){
+        const a=u-.18+.125*k+.022*Math.sin(j*4+s),b=h+.033*Math.cos(19*j+5*k+s);
+        panel(k===1?0x444746:0x363e3e,[a,b,-5.984],[a+.013,b+.014,-5.984],
+          [a+.095,b+.021,-5.984],[a+.126,b+.014,-5.984],0x232c2d);
+      }
+    }
+
+    // Worn yellow walkway edges. Flat paint follows the top faces of
+    // the six tread plates without adding more solid bars to the batch.
+    for(let i=0;i<6;i++){
+      const z=-2.028+i*.538,u=1.703*s;
+      for(const [a,b] of [[-.229,-.072],[-.059,.228]]){
+        panel(i%3?0xd79a3b:0xbb904b,[u-.014,1.515,z+a],[u-.014,1.515,z+b],
+          [u+.014,1.515,z+b],[u+.014,1.515,z+a],0x977842);
+      }
+    }
+
+    // Chips and oxide trails under the steel cap of the aft bulwark.
+    for(let i=0;i<7;i++){
+      const u=1.842*s,a=2.64+i*.189+.039*Math.sin(i*3+s),w=.04+.031*Math.cos(8*i);
+      const b=1.654+.082*Math.sin(4*i+s);
+      const mark=(z,y)=>[u,y,a+s*z];
+      panel(0x475451,mark(-w*.28,b),mark(-w,1.78),mark(w,1.782),mark(0,b+.017),0x995633);
+      panel(0x986f49,mark(-w*.85,1.784),mark(-w,1.809),mark(w,1.809),mark(w*.56,1.786),zinc);
+    }
+  }
 }
 
 // Foredeck water monitor. The pedestal sits to starboard of the service

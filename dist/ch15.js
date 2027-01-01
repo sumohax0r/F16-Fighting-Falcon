@@ -1,19 +1,20 @@
 import {clamp,FT,NM,position} from './flight.js';
 import {onPrimary} from './field.js';
-import {actor,nm} from './story-tools.js';
+import {actor,clock,nm} from './story-tools.js';
 import {createBattery,tickBatteries} from './batteries.js';
 import {tickSite,startBattle,tickBattle} from './story-battle.js';
 
 const emitter=[3000,425,5200],airlift=[10500,3600,2700],base=[2000,1080,21200];
+const mercySpeed=105,patrol=32000;
 const spec={
   name:'Read It Back',call:'',order:'',mode:'Coastal defense',icon:'sunset',weather:4,duration:'6–9 min',
   brief:'Silence the relay, defend Mercy and stop on runway 36.',
-  story:'Mercy is retracing the airlift route. The original harbor tape is on your knee. A false clearance will steepen Mercy’s gentle descent, sending the crew straight into the hills.',
+  story:'June is flying the same turn she made with a hundred patients aboard. Sato’s voice clears her down again. The original harbor tape is on your knee. This time Sato will play it in front of the families.',
   lesson:'Cross the hills at 7,000 ft and 390+ kt. Aim down at the relay inside 2.7 NM. On lock, press Space or tap Fire.',
-  detail:'Bank and pull to dodge the relay’s missile. Climb southeast to 10,000 ft at 400+ kt. Close within 2 NM of Mercy and intercept three raiders. Turn west over water for final. Lower gear, line up on 360° at 145–175 kt, flare and brake to a stop. For a clean run, bring both aircraft home undamaged.',
+  detail:'Bank and pull on a missile warning. Climb southeast to 10,000 ft at 400+ kt. Join Mercy before the patrol clock runs out. Stop three raiders. Turn west over water for final. Lower gear, line up on 360° at 145–175 kt, flare and brake to a stop. Earn Home field by keeping both aircraft and your landing gear intact.',
   outcome:'The tape goes on the public record. The keeper writes one name back onto the ferry list.',
   facts:[['Missiles','6'],['Runway','36'],['Final','145–175 kt']],
-  steps:['Silence the coastal relay','Protect Mercy on the return crossing','Land and stop on runway 36'],
+  steps:['Silence the relay before Mercy descends into the hills.','Close within 2 NM of Mercy before the patrol. Stop all three raiders.','Approach from the south. Land and stop on runway 36.'],
   start:{pos:[-16800,2240,10000],hdg:76,speed:237,throttle:.65},
   route:[emitter,[10500,2800,22500],base,[2000,382,7900],[2000,37,1320]]
 };
@@ -26,6 +27,19 @@ function prepare(m,s){
   s.glide=position();
   s.label='False relay';
   m.target=m.path[0];
+}
+
+function hearing(f,s){
+  const hits=s.battle.escortHits;
+  s.clean=!hits&&!f.gearFailure&&!f.damage;
+  const falcon=f.damage?'Falcon One took '+Math.max(1,Math.round(f.damage*100))+'% damage':'Falcon One took no damage';
+  const mercy=hits?'Mercy took '+hits+' hit'+(hits===1?'':'s'):'Mercy came through untouched';
+  const report=s.clean?'Both aircraft home intact.':falcon+(f.gearFailure?' and needs gear repairs':'')+'. '+mercy+'.';
+  const boat=s.flags?.boat;
+  return report+' '+(boat==='people'?'June’s launch crew showed the inquiry both gates. Sato played the tape.':
+    boat==='evidence'?'The survey chart lies beside the tape. Both injured crewmen are in the front row.':
+    boat==='lost'?'Your photographs stand in for the lost charts. The missing minute plays in full.':
+    'The hearing opens with the original tape.');
 }
 
 function recovery(f,m,s){
@@ -58,21 +72,23 @@ function recovery(f,m,s){
     s.status='Runway 36';
     m.text=correct?'Brake to a full stop':'Go around · Land north on 36';
     if(f.speed<2){
-      if(!correct){f.failure='Land heading north and stop on runway 36.';return}
+      if(!correct){
+        f.failure=f.landingRunway===36?'You rolled off runway 36. Brake on touchdown and hold the centerline.':
+          'Approach from the south. Land heading north and stop on runway 36.';
+        return;
+      }
       m.done=true;m.ratio=1;
-      s.clean=!s.battle.escortHits&&!f.gearFailure&&!f.damage;
-      const falcon=f.damage?'Falcon One took '+Math.max(1,Math.round(f.damage*100))+'% damage':'Falcon One took no damage';
-      const mercy=s.battle.escortHits?'Mercy took '+s.battle.escortHits+' hit'+(s.battle.escortHits===1?'':'s'):'Mercy came through untouched';
-      s.reward=s.clean?'Both aircraft home intact. The hearing opens with the original tape.':
-        falcon+(f.gearFailure?' and needs gear repairs':'')+'. '+mercy+'. The keeper plays the tape at the hearing.';
+      s.reward=hearing(f,s);
       m.text='Falcon One home · Evidence delivered';
     }
   }else{
     const guidance=Math.abs(off)>24?Math.round(Math.abs(off))+' m '+(off>0?'left':'right'):
       Math.cos(f.heading)<.9993?'Straighten onto 360°':
       f.alt>slope+26?'High · Descend':f.alt<slope-26?'Low · Raise nose':'On glide path';
-    m.text=f.agl<14?(f.climb< -3.4?'Flare · Ease nose up':f.climb>=-.35?'Lower nose slightly':'Hold steady'):
-      f.ias>230?'Slow to 210 kt · '+guidance:f.gear<.98?'Lower gear · '+guidance:guidance+' · 145–175 kt';
+    m.text=f.agl<35&&!f.gearTarget?'Gear up · Go around':
+      f.agl<14?(f.climb< -3.4?'Flare · Ease nose up':f.climb>=-.35?'Lower nose slightly':'Hold steady'):
+      f.ias>230?'Slow to 210 kt · '+guidance:f.gear<.98?(f.gearTarget?'Gear moving':'Lower gear')+' · '+guidance:
+      guidance+' · '+(f.ias>175?'Slow to 175 kt':f.ias<145?'Add power · 145 kt':'145–175 kt');
   }
 }
 
@@ -90,14 +106,14 @@ function tick(f,m,dt,play,toast,ground,s){
       if(!m.incoming&&!m.warning)toast('Mercy descending into the hills · Silence relay',3);
     }
     const descent=forced?-19:clamp((3000-p.y)*.1,-3,17);
-    plane.pitch=Math.atan2(descent,105);
-    p.z+=105*dt;p.y+=descent*dt;
+    plane.pitch=Math.atan2(descent,mercySpeed);
+    p.z+=mercySpeed*dt;p.y+=descent*dt;
     if(p.y<Math.max(0,ground(p.x,p.z))+50){
       f.failure='Mercy followed the false descent. Destroy the relay before she reaches the coast.';
       return;
     }
-    if(p.z>32000&&s.phase==='join'){
-      f.failure='Mercy reached the patrol without cover. Climb and close at 400 kt or faster.';
+    if(p.z>patrol&&s.phase==='join'){
+      f.failure='Mercy reached the patrol without cover. Close within 2 NM at 400+ kt before the clock runs out.';
       return;
     }
     if(p.z>36000&&s.phase!=='fight')plane.hidden=true;
@@ -115,16 +131,23 @@ function tick(f,m,dt,play,toast,ground,s){
     if(d>7600&&f.pos.x<emitter[0])m.text='Cross ridge · 7,000 ft · 390+ kt';
     if(!hit)return;
     site.dead=site.actor.hidden=true;site.active=false;
+    // A destroyed relay can no longer track us. A shot already in flight still can.
+    if(!m.incoming&&!m.batteryState?.volley){
+      m.threat=0;
+      if(m.batteryState?.scan?.site===site){m.batteryState.scan=null;m.warning=''}
+    }
     s.phase='join';m.index=1;
     s.relayReport=true;
   }
   if(s.phase==='join'){
     s.label='Mercy';m.target=p;
     const d=f.pos.distanceTo(p);
-    s.status=p.y<2999?'Mercy climbing':'Mercy on course';
+    const course=p.y<2999?'Mercy climbing':'Mercy on course';
+    const left=(patrol-p.z)/mercySpeed;
+    s.status=course+' · Patrol '+clock(left);
     if(s.relayReport&&!m.incoming&&!m.warning&&!m.batteryState?.volley){
       s.relayReport=false;
-      toast('Relay silent · '+s.status,3);
+      toast('Relay silent · '+course,3);
     }
     m.text='Join within 2 NM · 10,000 ft · 400+ kt';
     m.ratio=.25+.2*clamp(1-d/17000);
@@ -132,7 +155,8 @@ function tick(f,m,dt,play,toast,ground,s){
     s.phase='fight';
     startBattle(f,m,s,{escort:plane,count:3,wingman:!!(s.flags.c13||s.flags.c14),firstShot:s.flags.c14?13.5:6,
       escortHP:3,range:8100,limit:145,bearing:Math.PI});
-    toast(s.battle.wing?'Kite covers the second raider':'Three raiders · Engage south');
+    toast(s.flags.c14?'Ferry crew bought 7.5 s · Kite covers Raider 2':
+      s.flags.c13?'Deck launched Kite · She covers Raider 2':'Solo escort · Three raiders south',4);
   }
   if(s.phase==='fight'){
     m.ratio=.45+.25*(1-s.battle.remaining/3);

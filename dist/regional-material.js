@@ -71,17 +71,31 @@ uniform float regionStrength;
 vec3 regionalColour(vec3 p,float footprint,vec4 zone,vec2 climate,vec2 patches){
   // Mirror within a quadrant. Warp the boundaries in world space so the
   // same tree line does not return along a ruler-straight seam.
-  vec2 q=mat2(.883,.469,-.469,.883)*p.xz+2880.*(climate-.5)+310.*(patches-.5);
+  // Let the strata shift with altitude on steep slopes. Keep the
+  // horizontal projection of fields down in the valley.
+  vec2 q=mat2(.883,.469,-.469,.883)*p.xz+2880.*(climate-.5)+310.*(patches-.5)
+        +vec2(.23,-.17)*max(0.,p.y-190.);
   vec2 uv=1.-abs(mod(q/22528.+vec2(.46,.81),2.)-1.);
   float width=float(textureSize(regionMap,0).x)*.5;
   float lod=clamp(log2(max(1.,footprint*width/22528.)),0.,4.);
-  float pad=.5*exp2(ceil(lod))/width;
+  // A full texel at the continuous level covers at least half a texel
+  // of the coarser mip, without a jump when crossing a mip boundary.
+  float pad=max(.0025,exp2(lod)/width);
   uv=.5*clamp(uv,vec2(pad),vec2(1.-pad));
-  float ice=max(zone.b,smoothstep(620.,1500.,p.y-650.*zone.a+240.*(climate.y-.5)));
+  // Most of each island uses just one survey. Skip the colder layers
+  // completely under the dry and equatorial cores.
   vec3 rgb=vec3(0.);
-  if(ice<1.)rgb=textureLod(regionMap,uv,lod).rgb;
-  if(ice>0.)rgb=mix(rgb,textureLod(regionMap,uv+.5,lod).rgb,ice);
-  if(zone.g>0.)rgb=mix(rgb,textureLod(regionMap,uv+vec2(0.,.5),lod).rgb,zone.g);
+  if(max(zone.g,zone.r)<1.){
+    float ice=max(zone.b,smoothstep(620.,1500.,p.y-650.*zone.a+
+              240.*(climate.y-.5)+145.*(patches.x-.5)));
+    if(ice<1.)rgb=textureLod(regionMap,uv,lod).rgb;
+    if(ice>0.)rgb=mix(rgb,textureLod(regionMap,uv+.5,lod).rgb,ice);
+  }
+  if(zone.g>0.&&zone.r<1.)rgb=mix(rgb,textureLod(regionMap,uv+vec2(0.,.5),lod).rgb,zone.g);
   if(zone.r>0.)rgb=mix(rgb,textureLod(regionMap,uv+vec2(.5,0.),lod).rgb,zone.r);
-  return rgb;
+  // Veins of darker soil and lighter, warmer windblown deposits vary
+  // together over a few kilometres. Mid-grey remains neutral.
+  float local=.58*(climate.x-.5)+.42*(patches.y-.5);
+  vec3 response=vec3(1.09,1.07,1.04)+local*vec3(.36,.21,-.08);
+  return clamp(vec3(128./255.)+(rgb-128./255.)*response,0.,1.);
 }`;

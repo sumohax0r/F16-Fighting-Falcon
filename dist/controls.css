@@ -1,40 +1,39 @@
 /* The same key face in the guide, at briefing and beside a live action. */
 #chartBar kbd, #guide kbd, #shade.plan .sortieBrief kbd, .mp .battleRules kbd,
-#flight :is(#coach,#taskText,#deckGuide,#ejectHold,#flightKit,#trigger:not(.ready)) kbd {
+#flight :is(#coach,#taskText,#deckGuide,#ejectHold,#flightKit,#trigger) kbd {
   font:500 .88em/1.15 Mono,monospace;
   letter-spacing:0;text-transform:none;white-space:nowrap;
-  min-width:1.7em;padding:.19em .32em;
+  min-width:1.7em;padding:.19em .32em;border-radius:2px;text-shadow:none;
 }
-#chartBar kbd,#guide kbd,#shade.plan .sortieBrief kbd,.mp .battleRules kbd{
+#chartBar kbd,#shade.plan .sortieBrief kbd,.mp .battleRules kbd,
+#flight :is(#coach,#taskText,#deckGuide,#trigger:not(.ready)) kbd{
   color:var(--accent);
-  background:rgb(var(--slate)/.85);
-  border:1px solid rgb(var(--swatch)/.52);
+  background:rgb(var(--slate)/.94);
+  border:1px solid rgb(var(--swatch)/.48);
 }
 #flight :is(#taskText,#deckGuide,#ejectHold,#fuelReadout) kbd{margin-right:.45em}
 #flight #flightKit kbd{font-size:.82em}
-#flight #trigger kbd{font-size:.78em;text-transform:none}
+#flight #trigger kbd{font-size:.8em}
 #flight #trigger.ready kbd{color:white;background:#143427}
 #flight #fuelReadout small kbd{font-size:.9em;padding-block:.06em}
 #flight #taskText kbd{padding-block:.05em}
 #flight #coach, #flight #deckGuide {
   top:auto;bottom:max(2.8vh,env(safe-area-inset-bottom));
   left:50%;transform:translateX(-50%);
-  width:max-content;gap:0;
-  padding:0;
-  font:600 clamp(14px,1.18vw,21px)/1.12 Cond,sans-serif;
-  letter-spacing:.055em;text-transform:uppercase;
-  background:linear-gradient(105deg,rgb(var(--slate)/.94),rgb(var(--cool)/.86));
-  border-left:2px solid var(--accent);border-radius:0;
-  clip-path:polygon(0 0,100% 0,100% calc(100% - 7px),calc(100% - 7px) 100%,0 100%);
+  width:max-content;gap:0;padding:0;
+  font:600 clamp(15px,1.18vw,21px)/1.15 Cond,sans-serif;
+  letter-spacing:.045em;text-transform:uppercase;text-shadow:none;
+  color:var(--text);background:rgb(var(--slate)/.93);
+  border:1px solid var(--line);border-left:2px solid var(--accent);border-radius:0;
   pointer-events:none;backdrop-filter:none;
 }
 #flight #coach>span {
   display:inline-flex;align-items:center;gap:.42em;
-  margin-block:.52em;padding-inline:.85em;
+  margin-block:.42em;padding-inline:.75em;
 }
 #flight #coach kbd + kbd{margin-left:-.24em}
 #flight #coach>span+span{border-left:1px solid var(--line)}
-#flight #deckGuide{padding:.55em .85em .4em}
+#flight #deckGuide{padding:.45em .75em;max-width:calc(100% - 24px);text-wrap:balance}
 #flight #deckGuide progress{margin-top:.38em;height:3px}
 body:is([data-readability="1"],[data-readability="2"]) #flight :is(#coach,#deckGuide){background:#000}
 body[data-readability="2"] #flight :is(#coach,#deckGuide){font-size:clamp(16px,1.34vw,24px)}
@@ -56,22 +55,24 @@ body:has(#shade:not([hidden]),#takeoffClock) #flight #coach{display:none}
 /* A departure-specific touch cue can use the empty task slot. It never
    displaces the fuel button, flight stick, combat controls or captions. */
 .touchDevice #flight #coach:not(:empty){
-  display:grid;justify-items:start;justify-content:start;
+  display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;
   top:var(--top);left:var(--left);bottom:auto;transform:none;
   font-size:calc(var(--label) + 1px);letter-spacing:.025em;
-  border-color:var(--green);max-width:min(28vw,320px);
+  border-left-color:var(--green);max-width:min(28vw,320px);
 }
 .touchDevice #flight #coach>span {
-  border:0;white-space:normal;text-align:left;margin:0;padding:.3em .6em;
+  min-width:0;white-space:normal;text-align:left;margin:0;padding:.3em .55em;
 }
 .touchDevice #flight #coach kbd,.touchDevice #flight #taskText kbd{
-  color:var(--green);border-color:transparent;background:transparent;min-width:0;padding:0;
+  color:var(--green);border:0;background:transparent;min-width:0;padding:0;
+  font-size:.96em;flex:none;
 }
 .touchDevice #flight #coach>span+span{border:0}
 .touchDevice #flight #coach>span:nth-child(n+3){display:none}
 .touchDevice #flight #deckGuide{
   bottom:calc(var(--bottom) + var(--key) + var(--gap));
   max-width:calc(100% - 2 * var(--guard));font-size:calc(var(--label) + 1px);
+  letter-spacing:.025em;padding:.35em .55em;
 }
 .touchDevice #flight #task[hidden]~#deckGuide{
   top:var(--top);left:var(--left);bottom:auto;transform:none;
@@ -96,8 +97,14 @@ body.touchDevice:has(#flight:not([hidden]) #deckGuide:not([hidden])) #telemetry{
 }
 body.touchDevice:has(#telemetry:not([hidden])) #flight #coach:not(:empty){display:none}
 
-/* Keep the hold indicator on the eject key itself on phones. */
-#flight #ejectHold{bottom:max(2.8vh,env(safe-area-inset-bottom));padding:9px 12px 11px;width:max-content;gap:1em}
+/* Leave the cancel instruction visible beyond the thumb holding Eject. */
+#flight #ejectHold{
+  bottom:max(2.8vh,env(safe-area-inset-bottom));padding:9px 12px 11px;
+  width:max-content;max-width:calc(100% - 24px);gap:1em;
+  clip-path:none;background:rgb(var(--slate)/.97);
+}
+#flight #ejectHold kbd{background:transparent;border-color:currentColor;color:inherit}
+#flight #ejectHold strong{font-weight:700}
 #flight #ejectHold strong span{font:inherit;color:inherit}
 body:not(.touchDevice) #flight #trigger:not([hidden])~#ejectHold{
   left:calc(50% - 104px);transform:translateX(-100%);width:max-content;
@@ -109,64 +116,90 @@ body:not(.touchDevice) #flight #trigger:not([hidden])~#ejectHold>span{display:no
     font-size:13px;padding:4px 9px 6px;
   }
 }
-.touchDevice #flight:not(.imaging) #ejectHold{
-  left:auto;transform:none;clip-path:none;
-  right:calc(var(--right) + 2 * (var(--cell) + var(--gap)) + 7px);
-  bottom:calc(var(--deck) + 4px);width:calc(var(--cell) - 14px);
-  padding:0;height:4px;
+.touchDevice #flight #ejectHold{
+  bottom:calc(var(--bottom) + var(--key) + 2 * var(--gap));z-index:5;
+  padding:8px 12px 10px;gap:2px;flex-direction:column;font-size:14px;
 }
-.touchDevice #flight:not(.imaging) #ejectHold :is(strong,span){display:none}
+.touchDevice #flight #ejectHold kbd{display:none}
+.touchDevice #flight #ejectHold>span{font-size:12px}
 
 /* Reference rows live in the existing scroll pane. Native disclosures can
    be reached from the D-pad as well as from a keyboard and touch screen. */
-#shade.settingsMode #guide{min-width:0}
+#shade.settingsMode #guide{--gutter:clamp(9px,1vw,22px);min-width:0}
 #shade.settingsMode #guide .tabs{
-  display:grid;grid-template-columns:1fr 1.25fr 1fr;
-  gap:4px;margin:1em 0 .35em;
+  display:grid;grid-template-columns:1fr 1.35fr 1fr;
+  gap:4px;margin:.9em 0 .35em;
 }
 #shade.settingsMode #guide .tabs button{
-  min-width:0;padding:.6em .15em;border-radius:0;
-  font:600 clamp(14px,1.18vw,25px)/1.05 Cond,sans-serif;
-  text-transform:uppercase;letter-spacing:.035em;
+  min-width:0;min-height:var(--tap,40px);padding:.55em .15em;border-radius:0;
+  font:600 clamp(14px,1.2vw,25px)/1.1 Cond,sans-serif;
+  text-transform:uppercase;letter-spacing:.045em;color:#c5d3df;
+  background:rgb(var(--slate)/.68);border:1px solid var(--line);
 }
-#shade.settingsMode #guide .tabs button[aria-pressed=true]{background:var(--accent);color:var(--ink)}
-#shade.settingsMode #guide details{margin-top:.72em}
+#shade.settingsMode #guide .tabs button[aria-pressed=true]{
+  color:var(--accent);border-color:currentColor;background:rgb(var(--swatch)/.085);
+  box-shadow:inset 0 -2px currentColor;
+}
+#shade.settingsMode #guide details{margin-top:.65em}
 #shade.settingsMode #guide summary{
   display:flex;align-items:center;justify-content:space-between;
-  color:var(--accent);border-left:2px solid currentColor;padding:.5em .75em;
-  background:linear-gradient(90deg,rgb(var(--cool)/.95),rgb(var(--cool)/.35));
+  color:var(--text);border-left:2px solid transparent;
+  padding:.5em var(--gutter) .5em calc(var(--gutter) - 2px);
+  background:rgb(var(--cool)/.56);
   font:600 clamp(16px,1.38vw,27px)/1.1 Cond,sans-serif;text-transform:uppercase;
-  letter-spacing:.06em;cursor:pointer;min-height:var(--tap,38px);
+  letter-spacing:.065em;cursor:pointer;min-height:var(--tap,40px);
+}
+#shade.settingsMode #guide details[open] summary{
+  border-left-color:var(--accent);color:var(--accent);
 }
 #guide summary::-webkit-details-marker{display:none}
 #guide summary::after{
-  content:'';width:.42em;height:.42em;border:solid currentColor;
-  border-width:0 .11em .11em 0;transform:rotate(-45deg);margin-right:.4em;
+  content:'';flex:none;width:.42em;height:.42em;border:solid currentColor;
+  border-width:0 .1em .1em 0;transform:rotate(-45deg);margin-inline:.65em .25em;
 }
-#guide details[open] summary::after{transform:rotate(45deg)}
-#shade.settingsMode #guide :is(summary,button,select):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#guide details[open] summary::after{transform:translateY(-.1em) rotate(45deg)}
+#shade.settingsMode #guide :is(summary,button,select):focus-visible{outline:2px solid var(--text);outline-offset:-3px}
 #shade.settingsMode #guide p{
-  margin:.6em .85em;color:var(--dim);padding:0;
-  font:500 clamp(14px,1.09vw,22px)/1.3 Barlow,sans-serif;
+  margin:.65em var(--gutter) .45em;color:#c5d3df;padding:0;
+  font:500 clamp(14px,1.09vw,22px)/1.38 Barlow,sans-serif;text-wrap:pretty;
 }
 #shade.settingsMode #guide .row{
-  gap:.6em;min-height:var(--tap,42px);padding:.38em .75em;
-  font:600 clamp(15px,1.15vw,25px)/1.2 Barlow,sans-serif;
-  border-bottom-color:var(--line);
+  gap:.6em;min-height:var(--tap,42px);padding:.32em var(--gutter);
+  font:600 clamp(16px,1.25vw,26px)/1.18 Cond,sans-serif;letter-spacing:.02em;
+  color:var(--text);border:0;border-bottom:1px solid var(--line);
 }
 #shade.settingsMode #guide .row>span{min-width:0;overflow-wrap:anywhere}
+#shade.settingsMode #guide .row:focus-within{background:rgb(var(--swatch)/.075)}
 #shade.settingsMode #guide .keys{
-  min-width:0;max-width:54%;gap:.27em;flex-wrap:wrap;
+  min-width:0;max-width:54%;gap:.3em;flex-wrap:wrap;
   justify-content:flex-end;align-items:center;
 }
-#shade.settingsMode #guide kbd{max-width:100%;white-space:normal;overflow-wrap:anywhere;padding:.25em .45em}
-#shade.settingsMode #guide .keys select[data-shortcut]{
-  font:500 .94em/1.2 Mono,monospace;
-  text-align:left;min-width:4.4em;min-height:2.2em;
-  background-color:rgb(var(--cool));border:1px solid rgb(var(--swatch)/.65);
+/* Off-white keycaps are reference only. Accent-colored selectors can be rebound. */
+#shade.settingsMode #guide kbd{
+  font-size:.84em;min-width:2em;max-width:100%;padding:.26em .48em;
+  white-space:normal;overflow-wrap:anywhere;color:var(--text);
+  background:rgb(var(--cool)/.6);border:1px solid #d2e5f54d;
 }
-#shade.settingsMode #guide #resetKeys{background:rgb(var(--cool));border-radius:0}
-#shade.settingsMode #guide #resetKeys:hover{color:var(--accent)}
+#shade.settingsMode #guide .keys select[data-shortcut]{
+  font:500 max(16px,.9em)/1.2 Mono,monospace;letter-spacing:0;
+  text-align:left;text-align-last:left;min-width:4.4em;min-height:var(--tap,2.2em);
+  background-color:var(--ink);border:1px solid rgb(var(--swatch)/.65);
+}
+#shade.settingsMode #guide .keys option:disabled{color:var(--dim);opacity:.55}
+#shade.settingsMode #guide #resetKeys{
+  min-height:var(--tap,38px);padding:.44em .8em;border-radius:0;
+  color:var(--text);background:transparent;border:1px solid #d2e5f54d;
+  text-transform:uppercase;letter-spacing:.05em;
+}
+@media(hover:hover){
+  #shade.settingsMode #guide .tabs button:hover,
+  #shade.settingsMode #guide #resetKeys:hover,
+  #shade.settingsMode #guide .keys select[data-shortcut]:hover{
+    color:var(--accent);border-color:currentColor;
+  }
+  #shade.settingsMode #guide summary:hover{background:rgb(var(--cool))}
+  #shade.settingsMode #guide details .row:hover{background:rgb(var(--cool)/.34)}
+}
 #shade.plan #content .sortieBrief .flightLesson{
   background:linear-gradient(90deg,rgb(var(--cool)/.74),transparent);
   padding-block:.34em;text-wrap:pretty;

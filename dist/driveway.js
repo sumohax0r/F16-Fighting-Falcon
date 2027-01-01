@@ -9,6 +9,27 @@ const paint=[0xe5e4df,0x9fa6a9,0xc4c8ca,0x394556,0x29526d,0x323537,
 const parking=new WeakMap();
 const cell=x=>Math.floor(x/32);
 
+// Small parts follow the common bumper rake on all four body styles.
+// Bake these into the near fittings once, never into the street tiles.
+function bumperDetails({face}){
+  for(const side of [-1,1]){
+    const front=(u,h,d)=>[side*u,h,-2.14+(h-.3)*.04/.41-d];
+    const vent=(a,b,h,t,d)=>[front(a,h,d),front(b,h,d),front(b-.018,t,d),front(a+.018,t,d)];
+    face(0x272b2f,vent(.421,.714,.356,.465,.012));
+    face(0x949ea1,vent(.458,.689,.364,.39,.022));
+    face(0xe2dfc8,vent(.516,.642,.403,.452,.026));
+    const rear=(u,h)=>[side*u,h,2.14-(h-.3)*.04/.41+.019];
+    face(0xecdfc5,[rear(.432,.51),rear(.518,.51),rear(.518,.579),rear(.432,.579)]);
+    face(0x751d1c,[rear(.594,.355),rear(.724,.355),rear(.696,.417),rear(.594,.417)]);
+  }
+  // Flush exhaust surround follows the steeper lower valance.
+  const outlet=(h,w,depth)=>[.52+w,h,2.04+(h-.15)*2/3+depth];
+  for(const [r,d,c] of [[1,.009,0x93999a],[.74,.016,0x111517]]){
+    const a=.225-.053*r,b=.225+.053*r;
+    face(c,[outlet(a,-.092*r,d),outlet(a,.092*r,d),outlet(b,.12*r,d),outlet(b,-.12*r,d)]);
+  }
+}
+
 // A parking space may span multiple collision cells. Collect it once,
 // keeping the body in its destructible tile and the fittings in one draw.
 export function drivewayTrim(parent,buildings,batch,mat){
@@ -17,6 +38,7 @@ export function drivewayTrim(parent,buildings,batch,mat){
   if(!cars.size)return ()=>{};
   const layer=batch();
   parkedTrim(layer);
+  bumperDetails(layer);
   const mesh=new T.InstancedMesh(layer.geometry(),mat,cars.size);
   mesh.name='Driveway fittings';
   mesh.frustumCulled=false;mesh.visible=false;mesh.count=0;
@@ -26,13 +48,17 @@ export function drivewayTrim(parent,buildings,batch,mat){
   mesh.instanceColor.setUsage(T.DynamicDrawUsage);
   parent.add(mesh);
 
-  const cells=new Map(),tile=x=>Math.floor(x/192);
+  const cells=new Map(),tile=x=>Math.floor(x/192),center=new T.Vector3();
   for(const car of cars){
     const key=tile(car.x)*65536+tile(car.z);
-    if(!cells.has(key))cells.set(key,[]);
-    cells.get(key).push(car);
+    if(!cells.has(key))cells.set(key,{cars:[],box:new T.Box3()});
+    const cell=cells.get(key);
+    center.setFromMatrixPosition(car.parkingFrame);center.y+=.7;
+    cell.box.expandByPoint(center);
+    cell.cars.push(car);
   }
   const visible=[],frustum=new T.Frustum(),bounds=new T.Sphere(new T.Vector3(),2.8);
+  for(const {box} of cells.values())box.expandByScalar(bounds.radius);
   return camera=>{
     const pos=camera.position;
     const zoom=camera.projectionMatrix?.elements[5]??1;
@@ -44,18 +70,21 @@ export function drivewayTrim(parent,buildings,batch,mat){
     for(let i=left;i<=right;i++)for(let j=back;j<=front;j++){
       const cell=cells.get(i*65536+j);
       if(!cell)continue;
-      for(const car of cell){
+      // Discard whole blocks above the detail ceiling or behind the view.
+      if(pos.y-range>cell.box.max.y||pos.y+range<cell.box.min.y)continue;
+      if(camera.projectionMatrix){
+        if(!prepared){
+          frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+          prepared=true;
+        }
+        if(!frustum.intersectsBox(cell.box))continue;
+      }
+      for(const car of cell.cars){
         if(car.destroyed)continue;
         bounds.center.setFromMatrixPosition(car.parkingFrame);
         bounds.center.y+=.7;
         if(bounds.center.distanceToSquared(pos)>range*range)continue;
-        if(camera.projectionMatrix){
-          if(!prepared){
-            frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
-            prepared=true;
-          }
-          if(!frustum.intersectsSphere(bounds))continue;
-        }
+        if(prepared&&!frustum.intersectsSphere(bounds))continue;
         if(visible[count]!==car){
           visible[count]=car;changed=true;
           mesh.setMatrixAt(count,car.parkingFrame);

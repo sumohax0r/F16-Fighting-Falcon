@@ -9,13 +9,13 @@ import {convoyLane,convoyDeck} from './regional-roads.js';
 const site=[-25000,68,-28750],pump=[-22400,540,-35500],fork=[-25000,540,-27800];
 const spec={
   name:'Paper Cargo',call:'',order:'',icon:'shield',duration:'5–8 min',weather:2,mode:'Convoy defense',
-  brief:'Defend the book truck and find a dry road out of Sable River.',
-  story:'Three trucks on the levee. The middle one carries seven years of harbor entries in a biscuit tin. One hit soaks the charts. A third destroys the book.',
-  lesson:'Bank left toward the amber Roadblock marker. Fire on green.',
-  detail:'The first two rockets miss. A rocket in flight can still hit after the launcher goes down. Climb to 5,000 ft for the intercept. Turn offshore, then fly south from the north pump to the fork below 3,000 ft above sea level. Stay within 0.6 NM of the road. If you miss a stretch, circle north of the gap and fly south again. Press Send within 1 NM of the book truck. Easy sends automatically.',
-  outcome:'The keeper finds a second gate in the harbor book.',
-  facts:[['Save charts','Zero hits'],['Book lost','3 hits'],['Road pass','Below 3,000 ft']],
-  steps:['Destroy the launcher. Its third rocket hits the truck.','Intercept both raiders over the levee.','Trace the bypass south from pump to fork. Send the route within 1 NM of the book truck.'],
+  brief:'Get the keeper’s book off the levee. The drivers need a dry road out of Sable River.',
+  story:'The middle truck carries seven years of harbor pay records. The keeper sealed the book in a biscuit tin. Her charts wouldn’t fit.',
+  lesson:'Bank left to Roadblock. Press Fire on green before the third rocket launches.',
+  detail:'The first two rockets miss. Destroying the launcher won’t stop a rocket already in flight. Climb to 5,000 ft for the intercept. For Safe passage, keep the truck at 3/3 through both attacks. Dry charts widen each side of the Chapter 11 search by 180 m. Turn offshore, then follow the road south within 0.6 NM. The second marker shows the fork. Circle north of any gap to try again. Easy sends automatically.',
+  outcome:'The keeper finds two gate crews on the payroll the night the Kestrel sank.',
+  facts:[['Charts soaked','1 hit'],['Book lost','3 hits'],['Road pass','Below 3,000 ft']],
+  steps:['Destroy the launcher before rocket three to save the charts.','Intercept both raiders. If the charts get wet, keep flying to save the book.','Trace the road south from pump to fork below 3,000 ft. Press Send within 1 NM of the book truck.'],
   start:{pos:[-31000,1180,-10000],hdg:63,speed:182,throttle:.46},
   route:[site,pump,fork]
 };
@@ -28,7 +28,7 @@ function prepare(m,s){
   s.shell=actor(s,'missile','Road rocket',site,true);
   s.shell.hidden=true;
   s.pump=actor(s,'station','North pump',pump);
-  Object.assign(s,{phase:'block',hits:0,rounds:0,nextShot:34,covered:0});
+  Object.assign(s,{phase:'block',hits:0,rounds:0,nextShot:34+(s.flags?.c03?12:0),covered:0});
   m.target=s.aimPoint.pos;
 }
 
@@ -54,7 +54,14 @@ function drive(s,dt,ground){
 }
 
 const health=s=>'Book truck HP '+(3-s.hits)+'/3';
-const damage=s=>health(s)+(s.hits===1?' · Charts soaked':' · One hit from loss');
+const damage=s=>health(s)+(s.hits===1?' · Charts soaked, save the book':' · One hit left');
+
+function deadline(s,m,f){
+  if(s.rounds>=3&&!s.shell.hidden)return 'Impact in '+clock(s.shell.launch+8-f.time);
+  if(s.block.dead)return 'Launcher down';
+  if(s.rounds>=3)return 'Next rocket '+clock(s.nextShot-f.time);
+  return 'Salvo 3 in '+clock(s.nextShot+(2-s.rounds)*(34-2*m.difficulty)-f.time);
+}
 
 // The first two rounds bracket the column. The crew corrects for the
 // truck's speed after each miss. A launched round survives the site strike.
@@ -84,9 +91,10 @@ function bombard(f,m,s,play,toast,ground){
   if(a.pos.distanceTo(t)<25){
     play('alert');
     s.hits++;
-    if(s.hits>=3)f.failure='The book truck burned. Three hits destroy it. Stop salvo three to save the charts.';
+    if(s.hits>=3)f.failure='The book truck burned. Bank left to Roadblock and fire on green before the third rocket leaves.';
     else toast(damage(s),3);
-  }else toast('Ranging shot · Missed by '+Math.round(a.pos.distanceTo(t))+' m',2);
+  }else if(!s.block.dead)toast(s.rounds===2?'Second miss · The next rocket hits the truck':
+    'Ranging shot · Missed by '+Math.round(a.pos.distanceTo(t))+' m',3);
 }
 
 const length=Math.hypot(pump[0]-fork[0],pump[2]-fork[2]);
@@ -100,7 +108,7 @@ function road(s,m,f,dt,play,toast){
     s.inbound=f.pos.z<p.z-6100||f.forward.z>.55&&f.pos.z<p.z+500;
     if(!s.inbound){
       cue.set(-22100,760,p.z-7200);
-      m.target=cue;s.label='Offshore turn';s.status='Bypass survey';
+      m.target=cue;m.lead=p;s.label='Offshore turn';s.status='Bypass survey';
       m.text='Extend north for southbound pass · '+nm(f.pos.distanceTo(cue));
       return false;
     }
@@ -126,11 +134,14 @@ function road(s,m,f,dt,play,toast){
   }
   if(s.covered>length)return true;
   m.target=cue;
+  // Show the far end of the road while the near marker advances sample by sample.
+  m.lead=length-s.covered>NM?end:null;
   s.label=s.covered?'Dry road':'North pump';
   s.status='Road '+Math.floor(100*s.covered/length)+'%';
   m.ratio=.62+.32*s.covered/length;
   const d=Math.hypot(f.pos.x-cue.x,f.pos.z-cue.z);
   if(f.pos.z>cue.z+1200){
+    m.lead=null;s.label='Rejoin';
     cue.z-=3200;
     cue.x+=1080;
     m.text='Rejoin north of the gap · '+nm(f.pos.distanceTo(cue));
@@ -156,11 +167,11 @@ function tick(f,m,dt,play,toast,ground,s){
     if(!s.block.dead){
       if(tickSite(f,m,s,dt,play,toast,ground,s.aimPoint))s.block.dead=s.block.actor.hidden=true;
       m.ratio=.22*Math.max(0,1-f.pos.distanceTo(m.path[0])/20000);
-      s.status=health(s)+' · '+(s.block.dead?'Launcher down':s.rounds<3?
-        'Salvo 3 in '+clock(s.nextShot+(2-s.rounds)*(34-2*m.difficulty)-f.time):'Under fire');
+      const pilot=s.flags?.c03&&!s.rounds&&!s.block.dead;
+      s.status=(pilot?'Pilot +12 s':health(s))+' · '+deadline(s,m,f);
       return;
     }
-    m.target=s.truck.pos;s.label='Book truck';s.status=health(s)+(!s.shell.hidden?' · Rocket inbound':' · Launcher down');
+    m.target=s.truck.pos;s.label='Book truck';s.status=health(s)+' · '+deadline(s,m,f);
     m.text='Climb to 5,000 ft · Watch for missiles';
     if(m.incoming||m.batteryState?.volley||!s.shell.hidden)return;
     s.phase='ambush';
@@ -179,16 +190,16 @@ function tick(f,m,dt,play,toast,ground,s){
     if(!clear)return;
     s.phase='survey';s.beat=2;m.ratio=.62;
     s.cue=position();
-    toast('Bypass · Fly from north pump to fork below 3,000 ft',5);
+    toast((s.hits?'Book safe':'Charts dry')+' · Pump to fork below 3,000 ft',5);
   }
   if(s.phase==='survey'){
     if(!road(s,m,f,dt,play,toast))return;
     s.phase='return';
-    m.action=false;
+    m.action=false;m.lead=null;
   }
   if(s.phase==='return'){
     m.index=2;m.ratio=.95;m.target=s.truck.pos;
-    s.label='Book truck';s.status='Road 100% · '+health(s);
+    s.label='Book truck';s.status='Road 100% · '+(s.hits?'Book safe':'Charts dry');
     const d=f.pos.distanceTo(m.target),auto=m.difficulty===0;
     m.button=auto?'':'Send';m.ready=d<=NM;
     m.text=m.ready?'Send route to book truck':(auto?'Auto relay':'Send route')+' within 1 NM · '+nm(d);
@@ -201,8 +212,9 @@ function tick(f,m,dt,play,toast,ground,s){
   }
   if(f.time-s.sent<3)return;
   s.clean=s.hits===0;
-  s.reward=s.clean?'The book truck arrived with dry charts. Search 180 m farther on each side in Chapter 11.':
-    'The book survived. Water spoiled the charts in the middle truck.';
+  s.reward='The book lists two gate crews on the night of the sinking. '+(s.clean?
+    'Dry charts widen the Chapter 11 search by 180 m on each side.':
+    'Water spoiled the charts. Keep the truck at 3/3 to widen the Chapter 11 search.');
   m.done=true;m.ratio=1;
 }
 export default {spec,prepare,tick};

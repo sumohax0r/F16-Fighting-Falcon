@@ -3,7 +3,7 @@
 // on its own flight path when the pilot changes modes or switches cameras.
 import {removeContact} from './duel-pair.js';
 import {position,clamp} from './flight.js';
-import {catalog,activeWeaponLabel,weaponChoices,weaponRail,weaponSide,missileSpec,spreadRocket,damageScale} from './payload.js';
+import {catalog,activeWeaponLabel,weaponCapacity,weaponChoices,weaponRail,weaponSide,missileSpec,spreadRocket,damageScale} from './payload.js';
 import {spendWeapon} from './reload.js';
 import {weaponReleased,weaponResolved} from './ga-combat.js';
 import {freeStore,freeBomb,ballistic} from './drops.js';
@@ -43,9 +43,20 @@ function switchStores(f,m,play,toast){
     track?activeWeaponLabel(kit,m.air)+'  ·  Target tracking':
     !options.length?'No weapons remaining':m.sandbox?'AUTO  ·  Target tracking':'Weapons safe',1.65,options);
 }
+// The selected sight stays armed when its last round leaves. Point back
+// to an available action without switching modes or restarting the timer.
+function emptyCue(f,m){
+  const kit=m.loadout,other=m.air?kit.bombs:kit.missiles;
+  if(f.losses>=4||f.losses&&!weaponCapacity(kit,f.losses)[m.air?'missiles':'bombs'])
+    return other?'Rack damaged  ·  Switch weapon':'Wing damaged  ·  Reload unavailable';
+  const seconds=Math.ceil(kit.reloadAt-f.time-1e-6);
+  const reload=seconds>0?'Reload in '+seconds+' s':'Reload ready';
+  return other?'Switch weapon  ·  '+reload:'Station empty  ·  '+reload;
+}
 function shoot(f,m,play,toast){
   const kit=m.loadout,key=m.air?'missiles':'bombs',number=kit[key];
-  if(number<=0||f.grounded||f.crashed){toast(f.grounded?'Take off first':'Station empty');return}
+  if(f.crashed)return;
+  if(number<=0||f.grounded){toast(f.grounded?'Take off first':emptyCue(f,m));return}
   const rail=weaponRail(kit,m.air);
   const side=weaponSide(kit,rail);
   const b=freeStore(f,side,kit[rail],rail);
@@ -179,7 +190,7 @@ export function updateFree(f,m,dt,play,toast,ground){
   const left=m.loadout[m.air?'missiles':'bombs'];
   m.code=m.air?'VIS':'CCIP';
   m.button=f.grounded||!left?'':m.air?'Fire':'Release';
-  m.text=f.grounded?'Take off to begin':!left?'Station empty  ·  Reload or switch weapon':m.air?'Nose sight  ·  No lock required':'Impact point  ·  Release at will';
+  m.text=f.grounded?'Take off to begin':!left?emptyCue(f,m):m.air?'Nose sight  ·  No lock required':'Impact point  ·  Release at will';
   if(!m.air&&left&&!f.grounded&&catalog[m.loadout[weaponRail(m.loadout,false)]]?.laser)
     m.text=m.targets?'Unguided  ·  Switch to target tracking for laser':'Unguided  ·  Enable targets for laser';
   m.ready=false;

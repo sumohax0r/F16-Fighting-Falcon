@@ -17,6 +17,24 @@ export function summitTower(layer,b,city,design,trim=layer){
       point(right,high,lip),point(left,high,lip)],surface);
   }
   const wall=(s,broad)=>(i,y,out)=>broad?P(i,y,s*(d+out)):P(s*(w+out),y,i);
+  // The six-point ice crystal in Summit's plazas, cast in two finishes
+  // over a hexagonal enamel plaque. Use metres on every elevation.
+  function crystal(face,level,radius,out){
+    const point=(i,size,lift)=>{
+      const angle=i*Math.PI/3;
+      return face(radius*size*Math.sin(angle),level+radius*size*Math.cos(angle),out+lift);
+    };
+    for(const [size,lift,color] of [[1,0,alloy],[.92,.04,0x1c4358]]){
+      const edge=i=>point(i,size,lift);
+      for(const i of [0,3])trim.face(color,[edge(i),edge(i+1),edge(i+2),edge(i+3)]);
+    }
+    const centre=face(0,level,out+.11);
+    for(let i=0;i<6;i++){
+      const tip=point(i,.84,.08);
+      trim.face(0xfff2d9,[centre,point(i-.5,.31,.08),tip]);
+      trim.face(0x79bfd7,[centre,tip,point(i+.5,.31,.08)]);
+    }
+  }
   const crown=b.crown=[];
   function cap(u,y,v,width,height,depth,rise=0){
     const [cx,base,cz]=P(u,y,v);
@@ -75,6 +93,7 @@ export function summitTower(layer,b,city,design,trim=layer){
       box(s*w,0,0,1.5,h,4.8,stone);
       panel(wall(s,false),slate,-1.26,1.26,6.6,h,.79);
       panel(wall(s,false),alloy,-.18,.18,6.6,h,.84);
+      if(!spire)crystal(wall(s,false),h-6,2.3,.88);
     }
   }
   const bays=Math.max(1,Math.round((h-7)/[50,34,62,71][design]));
@@ -110,19 +129,28 @@ export function summitTower(layer,b,city,design,trim=layer){
       if(broad&&(design===0||spire))continue;
       const span=broad?w:d,post=span*(broad?.57:.48);
       const pitch=[5,3,4,5][design],start=Math.ceil((y+2)/3.8);
-      for(let floor=start+(variant+Number(broad))%pitch;floor*3.8<y+step-2.2;floor+=pitch){
-        const level=floor*3.8,reach=design===1?.86:.68;
+      const first=start+(variant+Number(broad))%pitch;
+      for(let floor=first;floor*3.8<y+step-2.2;floor+=pitch){
+        // Deep timber window boxes mark the first shaded level of each
+        // chalet wing. Their ends tuck into the paired cedar posts.
+        const level=floor*3.8,reach=design===1?.71:.68;
+        const planter=design===1&&floor===first,lip=level+(planter?.72:0);
         for(const s of [-1,1]){
           const face=wall(s,broad);
           const blade=(left,right,leftPost,rightPost)=>{
-            panel(face,steel,left,right,level+.12,level,0,0,reach);
-            panel(face,design===1?cedar:alloy,left,right,level-.24,level,reach);
+            panel(face,planter?0x466044:steel,left,right,lip+.12,lip,0,0,reach);
+            panel(face,design===1?cedar:alloy,left,right,level-.24,lip,reach,planter?-2:0);
             panel(face,ink,left,right,level-.24,level-.46,reach,0,0);
+            if(planter){
+              // Repeat the pale lozenge inlaid in Summit's chalet rails.
+              const mid=(left+right)*.5,point=(u,y)=>face(mid+u,level+y,reach+.04);
+              trim.face(0xefd7a7,[point(-1,.24),point(0,.59),point(1,.24),point(0,-.11)]);
+            }
             // End caps stop at the outer face of each adjoining post.
             for(const [end,postDepth] of [[left,leftPost],[right,rightPost]]){
               if(postDepth>=reach)continue;
               const f=1-postDepth/reach;
-              trim.face(slate,[face(end,level+.12*f,postDepth),face(end,level,reach),
+              trim.face(slate,[face(end,lip+.12*f,postDepth),face(end,lip,reach),
                 face(end,level-.24,reach),face(end,level-.24-.22*f,postDepth)]);
             }
           };
@@ -166,7 +194,7 @@ export function summitTower(layer,b,city,design,trim=layer){
 
   // A triangular prism has the same pitched profile as a house in the
   // damage model. Clad the ends in timber and cap the standing seams.
-  function ridge(u,y,v,a,r,halfDepth,color){
+  function ridge(u,y,v,a,r,halfDepth,color,crest=false){
     cap(u,y,v,2*a,0,2*halfDepth,r);
     for(const s of [-1,1]){
       const e=v+s*halfDepth,end=u+s*a;
@@ -186,9 +214,14 @@ export function summitTower(layer,b,city,design,trim=layer){
       }
       layer.face(0x263642,[gable(-.35,.25),gable(.35,.25),gable(.15,.62),gable(-.15,.62)],-1);
       panel(gable,ink,-.81,.81,.04,.1,.12);
-      panel(gable,alloy,-.4,.4,.21,.25,.19,0,.06);
-      panel(gable,alloy,-.17,.17,.62,.66,.06,0,.29);
-      panel(gable,stone,-.02,.02,.25,.62,.11);
+      if(crest){
+        const face=(i,level,out)=>P(end+s*out,y+level,v+i);
+        crystal(face,.42*r,Math.min(.27*r,.36*halfDepth),.18);
+      }else{
+        panel(gable,alloy,-.4,.4,.21,.25,.19,0,.06);
+        panel(gable,alloy,-.17,.17,.62,.66,.06,0,.29);
+        panel(gable,stone,-.02,.02,.25,.62,.11);
+      }
       // Raised glazing follows the actual roof normal, including the
       // steep sides of the observation lantern. Station roofs alternate
       // daylight glazing and dark photovoltaic strips across the valleys.
@@ -264,12 +297,24 @@ export function summitTower(layer,b,city,design,trim=layer){
       gallery(0,h+9*i,w*a,8,d*c);
       box(0,h+9*i+8,0,w*a+1.7,1,d*c+1.7,stone,0,steel);
     }
-    ridge(0,h+18,0,5,34,d*.53,steel);
+    ridge(0,h+18,0,5,34,d*.53,steel,true);
     box(0,h+52,0,1.5,10,1.5,steel);
     box(0,h+62,0,.71,9,.71,slate);
     box(0,h+71,0,1.25,1.6,1.25,0xff5531,-3);
   }else if(design===0){
     box(0,h,0,w*1.72,5,d*1.34,steel,-1,slate);
+    // Glazed clerestories continue the facade's chevrons up to the eaves.
+    for(const s of [-1,1]){
+      const bank=(i,y,out)=>P(i,h+y,s*(d*.67+out));
+      for(let i=-2;i<2;i++){
+        const left=w*.4*i+.14,right=w*.4*(i+1)-.14;
+        panel(bank,glass,left,right,.88,4.62,.08,-4);
+        const a=i%2?4.62:.88,b=i%2?.88:4.62;
+        trim.face(stone,[bank(left,a,.16),bank(left+.63,a,.16),
+          bank(right,b,.16),bank(right-.63,b,.16)]);
+      }
+      panel(bank,slate,-.81*w,.81*w,.58,.88,.35,0,.08);
+    }
     ridge(0,h+5,0,w*.86,9+variant*4,d*.67,slate);
   }else if(design===1){
     // Staggered chalet rooflines around a recessed mechanical court.
@@ -285,7 +330,7 @@ export function summitTower(layer,b,city,design,trim=layer){
       const v=(i-(n-1)*.5)*1.66*d/n;
       const a=w*(.85-.13*i);
       box(0,h,v,2*a,4,d*1.66/n,steel,-1);
-      ridge(0,h+4,v,a,(n-i)*5+4,d*.83/n,i%2?steel:slate);
+      ridge(0,h+4,v,a,(n-i)*5+4,d*.83/n,i%2?steel:slate,i===0);
     }
   }else{
     for(let i=0;i<3;i++){

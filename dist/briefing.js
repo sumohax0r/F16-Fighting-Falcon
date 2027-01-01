@@ -7,7 +7,9 @@ export function bindSorties(rows,action,initial,preview,open){
       item.setAttribute('aria-pressed',String(item===row));
     }
     action.dataset.id=row.dataset.id;
-    action.textContent='Brief '+preview(+row.dataset.id);
+    const name=preview(+row.dataset.id);
+    action.textContent='View briefing';
+    action.ariaLabel='View briefing for '+name;
   }
   for(const [i,row] of rows.entries()){
     row.onclick=()=>{

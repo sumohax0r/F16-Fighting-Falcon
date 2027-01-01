@@ -142,30 +142,36 @@ function casing(name,title,legend,length,full=false,bomb=false){
   function batch(material,name){
     const p=[],colors=[],uv=[],index=[],joins=[];
     const tint=new T.Color();
-    function grid(n,m,col,point){
-      const start=p.length/3;
-      for(let j=0;j<=m;j++)for(let i=0;i<=n;i++){
-        const [x,y,z,c=col,u=.007,v=.982]=point(i/n,j/m,j,i);
-        p.push(x,y,z);tint.set(c);colors.push(tint.r,tint.g,tint.b);
-        uv.push(material===alloy?coating(c):u,v);
-        if(i*j){
-          const k=start+j*(n+1)+i;
-          index.push(k-n-2,k-1,k-n-1,k-n-1,k-1,k);
+    // Collapse closed ends to a triangle fan. A shared centre gives the
+    // dome one axial normal instead of a star of radial highlights.
+    function grid(n,m,col,point,pole){
+      let prev,prevPole;
+      for(let j=0;j<=m;j++){
+        const row=p.length/3,center=pole?.(j);
+        for(let i=0;i<=(center?0:n);i++){
+          const [x,y,z,c=col,u=.007,v=.982]=point(center?.5:i/n,j/m,j,i);
+          p.push(x,y,z);tint.set(c);colors.push(tint.r,tint.g,tint.b);
+          uv.push(material===alloy?coating(c):u,v);
         }
+        if(j)for(let i=0;i<n;i++){
+          const a=prev+i,b=row+i;
+          if(!prevPole)index.push(a,center?row:b,a+1);
+          if(!center)index.push(prevPole?prev:a+1,b,b+1);
+        }
+        prev=row;prevPole=center;
       }
     }
     function turn(col,sections,n=24,textured=false,orient=null){
       if(textured&&!shell)shell={col,sections};
-      const base=p.length/3;
-      for(let j=0;j<sections.length;j++)joins.push(base+j*(n+1),n);
       grid(n,sections.length-1,col,(u,v,j)=>{
         const [z,r,shade=col]=sections[j];
+        if(u===0)joins.push(p.length/3,n);
         const x=r*Math.sin(u*tau),y=r*Math.cos(u*tau);
         const pt=orient?orient(x,y,z):[x,y,z];
-        pt.push(shade);
+        pt.push(typeof shade==='function'?shade(u):shade);
         if(textured)pt.push((z/length+.5)*.75,u);
         return pt;
-      });
+      },j=>sections[j][1]===0);
     }
     function quad(c,a,b,d,e){
       grid(1,1,c,(u,v)=>[a,b,e,d][v*2+u]);
@@ -182,8 +188,12 @@ function casing(name,title,legend,length,full=false,bomb=false){
     function finish(){
       const geo=new T.BufferGeometry();
       geo.setAttribute('position',new T.Float32BufferAttribute(p,3));
-      geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-      geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+      // Normalized 16-bit channels preserve dark glass and sub-texel
+      // alignment on the 2K sheet while halving colour and UV traffic.
+      for(const [key,data,size] of [['color',colors,3],['uv',uv,2]]){
+        for(let i=0;i<data.length;i++)data[i]=Math.round(data[i]*65535);
+        geo.setAttribute(key,new T.Uint16BufferAttribute(data,size,true));
+      }
       geo.setIndex(index);geo.computeVertexNormals();geo.computeBoundingSphere();
       // UVs split at twelve o'clock. Keep the lighting continuous across
       // that edge, including the long highlight down the tank shoulders.
@@ -214,7 +224,12 @@ function casing(name,title,legend,length,full=false,bomb=false){
   // The distant copy reuses the actual shell stations, paint and outline
   // of each blade. Drop fasteners, shoes, bevels and internal parts as a
   // unit. Three selects the level per camera, including for pooled rounds.
-  const distant=batch(matte,title+' silhouette');
+  // At range the fins are only a few pixels wide. Keep the same paint
+  // and skip the height derivatives and extra finish texture reads.
+  const distantPaint=matte.clone();
+  distantPaint.bumpMap=distantPaint.roughnessMap=null;
+  distantPaint.roughness=.49;
+  const distant=batch(distantPaint,title+' silhouette');
   function outline(target,angle,rows){
     const s=Math.sin(angle),c=Math.cos(angle);
     target.grid(1,rows.length-1,nickel,(u,v,j)=>{
@@ -233,7 +248,7 @@ function casing(name,title,legend,length,full=false,bomb=false){
     return root;
   }
   function wing(rows){
-    const panel=batch(matte,'Glide wing');
+    const panel=batch(rows?distantPaint:matte,'Glide wing');
     if(rows)outline(panel,Math.PI/2,rows);
     return panel;
   }
@@ -388,7 +403,7 @@ function tailCover(body,metal,start,end,r,compact=false){
   body.grid(n,1,light,(u,v)=>{
     const x=Math.sin(tau*u)*v,y=Math.cos(tau*u)*v;
     return [x*r*.76,y*r*.76,face,light,.875+.061*x,.25+.244*y];
-  });
+  },j=>j===0);
   metal.turn(dim,[[face,.36*r],[end,.31*r,nickel],[end,.21*r,dim],[mix(face,end,.4),.18*r],[mix(face,end,.4),0,0x1c2223]],8);
   if(compact)return;
   for(let i=0;i<12;i++){
@@ -445,13 +460,13 @@ function practiceStore(){
       body.grid(8,1,light,(u,v)=>skin(u,1,v*2-1));
       const z=lead<0?-1.184:1.421;
       metal.grid(10,1,nickel,(u,v)=>pt(z+.032*Math.cos(u*tau),rootR+.027+.032*Math.sin(u*tau),mix(-.021,.021,v)));
-      for(const k of signs)metal.grid(10,1,dim,(u,v)=>pt(z+.032*v*Math.cos(u*tau),rootR+.027+.032*v*Math.sin(u*tau),k*.021));
+      for(const k of signs)metal.grid(10,1,dim,(u,v)=>pt(z+.032*v*Math.cos(u*tau),rootR+.027+.032*v*Math.sin(u*tau),k*.021),j=>j===0);
     }
     body.quad(dim,pt(-.752,.196,.006),pt(-.39,.229,.009),pt(-.39,.229,-.009),pt(-.752,.196,-.006));
     body.quad(dim,pt(-.39,.229,.009),pt(.389,.23,.009),pt(.389,.23,-.009),pt(-.39,.229,-.009));
     // Raised service fasteners in the sensor's dark locking collar.
     metal.grid(10,1,nickel,(u,v)=>pt(-1.42+.013*Math.sin(u*tau),.123+.016*v,.013*Math.cos(u*tau)));
-    metal.grid(10,1,dim,(u,v)=>pt(-1.42+.013*v*Math.sin(u*tau),.139,.013*v*Math.cos(u*tau)));
+    metal.grid(10,1,dim,(u,v)=>pt(-1.42+.013*v*Math.sin(u*tau),.139,.013*v*Math.cos(u*tau)),j=>j===0);
   }
   suspension(metal);
   return finish([[-1.769,0,dim],[-1.7,.084,dim]],[[1.768,.112,dim],[1.768,0,dim]]);
@@ -539,6 +554,12 @@ function collar(metal,z,r,count=8){
   }
 }
 
+// Heat bluing fades to bronze along the lip. Vary the temper between
+// stiffeners using the existing 24-sector rings, including the UV seam.
+const tempered=[0x676779,0x746457,0x997b59,0x826556,0x625d68,0x676158];
+const burnished=u=>tempered[Math.round(24*u)%tempered.length];
+const liner=u=>Math.round(24*u)%2?0x3d3534:0x785846;
+
 // The short K-2 has a dark optical dome, an ivory shoulder, swept strakes
 // and orange fin tips. Its rails and launched copies share one mesh set.
 let swift;
@@ -559,8 +580,9 @@ export function swiftMissile(){
     bands(body,[[-1.2,.015,.076,dim],[-1.057,.095,.08,0xef682d],[-.961,.018,.081,dim],
       [-.773,.017,.081,nickel],[-.679,.036,.081,blue],[.438,.019,.081,dim],
       [.702,.066,.081,0xe67538],[.796,.023,.081,dim],[1.102,.052,.08,light]]);
-    metal.turn(dim,[[1.228,.071],[1.253,.078],[1.302,.078,0x71675c],[1.344,.066,nickel],
-      [1.347,.059],[1.301,.05],[1.274,.047,0x1d1614],[1.274,.032,0x58473b],[1.24,0,0x100f10]]);
+    metal.turn(dim,[[1.228,.071],[1.253,.078],[1.302,.078,burnished],[1.344,.066,nickel],
+      [1.347,.059,light],[1.343,.056,liner],[1.301,.05],[1.274,.047,0x1d1614],
+      [1.274,.032,0x58473b],[1.24,0,0x100f10]]);
     // Twelve raised ribs bridge the heat shield and the tapered exit lip.
     for(let i=0;i<12;i++){
       metal.grid(2,2,dim,(u,v,j,k)=>{
@@ -606,8 +628,8 @@ export function longbowMissile(){
     bands(body,[[-1.18,.041,.099,dim],[-1.02,.077,.099,ochre],[-.74,.027,.099,nickel],
       [.24,.034,.099,dim],[.86,.069,.099,0x925841],[.95,.016,.099,dim],[1.22,.04,.099,nickel]]);
     // A rolled exhaust rim steps down to a scorched liner and recessed throat.
-    metal.turn(dim,[[1.658,.085],[1.693,.096],[1.745,.097,nickel],[1.796,.085,0x796754],
-      [1.8,.081,light],[1.8,.068,nickel],[1.788,.066,0x604b40],[1.718,.043,0x231f20],[1.7,0,0x101419]]);
+    metal.turn(dim,[[1.658,.085],[1.693,.096],[1.745,.097,nickel],[1.796,.085,burnished],
+      [1.8,.081,light],[1.8,.068,nickel],[1.788,.066,liner],[1.718,.043,0x231f20],[1.7,0,0x101419]]);
     // Three tapered stiffeners between each pair of tail roots.
     for(let i=0;i<12;i++){
       metal.grid(2,2,dim,(u,v,j,k)=>{
@@ -655,8 +677,8 @@ export function guidedModel(id){
     body.turn(bolt?0xe2d9bd:0x82939c,[[-.77*h,r],[.83*h,r],[.95*h,.92*r]],28,true);
     bands(body,[[-.76*h,.13,r+.003,tint],[-.52*h,.04,r+.003,dim],[.4*h,.12,r+.003,tint],[.53*h,.05,r+.003,light]]);
     metal.turn(dim,[[.93*h,.94*r],[.941*h,1.01*r,nickel],[.948*h,1.01*r],
-      [.954*h,.96*r,0x423837],[.97*h,r,nickel],[.994*h,.91*r,0x9b7150],
-      [h,.87*r,light],[h,.75*r,nickel],[.994*h,.71*r,0x725140],
+      [.954*h,.96*r,0x423837],[.97*h,r,nickel],[.994*h,.91*r,burnished],
+      [h,.87*r,light],[h,.75*r,nickel],[.994*h,.71*r,liner],
       [.956*h,.52*r,0x241e1c],[.954*h,.43*r,0x543829],[.954*h,0,0x101216]]);
     for(let i=0;i<12;i++){
       metal.grid(2,2,dim,(u,v,j,k)=>{
@@ -885,7 +907,7 @@ function novaStore(){
   body.grid(32,1,0xffffff,(u,v)=>{
     const x=Math.sin(tau*u)*v,y=Math.cos(tau*u)*v;
     return [x*.137,y*.137,2.068,0xffffff,.875+.061*x,.25+.244*y];
-  });
+  },j=>j===0);
   return finish([[-2.116,0,ink],[-2.072,.104,ink]],[[2.085,.157,ink],[2.085,0,amber]]);
 }
 
@@ -957,8 +979,9 @@ function jammerPod(){
   for(const s of signs){
     // Split locking flange and insulating gasket at each antenna cover.
     const rows=[[1.186*s,.173],[1.199*s,.187,nickel],[1.237*s,.178,nickel],
-      [1.246*s,.169,0x19262d],[1.36*s,.154],[1.49*s,.069],[1.5*s,0]];
-    metal.turn(dim,s<0?rows.reverse():rows);
+      [1.246*s,.169,0x19262d],[1.254*s,.17,0x202a32],[1.31*s,.165],
+      [1.37*s,.15],[1.423*s,.128],[1.46*s,.099],[1.489*s,.057],[1.5*s,0]];
+    metal.turn(dim,s<0?rows.reverse():rows,20);
     for(let i=0;i<4;i++){
       const a=(i+.5)*tau/4,sn=Math.sin(a),cs=Math.cos(a);
       metal.turn(dim,[[.174,.012],[.188,.012],[.19,.008,light],[.19,0]],6,false,
@@ -981,7 +1004,9 @@ function jammerPod(){
     }
     for(let i=0;i<12;i++){
       const z=-.42+i*.071;
-      metal.grid(1,2,0x718288,(u,v,j)=>tray(mix(-.056,.056,u),[.219,.234,.233][j],z+[0,.038,.046][j]));
+      // Fold the exposed lip back into the shadowed cooler cavity.
+      metal.grid(1,3,dim,(u,v,j)=>[...tray(mix(-.056,.056,u),
+        [.22,.234,.233,.223][j],z+[0,.038,.046,.04][j]),[dim,0x718288,nickel,0x1b252d][j]]);
     }
   }
   // Recessed test sockets on the belly, clear of both cooler trays.
@@ -1116,10 +1141,16 @@ function compactTank(){
       metal.turn(nickel,[[.286,.008],[.293,.007],[.293,0]],6,false,
         (x,y,h)=>facing(x+.063*Math.cos(a),y+.063*Math.sin(a),h));
     }
+    // A recessed filler cup with a hinged D-ring folded against the cap.
     metal.turn(dim,[[.257,.081],[.28,.079],[.289,.071,nickel],[.29,.058],
-      [.291,.047,0xb3ada1],[.292,0]],24,false,facing);
-    body.quad(dim,facing(-.035,-.008,.294),facing(.035,-.008,.294),
-      facing(.035,.008,.294),facing(-.035,.008,.294));
+      [.286,.053,0x191f24],[.288,.047,0xb3ada1],[.288,0]],20,false,facing);
+    metal.turn(nickel,[[-.038,.005],[-.027,.007,dim],[.027,.007,dim],[.038,.005]],8,false,
+      (x,y,d)=>facing(d,y-.016,x+.291));
+    metal.grid(10,3,dim,(u,v,j)=>{
+      const a=Math.PI*u,[r,h,col]=[[.037,.286,dim],[.037,.295,nickel],
+        [.029,.295,light],[.029,.286,dim]][j];
+      return [...facing(r*Math.cos(a),.045*Math.sin(a)-.016,h),col];
+    });
     foil(body,1.93*s,[[.046,1.44,2.13,.015],[.277,1.821,2.091,.008,0x657689],
       [.344,1.94,2.079,.005,light]]);
   }
@@ -1159,6 +1190,13 @@ function surveyPod(){
     [-.267,.031,0x2c5565],[-.263,.053,0x11708e],[-.256,.093,0x09151f],
     [-.256,.105],[-.273,.111,0xa28355],[-.275,.12,0xe3b970],[-.27,.145,0x30353a],
     [-.248,.164,nickel],[-.204,.171],[-.119,.157]],32,false,lens);
+  // Eight overlapping iris blades behind the blue edge of the aperture.
+  // Each sector has a dark trailing edge and a narrow coated highlight.
+  for(let i=0;i<8;i++)metal.grid(2,2,dim,(u,v,j)=>{
+    const a=(i+u)*tau/8+.61*v,r=[.028,.049,.074][j];
+    const shade=u===0?0x0b1d29:j===0?0x75b5be:j===1?0x27627a:0x142f40;
+    return [...lens(r*Math.sin(a),r*Math.cos(a),[-.269,-.266,-.261][j]),shade];
+  });
   // Four keeper tabs overlap the brass lip without masking the glass.
   for(let i=0;i<4;i++){
     const a=(i+.5)*tau/4;
@@ -1207,13 +1245,8 @@ function surveyPod(){
 // The high-capacity shell retains the textured service panels, filler,
 // seams and tail fins. Two reinforced bands follow the forward/aft ribs.
 // The top of both tanks contacts the same suspension points on the wing.
-let tankShape;
-function extendedTank(source){
-  const tank=new T.LOD(),close=new T.Group();
-  tank.name='High-capacity drop tank';
-  tank.scale.set(1.203,1.203,1.12);
-  tank.position.y=-.073;
-  for(const mesh of source)close.add(mesh.clone());
+let tankShape,tankBands;
+function tankFittings(){
   const points=[],normals=[],colors=[],index=[],tint=new T.Color();
   // Build stepped fittings in an axial/tangential plane. Duplicate each
   // edge for hard bevels and keep everything in the released band's batch.
@@ -1279,7 +1312,18 @@ function extendedTank(source){
   geo.setIndex(index);
   const bands=new T.Mesh(geo,new T.MeshStandardMaterial({vertexColors:true,roughness:.43,metalness:.45}));
   bands.castShadow=bands.receiveShadow=true;
-  close.add(bands);
+  return bands;
+}
+function extendedTank(source){
+  const tank=new T.LOD(),close=new T.Group();
+  tank.name='High-capacity drop tank';
+  tank.scale.set(1.203,1.203,1.12);
+  tank.position.y=-.073;
+  for(const mesh of source)close.add(mesh.clone());
+  // Only the donor shells are handed. Both straps and their sump use
+  // identical buffers on the two racks and on jettisoned copies.
+  tankBands??=tankFittings();
+  close.add(tankBands.clone());
   if(!tankShape){
     const outline=[[-2.838,0],[-2.578,.171],[-2.226,.269],[-1.74,.338],[-.067,.362],
       [.92,.351],[1.628,.294],[2.135,.202],[2.675,.084],[2.929,0]];

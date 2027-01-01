@@ -79,6 +79,43 @@ test('a wrong tail costs a clean flight but still permits a second approach',()=
   assert.equal(s.lev.label,'Lev');
 });
 
+test('the reply cue responds to altitude and heading without identifying Lev for the pilot',()=>{
+  const {f,m,s}=sortie();
+  const tail=s.tracks.find(a=>a!==s.lev);
+  s.t=55;
+  const tick=height=>{
+    f.pos.set(tail.pos.x,height,-2000-154*s.t+950);
+    chapter.tick(f,m,.1,noop,noop,ground,s);
+  };
+  tick(3800);
+  assert.match(m.text,/Descend/);
+  assert.match(s.status,/Split 1:30/);
+  tick(2800);
+  assert.match(m.text,/Climb/);
+  f.forward.set(1,0,0);tick(3200);
+  assert.match(m.text,/Turn north/);
+  assert.equal(s.reply,0);
+  f.forward.set(0,0,-1);tick(3200);
+  assert.equal(m.text,'Reply to '+tail.label+' · Hold 1.4 s');
+  assert.equal(s.mistakes,0);
+});
+
+test('Salute progress disappears when only the rescue is still possible',()=>{
+  for(const mistakes of [0,1]){
+    const {m,f,s}=sortie();
+    const lev=s.lev=s.tracks[1];
+    lev.origin=lev.pos.x;
+    Object.assign(s,{phase:'cross',t:310,mistakes,battle:{escortHits:0}});
+    f.forward.set(-1,0,0);
+    for(let i=0;i<15;i++){
+      f.pos.copy(lev.pos);f.pos.x+=900;
+      chapter.tick(f,m,.1,noop,noop,ground,s);
+    }
+    assert.equal(s.status.includes('Salute 1/8 s'),!mistakes);
+    assert.equal(s.status.includes('Ridge'),!!mistakes);
+  }
+});
+
 test('taking Lev’s requested wing gives a bearing without changing the file advantage',()=>{
   for(const file of [false,true])for(const side of [0,1,2])for(const follow of [false,true]){
     const {f,m,s}=sortie(file);
@@ -92,6 +129,7 @@ test('taking Lev’s requested wing gives a bearing without changing the file ad
     assert.equal(s.phase,'join');
     const wing=m.target.x-lev.pos.x;
     assert.equal(Math.abs(wing),560);
+    assert.equal(m.target.z-lev.pos.z,800);
     for(let i=0;i<1700&&s.phase==='join';i++){
       f.forward.set(Math.sin(lev.hdg),0,-Math.cos(lev.hdg));
       f.pos.copy(lev.pos).addScaledVector(f.forward,-900);

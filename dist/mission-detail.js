@@ -92,22 +92,27 @@ function bind(model){
   return state;
 }
 
+// The old last step drew a sub-metre grid all the way to the horizon.
+// Each new grid is smaller than one projected pixel at the changeover.
+// Keep a dead band for shallow turns, and skip intermediate builds on cuts.
+const thresholds=[.15,.29,.63,1.29,2.85,6.1];
+const cells=[0,.106,.233,.51,1.08,2.32,4.87];
 export function missionDetail(model,metresPerPixel){
   let state=bindings.get(model);
   // Pier strikes replace the intact structure. Kite swaps both vertex
   // buffers when the gear cycles, even if the camera stays at one range.
   if(!state||state.children!==model.children.length||state.pose!==model.userData.pose)state=bind(model);
   const old=state.tier;
-  const tier=metresPerPixel>(old===3?1.95:2.4)?3:
-    metresPerPixel>(old>=2?.62:.76)?2:
-    metresPerPixel>(old>0?.125:.16)?1:0;
+  let tier=old;
+  while(tier<thresholds.length&&metresPerPixel>thresholds[tier])tier++;
+  while(tier&&metresPerPixel<thresholds[tier-1]*.84)tier--;
   if(tier===old)return;
   for(const mesh of state.fittings)mesh.visible=tier===0;
   for(const {mesh,variants} of state.parts){
     // UV islands can meet on the same airframe seam. Keep their original
     // corners until the paint becomes subpixel, then use the vertex tint.
     if(variants[0].userData.keepPaint){
-      if(tier<2||!mesh.userData.distantMaterial){
+      if(tier<3||!mesh.userData.distantMaterial){
         mesh.material=paint.get(mesh);
         mesh.geometry=variants[0];
         continue;
@@ -115,7 +120,7 @@ export function missionDetail(model,metresPerPixel){
       mesh.material=mesh.userData.distantMaterial;
     }
     if(!variants[tier]){
-      const g=trim(variants[0],tier===1?.068:tier===2?.32:.84);
+      const g=trim(variants[0],cells[tier]);
       variants[tier]=g;levels.set(g,variants);
     }
     mesh.geometry=variants[tier];

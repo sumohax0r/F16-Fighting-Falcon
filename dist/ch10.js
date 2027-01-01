@@ -9,11 +9,11 @@ const north=[-25200,0,5600],south=[-25200,0,32800];
 const spec={
   name:'A Choice of Lights',call:'',order:'',icon:'target',weather:2,mode:'Sea rescue',duration:'5–8 min',
   brief:'Keep both boats afloat. Sink their pursuers, then turn back to defend Mercy.',
-  story:'Two lights off the Palm Isles. One hit wounds the rescue crew or floods the chart locker. A fourth sinks the boat.',
-  lesson:'Turn left to 045° for the rescue crew or right to 135° for the charts. Sink that gunboat before it fires at 1:45.',
-  detail:'Fire inside 2.7 NM. An early kill makes the other gunboat fire. Shells hit six seconds after launch even if the gunboat sinks. Beat the reload along the west coast. Bank and pull on missile warnings. For a clean run, allow one hull hit and no damage to Mercy or your jet.',
+  story:'June needs her launch crew at the gates. The surveyor needs his charts at dawn. You have time to spare one boat the first hit. The fourth hit sinks it.',
+  lesson:'Turn left to 045° for June’s crew or right to 135° for the charts. Sink their pursuer before it fires at 1:45.',
+  detail:'Fire inside 2.7 NM. When one gunboat sinks the other fires immediately. A shell still hits 6 seconds after launch even if you sink the gunboat. Cross at 355 kt to beat the reload. A fourth hit sinks either boat. Save two missiles for the raid on Mercy.',
   facts:[['North 045°','Rescue crew'],['South 135°','Survey charts'],['Weapons','6 missiles']],
-  steps:['Sink one gunboat before it fires','Stop the other gunboat','Return to cover Mercy at the first boat'],
+  steps:['Pick a boat and beat the first salvo','Cross at 355 kt to stop the next salvo','Return to the first boat and cover Mercy'],
   outcome:'Both boats are afloat. Mercy made it through the raid.',
   start:{pos:[-38100,990,19200],hdg:90,speed:178,throttle:.5},
   route:[north,south,north]
@@ -66,7 +66,9 @@ function salvo(f,m,s,lane,play,toast){
     lane.hits===1?lane.cost:ship.label+' hull',4);
   if(lane.hits>=4){
     ship.hidden=true;
-    f.failure='Lost the '+(lane.key==='people'?'rescue launch':'survey boat')+'. Destroy both pursuers before the fourth hit.';
+    f.failure='Lost the '+(lane.key==='people'?'rescue launch':'survey boat')+' on the fourth hit. '+
+      (s.phase==='choose'?'Turn toward one boat right away. Sink its gunboat before 1:45.':
+      'Cross at 355 kt. Sink the gunboat before it fires. A shell in flight still hits.');
   }
 }
 
@@ -97,17 +99,17 @@ function tick(f,m,dt,play,toast,ground,s){
     const sunk=tickSite(f,m,s,dt,play,toast,ground,lane.gun);
     const firing=!lane.shell.hidden;
     const timer=firing?'Shell hits in '+clock(lane.fired+6-s.age):'Salvo '+clock(lane.next-s.age);
+    const distance=f.pos.distanceTo(lane.gun.pos);
+    // Estimate the straight run to lock plus missile travel. Keep evasive cues first.
+    const late=(distance-2.7*NM)/Math.max(1,f.speed)+7>lane.next-s.age;
+    const hurry=late&&!firing&&!m.incoming&&!m.warning&&!m.rockets.length&&distance>2.7*NM;
     if(choosing){
       s.label=lane===a?'045° Rescue':'135° Charts';
-      s.status='045° Rescue · '+timer+' · 135° Charts';
+      s.status='045° Rescue · '+(hurry?'Hurry '+clock(lane.next-s.age):timer)+' · 135° Charts';
     }else{
-      // Estimate time to weapons range plus lock and missile travel.
-      const distance=f.pos.distanceTo(lane.gun.pos);
-      const late=(distance-2.7*NM)/Math.max(1,f.speed)+7>lane.next-s.age;
-      const hurry=late&&!firing&&!m.incoming&&!m.warning&&!m.rockets.length&&distance>2.7*NM;
       s.status=lane.ship.label+' · '+timer+(hurry?' · Speed up':'');
     }
-    m.ratio=(choosing?0:.3)+.23*clamp(1-f.pos.distanceTo(lane.gun.pos)/20000);
+    m.ratio=(choosing?0:.3)+.23*clamp(1-distance/20000);
     if(!sunk)return;
     lane.gun.hidden=true;
     if(choosing){
@@ -117,7 +119,8 @@ function tick(f,m,dt,play,toast,ground,s){
       s.picket.actor.hidden=false;
       s.picket.active=true;
       if(!s.focus.hits&&s.focus.shell.hidden)s.focus.next=Math.min(s.focus.next,s.age);
-      toast('Cross to '+s.focus.ship.label+(s.flags.c06?' · Ice crew jamming reloads':''),4);
+      const result=!lane.shell.hidden?'Shell still inbound':lane.hits?'Both boats hit':lane===a?'Crew safe':'Charts dry';
+      toast(result+' · Cross to '+s.focus.ship.label+(s.flags.c06?' · Ice crew +24 s':''),4);
     }else{
       s.phase='return';s.beat=2;m.index=2;
       s.picket.ammo=1;
@@ -135,7 +138,11 @@ function tick(f,m,dt,play,toast,ground,s){
   const d=f.pos.distanceTo(h.pos);
   if(s.phase==='return'){
     s.label=h.label;m.target=h.pos;
-    s.status='Raid inbound · '+clock(s.intercept-s.age);
+    const pending=s.lanes.find(l=>!l.shell.hidden);
+    const hulls=a.hits+b.hits;
+    const report=pending?'Shell hits in '+clock(pending.fired+6-s.age):
+      hulls===1?(f.damage?'Jet hit':'Storm cover in reach'):hulls+' hull hits'+(f.damage?' · Jet hit':'');
+    s.status=report+' · Raid '+clock(s.intercept-s.age);
     m.text='Return to cover Mercy · '+nm(d);
     m.ratio=.6+.16*clamp(1-d/24000);
     if(s.age>=s.intercept){
@@ -152,9 +159,11 @@ function tick(f,m,dt,play,toast,ground,s){
   s.clean=a.hits+b.hits===1&&!s.battle.escortHits&&!f.damage;
   // Mercy lifts from the first lane even if its outbound shell got through.
   s.flags.boat=s.first.hits?'lost':s.first.key;
-  const saved=s.first.hits?'Both boats hit.':s.first===a?'A rescue team can help the ferry.':'A chart survived for low tide.';
+  const saved=s.first.hits?'Both boats hit.':s.first===a?'June’s crew can stop one missile in Chapter 14.':
+    'Dry charts add 180 m of camera coverage per bank in Chapter 11.';
   const damage=s.lanes.filter(l=>l.hits).map(l=>l.cost+(l.hits>1?' · '+l.hits+' hits':'')+'.');
-  s.reward=[saved,...damage,s.flags.c06?'Ice crew delayed reloads by 24 s.':''].join(' ').trim();
+  const aircraft=s.battle.escortHits&&f.damage?'Mercy and jet hit.':s.battle.escortHits?'Mercy hit.':f.damage?'Jet hit.':'';
+  s.reward=[saved,...damage,aircraft,s.flags.c06?'Ice crew delayed reloads by 24 s.':''].filter(Boolean).join(' ');
   m.done=true;m.ratio=1;
 }
 

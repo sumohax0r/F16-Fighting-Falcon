@@ -27,6 +27,21 @@ function clocks(layer,P,y,r,detail){
       detail.face(0x77553b,[polar(a-.009,6.56,.12),polar(a+.009,6.56,.12),
         polar(a+.009,6.12,.12),polar(a-.009,6.12,.12)]);
     }
+    // The four Roman quarters sit inside the long indices and behind
+    // the hands. Keep them upright from each approach to the exchange.
+    for(const [u,v,numeral] of [[0,3.7,'XII'],[3.7,0,'III'],[0,-3.7,'VI'],[-3.7,0,'IX']]){
+      const stroke=(lo,hi)=>detail.face(ink,[point(lo-.11,v-.72,.15),point(lo+.11,v-.72,.15),
+        point(hi+.11,v+.72,.15),point(hi-.11,v+.72,.15)]);
+      const advance=c=>c==='I'?.53:1.18;
+      let left=u;
+      for(const c of numeral)left-=advance(c)/2;
+      for(const c of numeral){
+        const mid=left+advance(c)/2;
+        if(c==='I')stroke(mid,mid);
+        else for(const s of [-1,1])stroke(c==='V'?mid:mid-s*.41,mid+s*.41);
+        left+=advance(c);
+      }
+    }
     layer.face(brass,[polar(0,.57,.29),polar(Math.PI/2,.57,.29),
       polar(Math.PI,.57,.29),polar(-Math.PI/2,.57,.29)]);
     for(const sign of [-1,1]){
@@ -44,6 +59,21 @@ function clocks(layer,P,y,r,detail){
   }
 }
 
+// A folded brass compass set in dark enamel marks the exchange and the
+// shipping offices. The points share a raised hub inside the cornice line.
+function compass(detail,point,y){
+  const polar=(i,r,out)=>point(r*Math.sin(i*Math.PI/4),y+r*Math.cos(i*Math.PI/4),out);
+  const ring=(r,out)=>[0,2,4,6].map(i=>polar(i,r,out));
+  detail.face(0xba8654,ring(3.78,.03));
+  detail.face(0x15363e,ring(3.52,.06));
+  const hub=point(0,y,.2);
+  for(let i=0;i<8;i++){
+    const tip=polar(i,i%2?2.16:3.32,.07);
+    detail.face(i%2?0x80bcaa:0xffdf91,[hub,polar(i-.5,.94,.07),tip]);
+    detail.face(i%2?0x42766e:0xb77939,[hub,tip,polar(i+.5,.94,.07)]);
+  }
+}
+
 // The mill windows have segmental brick heads. The narrow inner ring
 // turns back into the glazing, making the masonry read in profile too.
 function arches(detail,point,span,bays,top,variant,brick,stone,metal){
@@ -57,15 +87,16 @@ function arches(detail,point,span,bays,top,variant,brick,stone,metal){
     function section(j){
       const a=(j/n-.5)*Math.PI,dx=Math.sin(a),dy=Math.cos(a);
       const y=spring+dy*(top-spring-.24);
-      return [point(mid+r*dx,top,.48),point(mid+r*dx,y,.48),
+      return [point(mid+r*dx,y,.48),
         point(mid+(r-.45)*dx,y-.48*dy,.53),point(mid+(r-.45)*dx,y-.48*dy,.04)];
     }
     let a=section(0);
+    const rim=[a[0]];
     for(let j=1;j<=n;j++){
       const b=section(j);
-      detail.face(brick,[a[0],b[0],b[1],a[1]]);
-      detail.face(j*2===n+1?stone:j%2?0xb88d6e:0xc69f79,[a[1],b[1],b[2],a[2]]);
-      detail.face(0x673b30,[a[2],b[2],b[3],a[3]]);
+      rim.push(b[0]);
+      detail.face(j*2===n+1?stone:j%2?0xb88d6e:0xc69f79,[a[0],b[0],b[1],a[1]]);
+      detail.face(0x673b30,[a[1],b[1],b[2],a[2]]);
       if(j%2===0){
         const tip=t=>point(mid+(r-.45)*Math.sin(t),spring+(top-spring-.72)*Math.cos(t),.12);
         const angle=(j/n-.5)*Math.PI;
@@ -73,6 +104,21 @@ function arches(detail,point,span,bays,top,variant,brick,stone,metal){
       }
       a=b;
     }
+    // Fan the flat brickwork from the two top corners. Pair adjacent
+    // triangles and leave one quad spanning the central keystone.
+    const half=(n-1)/2;
+    function fan(u,start,dir){
+      const corner=point(u,top,.48);
+      for(let j=0;j<half;j+=2){
+        const k=start+dir*j;
+        const face=[corner,rim[k],rim[k+dir]];
+        if(j+1<half)face.push(rim[k+2*dir]);
+        detail.face(brick,face);
+      }
+      return corner;
+    }
+    const l=fan(left,0,1),rTop=fan(right,n,-1);
+    detail.face(brick,[l,rTop,rim[half+1],rim[half]]);
     detail.face(metal,[point(left,spring-.19,.14),point(right,spring-.19,.14),
       point(right,spring,.14),point(left,spring,.14)]);
   }
@@ -153,6 +199,12 @@ export function alderTower(layer,b,city,design,detail=layer){
       }
     }
     if(exchange||design===1){
+      // The exchange reserves its full-height pier for the clock base.
+      // Its medallion sits on the setback, clear of the flight corridor.
+      if(exchange){
+        const plinth=(u,y,out)=>front?P(u,y,side*(22+out)):P(side*(18+out),y,u);
+        compass(detail,plinth,h+4);
+      }else compass(detail,(u,y,out)=>point(u,y,.68+out),h-8.7);
       for(let i=-2;i<=2;i++){
         const rise=19-6*Math.abs(i);
         // Recess the backing by the thickness of the enamel. A wing
@@ -172,6 +224,15 @@ export function alderTower(layer,b,city,design,detail=layer){
         panel(u-.42,u+.42,y,y+2.3,.76,exchange?bronze:trim,detail);
         detail.face(steel,[point(u-.42,y,.76),point(u+.42,y,.76),
           point(u+.26,y-1.32,.07),point(u-.26,y-1.32,.07)]);
+        // The converted mills expose their zigzag steel trusses across
+        // the louvres. Keep both ends tucked under the bracket plates.
+        if(!exchange&&design!==1&&j+1<bays){
+          const a=u+.38,b=u+2*span/bays-.38;
+          const low=y+.08,high=y+1.88;
+          const l=j%2?low:high,r=j%2?high:low;
+          detail.face(trim,[point(a,l,.75),point(b,r,.75),
+            point(b,r+.34,.75),point(a,l+.34,.75)]);
+        }
       }
     }
   }

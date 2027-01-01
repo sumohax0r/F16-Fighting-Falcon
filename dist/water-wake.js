@@ -4,7 +4,7 @@
 import * as T from './three.module.js';
 import {ground,riverWater} from './terrain.js';
 import {onDeck} from './airfields.js';
-import {washGeometry} from './wash-geometry.js';
+import {washGeometry,uploadStations} from './wash-geometry.js';
 
 const spacing=3.4,lifetime=2.45,capacity=Math.ceil(790*lifetime/spacing)+2;
 const ease=x=>(x<=0?0:x>=1?1:x*x*(3-2*x));
@@ -37,6 +37,14 @@ const vertexShader=`
   varying float mist;
   void main(){
     mist=abs(position.z);
+    // Each pair can outlive its mist and droplets. Skip the turbulence
+    // and ballistic work once all four corners of a quad are spent.
+    float age=clock-end.w;
+    float duration=mist<.5?2.32:(mist<1.5?.78:1.56);
+    if(age>=duration){
+      gl_Position=vec4(2.,2.,2.,1.);
+      return;
+    }
     float air=step(.5,mist);
     // Start each spray burst at its newest endpoint, at zero age.
     float a=mix(position.y,1.,air);
@@ -128,8 +136,13 @@ const fragmentShader=`
   void main(){
     if(parcel.w<.002)discard;
     float alpha,shade;
+    vec3 tint=vec3(1.);
     if(mist<.5){
       float t=parcel.y;
+      float skirt=1.-smoothstep(.68,.99,abs(parcel.x));
+      float rim=smoothstep(.05,2.,parcel.z);
+      float density=parcel.w*skirt*rim;
+      if(density<.002)discard;
       vec4 swirl=texture(noise,ripple*.176);
       vec4 a=texture(noise,ripple+swirl.rbg*.14);
       vec4 b=texture(noise,ripple*3.72+a.bga*.21);
@@ -138,10 +151,11 @@ const fragmentShader=`
       float breaker=1.-smoothstep(.0,.082,abs(x-.81));
       float bubbles=.28*a.g+.32*a.a+.28*b.b+.24*b.r;
       float foam=smoothstep(.28,.82,bubbles+.24*crest+.19*breaker-.09*t);
-      float skirt=1.-smoothstep(.68,.99,abs(parcel.x));
-      float rim=smoothstep(.05,2.,parcel.z);
       float wash=smoothstep(.13,.82,.63*swirl.g+.43*swirl.b+.21*a.g);
-      alpha=parcel.w*skirt*rim*(.07+.44*foam+.27*crest+.16*breaker)*(.28+.85*wash);
+      alpha=density*(.07+.44*foam+.27*crest+.16*breaker)*(.28+.85*wash);
+      // Aerated water shows through the gaps in the whitecaps, then
+      // cools towards the underlying sea as the foam settles.
+      tint=mix(vec3(.39,.78,.87),vec3(1.),smoothstep(.06,.82,foam+.23*crest-.08*t));
       shade=.48+.68*foam+.15*crest;
     }else if(mist>2.5){
       float r=dot(parcel.xy,parcel.xy);
@@ -159,7 +173,7 @@ const fragmentShader=`
       alpha=parcel.w*lobe*(1.-smoothstep(.47,1.,dot(uv,uv)));
       shade=.49+.34*jets.r+.32*cloud.a+.22*uv.y;
     }
-    gl_FragColor=vec4(light*shade,alpha);
+    gl_FragColor=vec4(light*tint*shade,alpha);
     #include <colorspace_fragment>
   }
 `;
@@ -184,23 +198,32 @@ export function waterWake(scene,noise,compact=false){
   mesh.visible=mesh.frustumCulled=false;
   mesh.name='Low pass • spray and foam';mesh.renderOrder=3;
   scene.add(mesh);
-  const stations=Array.from({length:capacity},()=>({}));
+  const station={};
   const prev=new T.Vector3();
-  let owner,last=-1,first=0,n=0,carry=0,linked=false,prevSpeed=0,dirty=false;
+  let owner,last=-1,written=0,carry=0,linked=false,prevSpeed=0,until=0;
 
   function sample(x,y,z,dx,dz,speed,t){
     // Compression begins under the nose, ahead of the wing.
     x+=dx*4.8;z+=dz*4.8;
     const h=water(x,z),power=washPower(speed,y-h);
     if(!(power>.003)){linked=false;return}
-    if(n===capacity){first=(first+1)%capacity;n--}
-    const s=stations[(first+n++)%capacity];
-    dirty=true;
+    const s=station;
+    const left=bank(x,z,dz,-dx,h),right=bank(x,z,-dz,dx,h);
+    const seed=Math.sin(x*2.39+z*.31)*.5+.5;
+    // The shader ages each pair in place. Only newly linked endpoints
+    // need writing, even during a sustained high-speed pass.
+    if(linked&&t-s.t<lifetime){
+      const i=written++%capacity;
+      attr.start.setXYZW(i,s.x,s.y,s.z,s.t);
+      attr.end.setXYZW(i,x,h,z,t);
+      attr.flowA.setXYZW(i,s.rx,s.rz,s.power,s.seed);
+      attr.flowB.setXYZW(i,-dz,dx,power,seed);
+      attr.shore.setXYZW(i,s.left,s.right,left,right);
+      until=t+lifetime;
+    }
     s.x=x;s.y=h;s.z=z;s.t=t;
     s.power=power;s.rx=-dz;s.rz=dx;
-    s.left=bank(x,z,dz,-dx,h);s.right=bank(x,z,-dz,dx,h);
-    s.join=linked;linked=true;
-    s.seed=(Math.sin(x*2.39+z*.31)*.5+.5);
+    s.left=left;s.right=right;s.seed=seed;linked=true;
   }
   function append(f){
     const t=f.time+(f.crashTime||0),dt=t-last;
@@ -219,26 +242,6 @@ export function waterWake(scene,noise,compact=false){
     }
     last=t;prev.copy(f.pos);prevSpeed=f.speed;
   }
-  function upload(){
-    let count=0;
-    for(let i=1;i<n;i++){
-      const b=stations[(first+i)%capacity];
-      if(!b.join)continue;
-      const a=stations[(first+i-1)%capacity];
-      attr.start.setXYZW(count,a.x,a.y,a.z,a.t);
-      attr.end.setXYZW(count,b.x,b.y,b.z,b.t);
-      attr.flowA.setXYZW(count,a.rx,a.rz,a.power,a.seed);
-      attr.flowB.setXYZW(count,b.rx,b.rz,b.power,b.seed);
-      attr.shore.setXYZW(count,a.left,a.right,b.left,b.right);
-      count++;
-    }
-    mesh.visible=count>0;
-    geo.instanceCount=count;
-    if(!count)return;
-    for(const field of dynamic){
-      field.clearUpdateRanges();field.addUpdateRange(0,count*4);field.needsUpdate=true;
-    }
-  }
   return (f,w,input={},effects)=>{
     if(effects?.spray===false){
       owner=null;mesh.visible=false;geo.instanceCount=0;return;
@@ -246,16 +249,20 @@ export function waterWake(scene,noise,compact=false){
     const layers=effects?.particles?(compact?3:4):(compact?1:2);
     geo.setDrawRange(0,8*6+layers*12);
     const time=f.time+(f.crashTime||0);
-    if(owner!==f||time<last||input.seek||time-last>.35){
-      owner=f;first=n=carry=0;linked=false;last=-1;dirty=true;
-      if(input.replay&&input.trace)input.trace(time-lifetime,time,append);
+    const reset=owner!==f||time<last||input.seek||time-last>.35;
+    if(reset){
+      owner=f;written=carry=until=0;linked=false;last=-1;
     }
+    const start=written;
+    if(reset&&input.replay&&input.trace)input.trace(time-lifetime,time,append);
     if(time!==last)append(f);
-    while(n&&time-stations[first].t>lifetime){first=(first+1)%capacity;n--;dirty=true}
-    // A paused frame or a high-refresh display only advances the uniforms
-    // until a new station enters the trail or an old one expires.
-    if(dirty){upload();dirty=false}
-    if(!mesh.visible)return;
+    if(time>=until)written=0;
+    geo.instanceCount=Math.min(written,capacity);
+    mesh.visible=written>0;
+    if(!written)return;
+    // A seek can reconstruct an entire ring before the next draw.
+    if(written-start>=capacity)uploadStations(geo,dynamic,0,capacity);
+    else uploadStations(geo,dynamic,start%capacity,written%capacity);
     uniforms.clock.value=time;uniforms.storm.value=w.storm||0;
     uniforms.light.value.copy(w.ambient).multiplyScalar(.91).add(keyLight.copy(w.sunlight).multiplyScalar(.39));
   };

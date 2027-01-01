@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {Scene,PerspectiveCamera} from '../dist/three.module.js';
 import {createTerrain,baseGround,ground,damageTerrain,resetTerrain} from '../dist/terrain.js';
-import {craterLimit,craterUniforms,stampCrater,craterOffset} from '../dist/craters.js';
+import {craterLimit,craterUniforms,stampCrater,craterOffset,seekCraters} from '../dist/craters.js';
 import {damageScale} from '../dist/payload.js';
 import {fronts} from '../dist/atmosphere.js';
 
@@ -121,6 +121,29 @@ test('overlapping impacts stay dry and bounded, protecting water and both airpor
   const sand={x:-1600,y:3,z:-17800};
   assert.ok(strike(sand,'bombXL',14));
   assert.ok(ground(sand.x,sand.z)>0&&ground(sand.x,sand.z)<3);
+});
+
+test('overlapping strikes reuse page mappings and restore saturated cuts and gutters on rewind',()=>{
+  const {craterPages,craterAtlas}=craterUniforms;
+  const hit=(x,time)=>stampCrater(()=>8,{x,y:8+craterOffset(x,0),z:0},65,time,'bomb');
+  const surface=()=>Array.from({length:23},(_,i)=>texel(-400+(i-11)*6.25,0));
+  assert.ok(hit(-400,1));
+  const original=surface(),version=craterPages.value.version,atlas=craterAtlas.value.version;
+  assert.ok(hit(-387.5,2));
+  const combined=surface();
+  assert.notDeepEqual(combined,original);
+  assert.equal(craterPages.value.version,version);
+  assert.ok(craterAtlas.value.version>atlas);
+  for(const [time,expected] of [[1,original],[2,combined],[1,original]]){
+    seekCraters(time);
+    assert.deepEqual(surface(),expected);
+    assert.deepEqual(texel(-400,0,-3,-1),expected[11]);
+  }
+  assert.ok(hit(-412.5,1.5));
+  const branch=surface();
+  seekCraters(2);
+  assert.deepEqual(surface(),branch);
+  assert.notDeepEqual(branch,combined);
 });
 
 test('the rolling limit bounds both atlas slots and replay storage after repeated use',()=>{

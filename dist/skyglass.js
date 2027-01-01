@@ -118,6 +118,19 @@ function shards(parent){
 
 export function createGlass(parent,buildings){
   const count=buildings.reduce((size,b)=>Math.max(size,b.glassId+1),1);
+  // The city survey is fixed. Index each facade in the flight cells
+  // touched by its 96 m broad phase, in survey order so simultaneous
+  // hits and the 48 most recent shard launches replay identically.
+  const cells=new Map(),range=96,cell=128;
+  for(const b of buildings){
+    const x0=Math.floor((b.x-range)/cell),x1=Math.floor((b.x+range)/cell);
+    const z0=Math.floor((b.z-range)/cell),z1=Math.floor((b.z+range)/cell);
+    for(let i=x0;i<=x1;i++)for(let j=z0;j<=z1;j++){
+      const key=i*65536+j,near=cells.get(key);
+      if(near)near.push(b);
+      else cells.set(key,[b]);
+    }
+  }
   const width=Math.min(count,2048),height=4*patches*Math.ceil(count/width);
   const data=new Float32Array(width*height*4);
   const texture=new T.DataTexture(data,width,height,T.RGBAFormat,T.FloatType);
@@ -167,10 +180,12 @@ export function createGlass(parent,buildings){
   function buzz(f,time){
     if(f.grounded||!(f.speed>105)||(events.length&&time<events.at(-1).time))return 0;
     if(head<events.length)update(time);
-    const {x,y,z}=f.pos,flow=Math.min(1,(f.speed-105)/230),reach=9+32*flow;
+    const {x,y,z}=f.pos,near=cells.get(Math.floor(x/cell)*65536+Math.floor(z/cell));
+    if(!near)return 0;
+    const flow=Math.min(1,(f.speed-105)/230),reach=9+32*flow;
     let count=0;
-    for(const b of buildings){
-      if(Math.abs(x-b.x)>96||Math.abs(z-b.z)>96)continue;
+    for(const b of near){
+      if(Math.abs(x-b.x)>range||Math.abs(z-b.z)>range)continue;
       const X=b.dx??1,Z=b.dz??0;
       const u=(x-b.x)*X+(z-b.z)*Z,v=(z-b.z)*X-(x-b.x)*Z;
       const dx=Math.abs(u)-b.w,dz=Math.abs(v)-b.d;

@@ -104,6 +104,56 @@ test('Read It Back · early relay loss keeps Mercy on course and reports after t
   tick();tick();
   assert.deepEqual(messages,['Relay silent · Mercy on course']);
   assert.ok(s.mercy.pos.y>3599);
+  assert.match(s.status,/Patrol 4:02/);
+  s.mercy.pos.z=31998;
+  tick();
+  assert.match(s.status,/Patrol 0:01/);
+  tick();
+  assert.match(f.failure,/patrol.*within 2 NM/);
+});
+
+test('Read It Back · the deck and the ferry can each send Kite but only the ferry delays the patrol',()=>{
+  for(const c13 of [false,true])for(const c14 of [false,true]){
+    const s={actors:[],flags:Object.freeze({c13,c14})};
+    const m=prepareOperation({id:40,difficulty:1,storyFlight:s});
+    const f=new Flight(mission.spec.start,ground,()=>{}),messages=[];
+    attach(f,m,{});
+    m.path=mission.spec.route.map(p=>position(...p));
+    mission.prepare(m,s);
+    s.phase='join';s.sites[0].dead=true;
+    f.pos.copy(s.mercy.pos);
+    mission.tick(f,m,1/60,()=>{},text=>messages.push(text),ground,s);
+    assert.equal(s.phase,'fight');
+    assert.equal(!!s.battle.wing,c13||c14);
+    assert.equal(s.battle.next,c14?13.5:6);
+    assert.match(messages[0],c14?/7\.5 s.*Kite/:c13?/Deck.*Kite/:/Solo/);
+  }
+});
+
+test('Read It Back · a low approach with gear up gets a warning before flare instructions',()=>{
+  const s={phase:'final',sites:[{dead:true}],placed:true,mercy:{hidden:true},glide:position()};
+  const f={pos:position(2000,47,1520),agl:12,heading:0,climb:-4,gearTarget:0};
+  const m={};
+  const tick=()=>mission.tick(f,m,1/60,()=>{},()=>{},ground,s);
+  tick();
+  assert.match(m.text,/Gear up.*Go around/);
+  f.gearTarget=f.gear=1;
+  tick();
+  assert.match(m.text,/Flare/);
+});
+
+test('Read It Back · the hearing follows the boat decision even after a damaged landing',()=>{
+  for(const [boat,proof] of [['people',/launch crew/],['evidence',/survey chart/],['lost',/lost charts/]]){
+    const s={phase:'final',sites:[{dead:true}],placed:true,mercy:{hidden:true},glide:position(),
+      flags:Object.freeze({boat}),battle:{escortHits:0}};
+    const f={pos:position(2000,37,350),grounded:true,landingRunway:36,heading:0,speed:0,gearFailure:'tire'};
+    const m={};
+    mission.tick(f,m,1/60,()=>{},()=>{},ground,s);
+    assert.ok(m.done);
+    assert.equal(s.clean,false);
+    assert.match(s.reward,/gear repairs/);
+    assert.match(s.reward,proof);
+  }
 });
 
 test('Read It Back · stopping on the reciprocal runway cannot clear the chapter',()=>{

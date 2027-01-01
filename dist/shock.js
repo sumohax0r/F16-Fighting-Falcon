@@ -33,14 +33,44 @@ void main(){
   vec3 center=vec3(0.,0.,lengthZ*.56);
   vec3 delta=eye-center;
   vec3 view=dot(delta,delta)<.00001?vec3(0.,0.,1.):normalize(delta);
-  vec3 u=normalize(cross(view,abs(view.y)>.96?vec3(1.,0.,0.):vec3(0.,1.,0.)));
-  vec3 v=cross(view,u);
+  // Work in the same elliptical coordinates as the density field. The
+  // slice normal transforms with the scale, keeping each plane square
+  // to the sight line in world space. Pad for the 5.2 cm sample jitter.
+  vec3 scale=vec3(span,span*.915,lengthZ);
+  vec3 normal=view*scale;
+  float metres=length(normal);
+  normal/=metres;
+  float side=length(normal.xy),axial=abs(normal.z);
+  vec2 along=side>.00001?normal.xy/side:vec2(1.,0.);
+  float zMin=-.125-.23*breakup,zMax=1.24;
+  float nose=-axial*zMin+1.18*max(0.,side-.62*axial);
+  float aft=axial*zMax+1.18*side;
   float t=(float(gl_InstanceID)+.5)/layers;
-  vec3 halfbox=vec3(span*1.19,span*1.12,lengthZ*.78);
-  float width=dot(abs(u),halfbox),height=dot(abs(v),halfbox);
-  float depth=dot(abs(view),halfbox);
-  stepLength=2.*depth/layers;
-  localPos=center+u*position.x*width+v*position.y*height+view*(2.*t-1.)*depth;
+  float d=normal.z<0.?mix(-aft,nose,t):mix(-nose,aft,t);
+  stepLength=(nose+aft)*metres/layers;
+
+  // Clip each quad to the axial caps, then the widest possible circle
+  // in its slice. Narrow tips and grazing chords cost fewer fragments.
+  vec2 mid=d*vec2(side,normal.z);
+  float lo=-2.,hi=2.;
+  if(side>.00001){
+    lo=max(lo,(mid.y-zMax)/side);
+    hi=min(hi,(mid.y-zMin)/side);
+  }
+  float reach=clamp((mid.y-side*lo-zMin)/.62,0.,1.18);
+  if(axial>.00001){
+    float origin=-mid.x/normal.z,halfWidth=reach/axial;
+    lo=max(lo,origin-halfWidth);
+    hi=min(hi,origin+halfWidth);
+  }
+  vec2 slope=vec2(normal.z,-side);
+  vec2 middle=mid+slope*(.5*(lo+hi));
+  float radius=.5*max(0.,hi-lo);
+  float nearest=max(0.,abs(middle.x)-radius*axial);
+  float width=sqrt(max(0.,reach*reach-nearest*nearest));
+  vec2 line=middle+slope*(position.y*radius);
+  vec2 across=vec2(-along.y,along.x);
+  localPos=scale*vec3(along*line.x+across*(position.x*width),line.y);
   gl_Position=projectionMatrix*modelViewMatrix*vec4(localPos,1.);
 }`;
 const fragmentShader=shared+`
@@ -62,20 +92,26 @@ void main(){
   // toward the tail at different rates. Warp the small scales by the
   // wake of the larger ones. Each layer wraps its own 3D clock.
   vec4 swirl=textureLod(volume,vec3(transverse*.68,z*.56-drift.x),0.);
+  float billow=dot(swirl.rg-.5,vec2(.89,.57));
+  float hollow=.11+.18*smoothstep(.39,1.,opening)+.31*breakup;
+  float warp=.092+.195*breakup;
+  // Bound the remaining two fields before fetching them. Even the
+  // strongest roll (.757) and fine strand (.635) cannot fill this gap.
+  float coarse=r+warp*billow,margin=.8*warp+.06;
+  float inner=max(hollow,coarse-margin);
+  if(inner>=.99||coarse+margin<=hollow||z<inner*(.73+.138*inner)-.128-.069*billow)discard;
   vec3 curl=swirl.gbr-vec3(.5,.36,.5);
   vec4 eddies=textureLod(volume,vec3(transverse*1.83,z*1.17-drift.y)+.23*curl,0.);
   vec3 shear=eddies.brg-vec3(.36,.5,.5);
   vec4 strands=textureLod(volume,vec3(transverse*4.42,z*1.56-drift.z)+.19*shear+.24*curl,0.);
-  float billow=dot(swirl.rg-.5,vec2(.89,.57));
   float roll=dot(eddies.rg-.5,vec2(.69,.58))+.19*shear.x;
   float fine=dot(strands.rg-.5,vec2(.61,.66));
   float moisture=billow+.72*roll+.4*fine;
-  float radius=r+(.092+.195*breakup)*moisture+.078*roll;
+  float radius=r+warp*moisture+.078*roll;
   // Rapid condensation along a pressure front. The downstream face
   // evaporates almost normal to the fuselage and frays into streamers.
   float front=.015+.73*radius+.138*radius*radius+.059*roll-.069*billow;
   float back=.692+.172*radius+.29*billow+.24*roll+.12*fine;
-  float hollow=.11+.18*smoothstep(.39,1.,opening)+.31*breakup;
   float rim=smoothstep(hollow,hollow+.204,radius)
     *(1.-smoothstep(.68,.99,radius));
   float face=smoothstep(front-.057,front+.063,z);
@@ -99,13 +135,19 @@ void main(){
   density*=mix(wings*patches,1.,formation*formation);
   density*=mix(1.,smoothstep(-.104,.178,moisture+.31*fine),breakup);
   if(density<.004)discard;
-  vec3 radial=vec3(normalize(transverse),0.);
-  vec3 N=normalize(radial+.37*curl+.22*shear-vec3(0.,0.,span/lengthZ));
+  // Use the slope of the curved front and the ellipse's true normal.
+  // A grazing view catches more sunlight along the thin, wet lip.
+  vec2 radial=transverse/r;
+  vec2 slope=(.73+.276*radius)*radial/vec2(1.,.915);
+  vec3 N=normalize(vec3(slope,-span/lengthZ)+.37*curl+.22*shear);
   float sunward=dot(N,sun);
-  float silver=pow(max(0.,dot(-view,sun)),7.);
+  float forward=max(0.,dot(-view,sun));
+  float square=forward*forward;
+  float silver=square*square*square*forward;
+  float grazing=1.-abs(dot(N,view));
   float shade=clamp(.38+.61*sunward+.27*moisture+.15*radial.y,0.,1.);
   vec3 light=sky*(.73+.12*radial.y)+key*(.089+.46*shade+.151*silver)+vec3(.108,.119,.133);
-  light+=lip*(.11*sky+.22*key*(shade+.28*silver))+.072*streak*key;
+  light+=lip*(.11*sky+key*(.22*shade+.062*silver+.12*grazing*grazing*shade))+.072*streak*key;
   // Broadside rays cross both sides of the collar. Reduce extinction
   // there so the inner shear and the wing beneath remain legible.
   float extinction=.32+.30*smoothstep(.19,.85,abs(view.z));

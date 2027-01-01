@@ -12,9 +12,10 @@ import {guidance,waypoint,waypointCue} from './navigation.js';
 export const glassOutline=[[-175,179],[-197,65],[-207,-168],[-166,-222],[-147,-230],
   [147,-230],[166,-222],[207,-168],[197,65],[175,179]];
 const {sin,cos,atan2,abs,tan,round,max,min}=Math;
-// Reduce the instrument footprint without moving conformal cues.
- // The product of layout scale and focal length stays in plate pixels.
-const layout=.84,focal=1390/layout,cx=448,cy=448;
+// Crop the empty margins in the uploaded image, without changing the
+// 1390-pixel focal length or the size and position of any projected cue.
+const layout=.84,focal=1390/layout,width=704,height=576,cx=width/2,cy=height/2;
+const sides=[-1,1],dashes=[12,7],solid=[];
 // A single-stroke vector character set. The generator traces both labels
 // and flight symbology with the same beam diameter. Each pair is an XY
 // point on the character grid, with spaces for pen-up transitions.
@@ -30,18 +31,23 @@ const strokes={
   R:'09005062635505 3569',S:'625010020314556667591907',T:'0060 3039',
   U:'000719596760',V:'003960',W:'00092935596960',X:'0069 6009',Y:'003560 3539',
   Z:'00600969','-':'0565','.':'3938','+':'0565 3238','/':'0960','%':'0960 0002222000 4749696747',
-  ':':'3233 3738','·':'3435',' ':''
+  ':':'3233 3738','·':'3435','•':'3435','°':'201112233342413020',',':'3829','×':'1267 1762',' ':''
 };
 for(const [glyph,trace] of Object.entries(strokes)){
   strokes[glyph]=trace.split(' ').map(t=>Array.from(t,Number));
 }
 export function projector(deck){
   const geo=new T.ShapeGeometry(new T.Shape(glassOutline.map(([x,y])=>new T.Vector2(x,-y))));
-  const panel=document.createElement('canvas');panel.width=panel.height=896;
+  const panel=document.createElement('canvas');panel.width=width;panel.height=height;
   const c=panel.getContext('2d',{alpha:false});
+  // Leave black texels at the clamp boundary, even for long callsigns.
+  c.beginPath();c.rect(3,3,width-6,height-6);c.clip();
+  c.lineWidth=3.05;c.lineJoin='round';c.lineCap='round';c.textBaseline='middle';c.textAlign='center';
+  c.strokeStyle=c.fillStyle='#fff';
   const tex=new T.CanvasTexture(panel);
-  tex.generateMipmaps=false;tex.minFilter=T.LinearFilter;tex.anisotropy=2;
-  const unis={imagePlane:{value:tex},gain:{value:1},sunBeam:{value:new T.Vector4()}};
+  tex.generateMipmaps=false;tex.minFilter=T.LinearFilter;
+  const unis={imagePlane:{value:tex},gain:{value:1},sunBeam:{value:new T.Vector4()},
+    reflection:{value:new T.Vector3()}};
   const mat=new T.ShaderMaterial({
     uniforms:unis,depthWrite:false,transparent:true,toneMapped:false,
     blending:T.CustomBlending,blendSrc:T.OneFactor,blendDst:T.OneMinusSrcAlphaFactor,
@@ -58,15 +64,17 @@ export function projector(deck){
     fragmentShader:`uniform sampler2D imagePlane;
       uniform float gain;
       uniform vec4 sunBeam;
+      uniform vec3 reflection;
       varying vec3 opticalRay,paneNormal;
       varying vec2 plate;
+      const vec2 texel=1./vec2(${width}.,${height}.);
       void main(){
         vec2 q=opticalRay.xy/max(.01,-opticalRay.z);
         float r2=dot(plate,plate);
         // Keep boresight registered. The wedge and curvature of the outer
         // laminate bend peripheral tape strokes by a few projector pixels.
         vec2 wedge=plate*vec2(.0044,.0038)*r2+vec2(.0018*plate.x*plate.y,-.0015*plate.x*plate.x);
-        vec2 uv=.5+q*1.551339+wedge*smoothstep(.014,.21,r2);
+        vec2 uv=.5+texel*(1390.*q+896.*wedge*smoothstep(.014,.21,r2));
         float mask=(1.-smoothstep(.285,.319,max(abs(q.x),abs(q.y))))*
                    (1.-smoothstep(.82,1.64,r2));
         // Reflected sunlight competes with the phosphor image. A wider
@@ -79,22 +87,22 @@ export function projector(deck){
         float streak=reflected.y-.53*reflected.x-.27;
         float spill=exp(-streak*streak*139.)*(.3+.7*abs(plate.x));
         float glare=sunBeam.w*(.49*glint+.19*haze+.06*spill);
-        vec2 px=vec2(1./896.,0.);
-        vec3 beam=texture2D(imagePlane,uv).rgb;
-        float scatter=.25*(texture2D(imagePlane,uv+px*1.37).r+
-          texture2D(imagePlane,uv-px*1.37).r+texture2D(imagePlane,uv+px.yx*1.37).r+
-          texture2D(imagePlane,uv-px.yx*1.37).r);
+        float beam=texture2D(imagePlane,uv).r;
+        vec2 px=texel*1.45;
+        float scatter=.25*(texture2D(imagePlane,uv+vec2(px.x,0.)).r+
+          texture2D(imagePlane,uv-vec2(px.x,0.)).r+texture2D(imagePlane,uv+vec2(0.,px.y)).r+
+          texture2D(imagePlane,uv-vec2(0.,px.y)).r);
         // Restore contrast at the stroke edge after bilinear resampling.
         // Local spread also gives the glass a little extra density around
         // each glyph when seen against a very bright cloud.
-        // Keep scatter centred on each stroke. An offset second image
-        // can turn the closely spaced tape markings into two numbers.
-        float core=clamp(1.104*beam.r-.104*scatter,0.,1.);
-        float halo=max(0.,beam.g-beam.r);
+        // Reuse the symmetric edge taps for a tight phosphor halo. It
+        // fades inside the stroke, without blurring each canvas path.
+        float core=clamp(1.104*beam-.104*scatter,0.,1.);
+        float halo=.61*scatter*(1.-beam);
         float power=.90*mask*gain*(1.-.113*r2)*(1.-.29*glare);
         vec3 glow=vec3(.012,.26,.076)*halo;
         vec3 light=vec3(.059,.715,.126)*core+vec3(.128,.109,.134)*core*core+glow;
-        vec3 sheen=glare*vec3(.201,.187,.122)+spill*vec3(.008,.018,.021);
+        vec3 sheen=glare*reflection+spill*vec3(.008,.018,.021);
         // Partial transmission lets the canopy reflection, scenery and
         // the sunlit bevel remain visible even through the beam core.
         float tint=.065*smoothstep(-.18,.87,plate.y);
@@ -119,14 +127,16 @@ export function projector(deck){
   function text(s,x,y,size=24){
     s=String(s).toUpperCase();
     if(!s)return;
-    if([...s].some(ch=>!strokes[ch])){
-      c.font='500 '+size+'px Mono, monospace';c.fillText(s,x,y);return;
-    }
     const scale=size*.078,advance=scale*8.6;
+    const centerX=x,centerY=y;
     x-=advance*(s.length-1)*.5+scale*3;y-=scale*4.5;
     c.beginPath();
-    for(const ch of s){
-      for(const path of strokes[ch]){
+    for(let k=0;k<s.length;k++){
+      const glyph=strokes[s[k]];
+      if(!glyph){
+        c.font='500 '+size+'px Mono, monospace';c.fillText(s,centerX,centerY);return;
+      }
+      for(const path of glyph){
         if(!path.length)continue;
         c.moveTo(x+scale*path[0],y+scale*path[1]);
         for(let i=2;i<path.length;i+=2)c.lineTo(x+scale*path[i],y+scale*path[i+1]);
@@ -141,11 +151,17 @@ export function projector(deck){
     c.strokeRect(x-w,y-19,2*w,38);
     text(a,x,y,a.length>4?30:33);
     text(unit,x,y+39,19);
-    for(let i=Math.floor(value/step)-5;i<=Math.ceil(value/step)+5;i++){
-      const v=i*step,dy=(value/step-i)*26;
-      if(v<0||abs(dy)<28||abs(dy)>136)continue;
-      path(side*193,y+dy,side*(i%2?207:218),y+dy);
-      if(!(i%2)&&(dy<0||dy>59))text(String(round(v/(side<0?10:100))),x,y+dy,20);
+    const tick=value/step,start=max(0,Math.ceil(tick-136/26)),end=tick+136/26;
+    c.beginPath();
+    for(let i=start;i<=end;i++){
+      const dy=(tick-i)*26;
+      if(abs(dy)<28)continue;
+      c.moveTo(side*193,y+dy);c.lineTo(side*(i%2?207:218),y+dy);
+    }
+    c.stroke();
+    for(let i=start+start%2;i<=end;i+=2){
+      const dy=(tick-i)*26;
+      if(dy<=-28||dy>59)text(i,x,y+dy,20);
     }
   }
   function cue(position,f,selected,m,lock){
@@ -182,23 +198,21 @@ export function projector(deck){
   return (f,m,w,cam)=>{
     pane.visible=!cam.userData.hideGlass;
     if(!pane.visible)return;
-    unis.gain.value=1-.105*(w.storm||0)-.045*(w.gold||0);
+    const night=w.night||0,gold=w.gold||0;
+    unis.gain.value=1-.105*(w.storm||0)-.045*gold;
+    // The laminate catches warm sunset light or a weaker, cooler moon.
+    unis.reflection.value.set(.201+.041*gold-.103*night,.187-.026*gold-.05*night,.122-.046*gold+.093*night);
     inverse.setFromAxisAngle(axis,f.aoa).premultiply(f.rot).invert();
     if(w.sun){
       up.copy(w.sun).applyQuaternion(inverse);
-      unis.sunBeam.value.set(up.x,up.y,up.z,(1-.79*(w.storm||0))*(1-.89*(w.mist||0)));
+      unis.sunBeam.value.set(up.x,up.y,up.z,(1-.79*(w.storm||0))*(1-.89*(w.mist||0))*(1-.72*night));
     }else unis.sunBeam.value.set(0,0,0,0);
     // Collimation itself is evaluated at display rate. The source avionics
     // feed is allowed to refresh more slowly, like the two MFDs.
     if(f===lastFlight&&f.time>0&&f.time>=last&&f.time-last<.029&&m.warning===lastWarn&&waypoint(f)===lastMark&&m.code===lastCode&&m.target===lastTarget&&lastStore===m.loadout?.selectedStore)return;
     last=f.time;lastFlight=f;lastWarn=m.warning;lastMark=waypoint(f);lastCode=m.code;lastTarget=m.target;lastStore=m.loadout?.selectedStore;
-    c.setTransform(1,0,0,1,cx,cy);
-    c.shadowBlur=0;c.shadowColor='transparent';c.fillStyle='#000';c.fillRect(-cx,-cy,896,896);
-    c.scale(layout,layout);
-    c.lineWidth=3.05;c.lineJoin='round';c.lineCap='round';c.textBaseline='middle';c.textAlign='center';
-    // Red stores the sharp vector trace. Green also receives its spread,
-    // so a wide optical halo costs no extra high-radius GPU blur pass.
-    c.strokeStyle=c.fillStyle='#fff';c.shadowColor='#00ff0084';c.shadowBlur=3.6;
+    c.setTransform(1,0,0,1,0,0);c.clearRect(0,0,width,height);
+    c.setTransform(layout,0,0,layout,cx,cy);
     up.set(0,1,0).applyQuaternion(inverse);
     const pitch=Math.asin(clamp(-up.z,-1,1)),bank=atan2(-up.x,up.y);
     const fp=clamp(focal*tan(f.aoa),-125,159);
@@ -208,10 +222,10 @@ export function projector(deck){
       if(abs(pitch-a*RAD)>.29)continue;
       const y=focal*tan(pitch-a*RAD);
       if(y< -190||y>156)continue;
-      for(const s of [-1,1]){
+      for(const s of sides){
         const start=s*(a===0?62:40),end=s*(a===0?176:108);
-        if(a<0)c.setLineDash([12,7]);
-        path(start,y,end,y);c.setLineDash([]);
+        if(a<0)c.setLineDash(dashes);
+        path(start,y,end,y);if(a<0)c.setLineDash(solid);
         if(a!==0){
           path(end,y,end,y+Math.sign(a)*12);
           text((a<0?'-':'')+String(abs(a)),s*136,y,22);
@@ -225,10 +239,15 @@ export function projector(deck){
     if(f.aoa>.115)path(-28,fp+25,-16,fp+25);
     tape(-1,f.ias,10,'KTS');tape(1,f.alt*FT,100,'FT');
     const heading=(360+f.heading*DEG)%360;
+    c.beginPath();
     for(let i=Math.ceil((heading-19)/5)*5;i<=heading+19;i+=5){
-      const x=(i-heading)*12.7,label=((i%360)+360)%360;
-      path(x,-258,x,i%10?-272:-283);
-      if(i%10===0)text(String(label/10).padStart(2,'0'),x,-302,24);
+      const x=(i-heading)*12.7;
+      c.moveTo(x,-258);c.lineTo(x,i%10?-272:-283);
+    }
+    c.stroke();
+    for(let i=Math.ceil((heading-19)/10)*10;i<=heading+19;i+=10){
+      const label=((i%360)+360)%360;
+      text(String(label/10).padStart(2,'0'),(i-heading)*12.7,-302,24);
     }
     path(-10,-244,0,-257,10,-244);text(headingText(f.heading),0,-218,28);
     const nav=m.refueling?.target&&m.refueling.mark===waypoint(f)?null:guidance(f);

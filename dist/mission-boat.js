@@ -113,10 +113,13 @@ function launch(){
     [1.64,1,1,0,rust],[2.26,1,1,0,orange],[2.3,1.017,1.008,0,trim],[2.37,1,1,0,rubber],
     [3.36,.926,.89,.15,glass],[3.44,.92,.88,.16,rubber],[3.48,1.06,1,.14,0x82351f],
     [3.53,1.074,1.012,.14,0xb83414],[3.63,1.074,1.012,.14,orange],[3.67,1.05,1,.14,ivory]],ivory);
-  function frame(a,b){
+  function pane(a,b){
     const [x,z]=a,[u,v]=b, n=new T.Vector2(v-z,x-u).normalize();
-    const pt=(k,h,r)=>[(x+(u-x)*k)*(1-.074*h)+n.x*r,2.37+.99*h,
+    return (k,h,r)=>[(x+(u-x)*k)*(1-.074*h)+n.x*r,2.37+.99*h,
       (z+(v-z)*k)*(1-.11*h)+.15*h+n.y*r];
+  }
+  function frame(a,b){
+    const pt=pane(a,b);
     const loop=(k,h,r)=>[[k,h],[k,1-h],[1-k,1-h],[1-k,h],[k,h]].map(([i,j])=>pt(i,j,r));
     run(rubber,.058,loop(.033,.035,.015));
     run(steel,.014,loop(.071,.072,.021));
@@ -276,15 +279,61 @@ function launch(){
     panel(ivory,...p.reverse(),alloy);
   }
   const model=finish();
-  model.add(rescueGear(),breach(),engineFire());
+  model.add(rescueGear(hull,rim.map((p,i)=>pane(p,rim[(i+1)%rim.length]))),breach(),engineFire());
   return model;
 }
 
 // Separate batches preserve the hull's baked lighting and allow damaged
 // launches to share all their geometry with the undamaged fleet.
-function rescueGear(){
+function rescueGear(hull,panes){
   const {box,line,post,rod,panel,finish}=yard('Rescue equipment');
   const webbing=0x293843,board=0xf4ae25,alloy=0xbac5c7;
+  // Shade under the visor and a narrow reflected sky band. Keep the
+  // reflections behind the wipers and the broken laminate on a damaged boat.
+  for(const pt of panes){
+    panel(0x223e4b,pt(.078,.755,.006),pt(.078,.92,.006),
+      pt(.922,.92,.006),pt(.922,.81,.006),0x0c202b);
+    panel(0x658899,pt(.086,.545,.007),pt(.086,.631,.007),
+      pt(.916,.744,.007),pt(.916,.711,.007),0x426273);
+  }
+  for(const s of sides){
+    // Match the hull's taper at each end of a scrape. Thin patches of
+    // exposed metal break through the lip above the rubber rubbing strip.
+    for(let i=2;i<hull.length-1;i++){
+      const [x,z]=hull[i],[u,v]=hull[i+1];
+      const lip=(t,h)=>[s*((x+(u-x)*t)*(1.018-.006*h)+.004),
+        1.347+.083*h,z+(v-z)*t];
+      const a=.02+((i*19+7*s)%11)*.045,b=a+.17+(i%4)*.073;
+      const p=[lip(a,.13),lip(a+.042,.36+(i%3)*.11),lip(b,.61),lip(b-.03,.41)];
+      panel(i%3?0xb68362:alloy,...(s>0?p:p.reverse()),0xeaa370);
+      // Salt and fouling at the top of the anti-fouling paint.
+      const tide=(t,h)=>[s*((x+(u-x)*t)*(.898+.012*h)+.006),.22+.12*h,
+        (z+(v-z)*t)*(.961-.001*h)+.16-.01*h];
+      const stain=[tide(0,0),tide(0,.17+.045*(i%6)),tide(.92,.07+.04*(i%5)),tide(1,0)];
+      panel(0x6b4933,...(s>0?stain:stain.reverse()),0xb35c32);
+    }
+    // Graduated draft marks on the aft chine, painted on the sloped face.
+    for(let i=0;i<7;i++){
+      const mark=(t,h)=>[s*((1.94-.04*t)*(.93+.064*h)+.009),.47+.44*h,
+        (3.21+1.49*t)*(.97+.027*h)+.11-.1*h];
+      const h=.065+i*.12,r=i%2?.55:.62;
+      const p=[mark(.49,h),mark(.49,h+.047),mark(r,h+.047),mark(r,h)];
+      panel(navy,...(s>0?p:p.reverse()));
+    }
+  }
+  // A yardarm carries the masthead steaming light and two halyards.
+  // Leave the flexible VHF whips and the pennant clear of its ends.
+  box(alloy,0,5.79,.75,2.05,.052,.057);
+  box(webbing,0,5.79,.75,.154,.104,.141);
+  for(const s of sides){
+    line(steel,.024,[0,5.565,.75],[s*.871,5.79,.75]);
+    line(0xb6a783,.014,[s*.993,5.79,.75],[s*1.02,3.692,1.08]);
+    box(webbing,s*.993,5.785,.75,.065,.103,.094);
+  }
+  box(rubber,0,5.919,.695,.152,.166,.13);
+  box(ivory,0,5.919,.622,.131,.116,.053);
+  for(const y of [5.89,5.945])box(alloy,0,y,.594,.13,.011,.013);
+
   // Transverse spine board in rubber saddles, with recessed hand grips,
   // head blocks and quick-release straps over the runners.
   for(const s of sides){

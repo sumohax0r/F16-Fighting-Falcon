@@ -19,10 +19,13 @@ function fly(flags={},fire=true,light=true){
   attach(f,m,{});
   m.path=mission.spec.route.map(p=>position(...p));
   mission.prepare(m,s);
-  const beats=new Set();
+  const beats=new Set(),notices=[];
   let early=false;
   let input,extend;
-  const log=msg=>{if(process.env.LOG)console.log(Math.round(f.time),msg)};
+  const log=msg=>{
+    if(typeof msg==='string')notices.push(msg);
+    if(process.env.LOG)console.log(Math.round(f.time),msg);
+  };
   for(let i=0;i<450*60&&!m.done&&!f.failure&&!f.crashed;i++){
     if(s.gates[1].released&&!s.crossfire)early=true;
     if(i%6===0){
@@ -43,7 +46,7 @@ function fly(flags={},fire=true,light=true){
     if(s.beat)beats.add(s.beat);
     if(i%300===0)log([f.pos.toArray().map(Math.round),Math.round(f.ias),m.text,s.status]);
   }
-  return {f,m,s,beats,early};
+  return {f,m,s,beats,early,notices};
 }
 
 test('Eighty-Six Names · physical steering through Lume Strait',()=>{
@@ -55,6 +58,10 @@ test('Eighty-Six Names · physical steering through Lume Strait',()=>{
   assert.ok(s.guns.every(g=>g.dead));
   assert.ok(m.shots>=5&&m.shots<=6);
   assert.ok(s.hits>0&&!s.clean);
+  assert.equal(s.flags.c14,false);
+  assert.match(s.reward,/All 86 ashore/);
+  assert.ok(s.reward.includes(s.firstHit));
+  assert.match(s.reward,/repairs.*alone/);
 });
 
 test('Lume rescue intercepts a round even after its launcher is gone',()=>{
@@ -62,11 +69,14 @@ test('Lume rescue intercepts a round even after its launcher is gone',()=>{
   assert.ok(m.done,f.failure);
   assert.ok(s.spent&&s.clean);
   assert.equal(s.hits,0);
+  assert.equal(s.flags.c14,true);
+  assert.match(s.reward,/June’s crew.*Kite.*7\.5 seconds/);
 });
 
 test('The survey permits an early second release and the ferry stays in navigable water',()=>{
-  const {f,m,early}=fly({c11:true});
+  const {f,m,early,notices}=fly({c11:true});
   assert.ok(early);
+  assert.ok(notices.some(message=>message.includes('Light north lamp early')));
   assert.ok(m.done,f.failure);
   for(let z=11950;z<=17950;z+=10){
     for(const x of [-25133,-25107,-25100,-25093])assert.ok(ground(x,z)<-2.5);
@@ -82,9 +92,37 @@ test('Withholding fire costs the crossing',()=>{
 test('Shooting alone cannot open the closed gate',()=>{
   const {f,s,m}=fly({},true,false);
   assert.match(f.failure,/struck the south gate/);
+  assert.match(f.failure,/4 seconds inside 2\.4 NM/);
   assert.equal(s.gates[0].open,0);
   assert.ok(s.crossfire);
   assert.equal(m.transmission,'');
+});
+
+test('The next crossing cue follows escort speed and identifies the first launcher in crossfire',()=>{
+  const quiet=()=>{},s={actors:[],flags:{}},m=prepareOperation({id:39,difficulty:1,storyFlight:s});
+  const f=new Flight(mission.spec.start,ground,quiet);
+  attach(f,m,{});
+  m.path=mission.spec.route.map(p=>position(...p));
+  mission.prepare(m,s);
+  const [south,east,west]=s.guns;
+  south.dead=true;
+  s.gates[0].released=true;
+  s.ferry.pos.z=east.trigger+1260;
+  m.batteryState={next:100,tracers:[]};
+  const step=()=>tickStoryFlight(f,m,1/60,quiet,quiet,ground);
+  f.pos.copy(s.ferry.pos);f.pos.y=1000;
+  step();
+  assert.match(s.status,/Crossfire in 1:10/);
+  f.pos.x-=6500;
+  step();
+  assert.match(s.status,/Crossfire in 1:30/);
+  assert.match(m.text,/Rejoin within 2.5 NM/);
+  s.ferry.pos.z=east.trigger;
+  f.pos.set(west.actor.pos.x,1000,west.actor.pos.z+2300);
+  f.forward.subVectors(west.actor.pos,f.pos).normalize();
+  step();
+  assert.equal(s.focus,west);
+  assert.match(s.status,/Gate battery 0:49/);
 });
 
 test('A late lamp hold confirms release before handing control back to Mercy',()=>{

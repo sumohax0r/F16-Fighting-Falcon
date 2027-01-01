@@ -15,13 +15,30 @@ const scenes=[
   {id:'farms',pos:[-30400,1280,-30300],hdg:165,pitch:0,speed:194,throttle:0.55,y:0.42,x:-0.12,range:1.74},
   {id:'bend',pos:[14244,244,-325],hdg:9,pitch:0,speed:172,throttle:0.55,x:0.1,y:0.092,range:1.7,view:0}
 ];
+const params=new URLSearchParams(location.search),target=params.get('scene');
+const suite=params.get('suite'),mobile=suite==='mobile',extended=mobile||suite==='extended';
+const level=params.has('tier')?Number(params.get('tier')):mobile?0:4;
+if(!Number.isInteger(level)||level<0||level>4)throw Error('Expected tier 0–4');
+if(extended||target)scenes.push(
+  {id:'ocean',pos:[-14500,152,31500],hdg:161,pitch:-2,speed:230,throttle:.8,y:.275,x:.08,range:1.65},
+  {id:'deck',pos:[-1610,81,34400],hdg:0,speed:102,throttle:.37,y:.16,x:0,range:1.45},
+  {id:'field',pos:[2000,110,1670],hdg:0,speed:120,throttle:.45,y:.175,x:-.1,range:1.4},
+  {id:'town',pos:[-32060,229,-30596],hdg:90,speed:260,throttle:.72,y:.18,x:.06,range:1.66},
+  {id:'sky',pos:[14540,4400,2183],hdg:35,pitch:4,speed:245,throttle:.7,y:.07,x:0,range:1.42,turn:true},
+  {id:'cruise',pos:[-2160,13100,25380],hdg:21,pitch:2,speed:310,throttle:.7,y:.15,x:.06,turn:true},
+  {id:'storm',pos:[-12500,223,30500],hdg:43,speed:220,throttle:.63,y:.18,x:.01,range:1.61,weather:2,turn:true},
+  {id:'cockpit',pos:[14540,390,2183],hdg:-25,pitch:-4,speed:169,throttle:.53,view:1},
+  {id:'wet',pos:[-16500,810,30500],hdg:0,speed:178,throttle:.6,weather:2,view:1},
+  {id:'burn',pos:[-14500,1300,31500],hdg:12,pitch:3,speed:332,throttle:1,view:0}
+);
 const canvas=document.querySelector('canvas');
 const settings={quality:2,fidelity:4,stats:false,nativeResolution:true,adaptiveScenery:false,
-  adaptiveClouds:true,shake:false,weather:0,motionBlur:0};
+  adaptiveClouds:!extended,touch:mobile,shake:false,weather:0,motionBlur:0};
+setTier(settings,level);
 const g=await makeGraphics(canvas,settings),gl=canvas.getContext('webgl2');
 // Keep interleaving in the flight render path. Do not feed timing into
 // resolution scaling, otherwise different builds can draw fewer pixels.
-const run=async (scene,N=180,H=96,tier=4)=>{
+const run=async (scene,N=180,H=96,tier=level)=>{
  const {x=0,y=0,range=1.7,weather:wid=0,turn=false,view=4}=scene;
  const {id}=scene;
  setTier(settings,tier);settings.weather=wid;g.resize(1,innerWidth,innerHeight);
@@ -31,6 +48,10 @@ const run=async (scene,N=180,H=96,tier=4)=>{
  const ext=gl.getExtension('EXT_disjoint_timer_query_webgl2');
  const q=[],gpu=[],ms=[],dt=1/60,raf=()=>new Promise(requestAnimationFrame);
  const start=f.pos.clone(),att=f.rot.clone();
+ const info=g.renderInfo;
+ let calls=0,triangles=0,drawMs=0;
+ const reset=info.autoReset;
+ info.autoReset=false;
  // Hold the start point during warmup. Poses advance by fixed steps even on a slow device.
  function draw(step){
     f.time=12+step*dt;
@@ -43,7 +64,15 @@ const run=async (scene,N=180,H=96,tier=4)=>{
       f.pos.y+=.59*(step-90);
     }
     f.sync();
+    if(id==='burn')f.burner=1;
+    info.reset();
+    const t0=performance.now();
     g.draw(f,m,input,dt,view,w,0);
+    if(step>0){
+      drawMs+=performance.now()-t0;
+      calls+=info.render.calls;
+      triangles+=info.render.triangles;
+    }
  }
  function drain(){
    const disjoint=gl.getParameter(ext.GPU_DISJOINT_EXT);
@@ -53,6 +82,7 @@ const run=async (scene,N=180,H=96,tier=4)=>{
      gl.deleteQuery(t);
    }
  }
+ if(extended){draw(-H);await g.settleScenery()}
  for(let i=0;i<H;i++){await raf();draw(i-H)}
  let previous=await raf();
  for(let i=1;i<=N;i++){
@@ -67,10 +97,11 @@ const run=async (scene,N=180,H=96,tier=4)=>{
  for(let i=0;i<50&&q.length;i++){await raf();drain()}
  const pct=(arr,p)=>arr.length?[...arr].sort((a,b)=>a-b)[Math.ceil(p*arr.length)-1]:null;
  const stats={id,fps:N*1e3/ms.reduce((sum,t)=>sum+t,0),p95:pct(ms,.95),gpu:pct(gpu,.5),gpu95:pct(gpu,.95),timers:gpu.length,gl:gl.getError(),lost:gl.isContextLost(),width:g.sceneryWidth,dims:[gl.drawingBufferWidth,gl.drawingBufferHeight],unscaled:g.unscaled,stream:g.sceneryStats?.()};
+ info.autoReset=reset;
+ Object.assign(stats,{tier,drawMs:drawMs/N,calls:calls/N,triangles:triangles/N});
  return {stats,gpu,ms};
 };
 
-const params=new URLSearchParams(location.search),target=params.get('scene');
 // Opt-in pixel regression. Keep synchronous GPU readback out of every
 // timed flight. Sample sky/sea strips away from the jet and its wake.
 if(target==='horizon'){
@@ -108,7 +139,8 @@ if(target==='horizon'){
 }
 
 async function measure(){
-  const selected=scenes.filter(s=>!target||s.id===target);
+  const selected=mobile&&!target?['wet','glacier','field','bend','alder','ocean'].map(id=>scenes.find(s=>s.id===id)):
+    scenes.filter(s=>!target||s.id===target);
   const output=document.querySelector('#result');
   if(!selected.length)throw Error('Unknown scene');
   if(params.has('reverse'))selected.reverse();

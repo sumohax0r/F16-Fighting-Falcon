@@ -9,7 +9,7 @@ const spacing=.78,lifetime=1.22,capacity=Math.ceil(lifetime*135/spacing)+2;
 
 const vertexShader=`
   uniform float clock,wind;
-  uniform vec3 light;
+  uniform vec3 light,sun;
   attribute vec4 origin,motion,load;
   varying vec4 parcel;
   varying vec3 tint;
@@ -17,6 +17,8 @@ const vertexShader=`
   void main(){
     float t=max(0.,clock-origin.w),side=sign(position.z);
     float detail=step(1.5,abs(position.z));
+    // Old stations remain in the ring until the next pass over them.
+    if(t>1.22){gl_Position=vec4(2.,2.,2.,1.);return;}
     vec3 seed=fract((motion.w+.271*position.z)*vec3(37.19,13.83,61.37));
     vec2 axis=motion.xy,right=vec2(-axis.y,axis.x)*side;
     float speed=motion.z,grass=load.z;
@@ -65,6 +67,7 @@ const vertexShader=`
     }
     vec4 eye=viewMatrix*vec4(p,1.);
     alpha*=smoothstep(.32,1.4,-eye.z/size)*(1.-smoothstep(165.,390.,-eye.z));
+    if(alpha<.002){gl_Position=vec4(2.,2.,2.,1.);return;}
     vec2 dir=vec2(cos(angle),sin(angle)),radii=vec2(1.,aspect);
     if(wet>0.){
       // Thin jets align with the slipstream. Project the launch direction
@@ -77,10 +80,12 @@ const vertexShader=`
       radii=mix(radii,vec2(lengthAlong,(.44+seed.z*.38)*(1.-.53*detail)),wet);
     }
     vec2 uv=mat2(dir.x,dir.y,-dir.y,dir.x)*(position.xy*radii);
-    eye.xy+=uv*size*step(.002,alpha);
+    eye.xy+=uv*size;
     parcel=vec4(position.xy,seed.x*6.28+t*(1.+seed.z*2.),alpha);
     mist=wet*(1.-detail);
-    tint=colour*light*(.76+.38*seed.y);
+    float toward=max(0.,dot(normalize(p-cameraPosition),sun));
+    float glint=toward*toward*toward;
+    tint=colour*light*(.76+.38*seed.y+glint*glint*(.12+.29*wet));
     gl_Position=projectionMatrix*eye;
   }`;
 
@@ -90,15 +95,17 @@ const fragmentShader=`
   varying float mist;
   void main(){
     vec2 p=parcel.xy;
-    float r=dot(p,p),pixel=fwidth(p.y);
+    float r=dot(p,p),pixel=fwidth(p.y),footprint=max(pixel,fwidth(p.x));
     if(r>1.)discard;
-    float curls=sin(8.*p.x+parcel.z)*cos(7.*p.y-parcel.z);
+    float curls=0.;
+    if(footprint<.34)curls=sin(8.*p.x+parcel.z)*cos(7.*p.y-parcel.z)*(1.-smoothstep(.11,.34,footprint));
     float alpha=(1.-smoothstep(.02,1.,r+.15*curls))*parcel.w;
-    if(mist>.01){
+    if(mist>.01&&pixel<.064){
       float film=18.*p.y+parcel.z+curls;
       float threads=sin(film+2.*p.x)*cos(film*1.68-p.x);
-      alpha*=1.+mist*(.32*threads*(1.-smoothstep(.018,.064,pixel))+.38*curls);
+      alpha*=1.+mist*.32*threads*(1.-smoothstep(.018,.064,pixel));
     }
+    alpha*=1.+mist*.38*curls;
     gl_FragColor=vec4(tint*(.94+.13*p.y+.09*curls),alpha);
     #include <colorspace_fragment>
   }`;
@@ -108,7 +115,7 @@ const fragmentShader=`
 export function tireWake(scene){
   const geo=washGeometry(capacity,['origin','motion','load'],3);
   const {origin,motion,load}=geo.attributes,fields=[origin,motion,load];
-  const uniforms={clock:{value:0},wind:{value:0},light:{value:new T.Color()}};
+  const uniforms={clock:{value:0},wind:{value:0},sun:{value:new T.Vector3()},light:{value:new T.Color()}};
   const mat=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms,vertexShader,fragmentShader});
   const fx=new T.Mesh(geo,mat);
   fx.name='Wheel spray, dust and rubber';
@@ -159,6 +166,7 @@ export function tireWake(scene){
     uploadStations(geo,fields,start,write);
     fx.visible=true;
     uniforms.clock.value=t;uniforms.wind.value=1.8+3.4*rain;
+    if(w.sun)uniforms.sun.value.copy(w.sun);
     if(w.ambient&&w.sunlight)
       uniforms.light.value.copy(w.ambient).multiplyScalar(.91).add(sun.copy(w.sunlight).multiplyScalar(.39));
   };

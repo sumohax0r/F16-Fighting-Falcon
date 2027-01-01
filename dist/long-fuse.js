@@ -16,7 +16,7 @@ const spec={
   brief:'Strike the vent marked with a white cross. Keep the road open for the last bus.',
   story:'A slide cut the firing cable. The quarry charges above camp are counting down. Surveyors painted a white cross on the pressure vent. The plain hatch supports the road under the last bus.',
   order:'Quarry · Look for the white cross. The plain lid carries the road. Our last bus is still on it.',
-  detail:'On autopilot, use the arrow keys, stick or drag to center the white cross. When the window opens, check the paint before you press Space or tap Release. Keep correcting drift even after the video saves. For Cross mark, hit within 6 m of center on the first pass. If you miss, turn west for another run with the spare.',
+  detail:'Use arrows, stick or drag to center the white cross. Check the paint before pressing Space or tapping Release. In the last 8 s, press again for Steady to pause drift for 2 s. Keep guiding after the save. On pass one, hit within 6 m for Cross mark or within 3 m without Steady for a Freehand finish. Missed? Turn west for another run.',
   outcome:'The blast vented straight up. The last bus made the bend.',
   lesson:'Both lids give a green cue. Release only on the white cross.',
   facts:[['Charge clock','4:35'],['Stores','2 × L-12'],['Recording','6 of 8 s']],
@@ -65,7 +65,8 @@ function route(f,m,p,play,s){
   if(exit){
     m.ratio=1;m.done=true;m.text='Clear of the quarry';
     s.clean=p.passes===1&&p.precision>=.5;
-    s.reward=s.clean?'One pass, dead center. The road held.':'The last bus is clear and the road is open.';
+    const result=p.freehand?'Freehand finish.':s.clean?'Cross mark.':p.passes>1?'Recovered on pass '+p.passes+'.':'Vent open.';
+    s.reward=result+' '+p.reviewStats+'. The last bus made the bend.';
     transmit(m,f,'Quarry · There goes the shot. Straight up the pipe! The road held.');
   }else if(!m.index){
     m.target=m.path[++m.index];s.label='Sight 15,000 ft';
@@ -73,9 +74,9 @@ function route(f,m,p,play,s){
   }else{
     const run=p.target.clone().sub(f.pos).setY(0).normalize();
     if(run.dot(f.forward)<.62){m.text='Turn toward the quarry  ·  '+s.status;return}
-    p.runIn=run;p.started=f.time;p.optics=true;p.passes++;p.review=null;p.evidence=0;p.lock=0;
+    p.runIn=run;p.started=f.time;p.optics=true;p.passes++;p.review=null;p.evidence=0;p.filmed=0;p.lock=0;
     p.aim=p.target.clone().lerp(p.hatch,.5).addScaledVector(run,-68);
-    p.span=245;p.releaseIn=Infinity;
+    p.span=245;p.releaseIn=Infinity;p.steady=null;
     m.sensor=p.aim;m.phase=1;m.index=2;m.target=p.target;s.label='Quarry';
     transmit(m,f,'Quarry · Autopilot has the jet. Both lids reflect the laser. Check the paint before you release.',6);
   }
@@ -128,8 +129,9 @@ function impact(f,m,p,ground,play){
   if(hit){
     m.blast=b.pos.clone();m.groundBlast=true;m.blastAge=0;m.bombMiss=false;
     p.hits++;p.precision=clamp(1-error/12);
+    p.freehand=p.passes===1&&p.evidence===1&&error<=3&&p.steady===null;
     m.code='HIT';m.ratio=.9;
-    m.text=p.evidence<1?'Video incomplete':p.passes>1?'Vent open · Pass '+p.passes:error<=6?'Vent open · Clean hit':'Vent open';
+    m.text=p.evidence<1?'Video incomplete':p.freehand?'Vent open · Freehand':p.passes>1?'Vent open · Pass '+p.passes:error<=6?'Vent open · Clean hit':'Vent open';
     if(p.evidence<1)f.failure='Vent hit · '+p.reviewStats+'. Keep the cross on video for six of the last eight seconds.';
   }else{
     p.misses++;bombMiss(m,b,f.time,ground);
@@ -141,7 +143,7 @@ function impact(f,m,p,ground,play){
 }
 
 const bore=position(0,0,-1),sea=()=>0;
-function descent(f,m,p,dt,ground,play){
+function descent(f,m,p,dt,ground,play,toast){
   const b=m.bomb,left=p.impactIn;
   b.previous.copy(b.pos);
   freeBomb(f,b,dt,sea);
@@ -149,8 +151,22 @@ function descent(f,m,p,dt,ground,play){
   // A slow gyro drift in camera axes. Reversing on a second pass keeps
   // the pilot flying the image instead of replaying a stick sequence.
   const video=!p.pilotView&&visible(f.pos,p.aim,ground);
+  // One pause per pass. Only the drift stops. The pilot can still move
+  // the camera, and switching views costs both footage and pause time.
+  if(m.action&&p.steady===null&&left<=8&&video){
+    p.steady=2;
+    play('select');
+    toast('Steady · Drift paused',min(2,left));
+  }
+  const paused=min(dt,p.steady??0);
+  if(p.steady>0)p.steady-=paused;
+  // Green belongs to the recording reticle here. Steady is optional
+  // and is just as useful when the cross has slipped out of the ring.
+  m.ready=false;
+  m.button=p.steady===null&&p.impactIn<=8&&p.impactIn>0&&video?'Steady':'';
   if(video){
-    const drift=(p.passes%2?1:-1)*dt*(left>10?1.1:3.5)*([.8,1,1.15,1.3][m.difficulty]??1);
+    const reverse=m.order?.code==='drift'&&left<=8;
+    const drift=(p.passes%2?1:-1)*(reverse?-1:1)*(dt-paused)*(left>10?1.1:3.5)*([.8,1,1.15,1.3][m.difficulty]??1);
     p.aim.x-=p.runIn.z*drift;p.aim.z+=p.runIn.x*drift;
     b.tracked+=dt;
     // Correct the residual at the roof plane with bounded acceleration.
@@ -164,6 +180,7 @@ function descent(f,m,p,dt,ground,play){
   b.rot.setFromUnitVectors(bore,b.delta.subVectors(b.pos,b.previous).normalize());
   p.guidance=clamp(b.tracked/max(.001,b.age));
   const centered=video&&range(p.aim,p.target)<=p.tolerance;
+  if(centered&&m.order?.code==='film')p.filmed+=min(left,8)-min(p.impactIn,8);
   if(centered&&p.evidence<1){
     const credit=p.evidence+(min(left,8)-min(p.impactIn,8))/6;
     // Discard only arithmetic residue at six seconds, never a missing frame.
@@ -173,11 +190,14 @@ function descent(f,m,p,dt,ground,play){
   if(left>8&&p.impactIn<=8)transmit(m,f,'Quarry · Recording now. Hold that cross for six seconds.');
   m.aim=centered?1:0;m.code='LASER';m.ratio=.45+.42*clamp(b.age/b.time);
   m.text=p.pilotView?'Return to the sight':p.impactIn>8?'Correct drift':p.evidence===1?'Saved · Keep guiding':'Film cross  ·  '+(Math.floor(p.evidence*60)/10).toFixed(1)+' / 6 s';
+  if(p.steady>0&&!p.pilotView)m.text='Steady '+p.steady.toFixed(1)+' s · '+m.text;
+  else if(m.order?.code==='drift'&&p.impactIn<=8)m.text='Reverse drift · '+m.text;
   const contact=quarryContact(b.previous,b.pos,0);
   const floor=max(0,ground(b.pos.x,b.pos.z));
   if(contact<=1)b.pos.lerpVectors(b.previous,b.pos,contact);
   else if(b.pos.y<=floor)b.pos.y=floor;
   else return;
+  m.button='';m.ready=false;
   impact(f,m,p,ground,play);
 }
 
@@ -194,7 +214,7 @@ function tick(f,m,dt,play,toast,ground,s){
   else if(p.review!=null){
     p.review+=dt;
     if(p.review>=4)handover(f,m,p,toast);
-  }else if(m.bomb)descent(f,m,p,dt,ground,play);
+  }else if(m.bomb)descent(f,m,p,dt,ground,play,toast);
   else sight(f,m,p,dt,play,toast,ground);
 }
 export default {spec,prepare,tick};

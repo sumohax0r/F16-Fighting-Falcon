@@ -16,16 +16,24 @@ function pair(s,origin,hdg){
   s.side=first?-1:1;
   s.scan=0;
 }
-function trainSight(f,m,s,dt,range,seconds,only,cone=.973){
+function trainSight(f,m,s,dt,range,seconds,only,axis,cone=.973){
   const delta=facing(f,s.live.pos)-facing(f,s.fake.pos);
   const a=only||(delta===0?s.actors[0]:delta>0?s.live:s.fake);
   if(s.selected!==a)s.scan=0;
   s.selected=a;
   m.target=a.pos;
-  const close=f.pos.distanceTo(a.pos)<=range&&facing(f,a.pos)>cone;
-  s.scan=close?Math.min(seconds,s.scan+dt):0;
+  const inRange=f.pos.distanceTo(a.pos)<=range;
+  s.centered=inRange&&facing(f,a.pos)>cone;
+  // Keep only the angles actually seen on this pass. A brief wobble costs
+  // twice the lost time. Changing tracks or leaving range clears the sample.
+  if(s.centered){
+    const angle=Math.round(a[axis]*180/Math.PI);
+    s.low=s.scan?Math.min(s.low,angle):angle;
+    s.high=s.scan?Math.max(s.high,angle):angle;
+    s.scan=Math.min(seconds,s.scan+dt);
+  }else s.scan=inRange?Math.max(0,s.scan-2*dt):0;
   m.aim=s.scan/seconds;
-  m.ready=m.aim>=1;
+  m.ready=s.centered&&m.aim>=1;
   return a;
 }
 
@@ -35,7 +43,7 @@ const voiceSpec={
   story:'Two fighters ask Sato for clearance in the same voice, right down to a cough between words. Kite has a question only one of them can answer.',
   order:'Close on the pair. Watch for a wing rock.',
   lesson:'Point at the rocking fighter within 1 NM. Press Space or tap Record.',
-  detail:'Ease back to 235 kt as you close. Watch the bank angle swing both ways. Green means the camera is ready on either jet. Record the wing rock, then mark the other jet. A mistake costs the recorder. Trail within 1.5 NM. On pursuit, center the pilot until the ring fills and tap Cover. Turn left with him for runway 36.',
+  detail:'Ease back to 235 kt as you close. Green means the camera is ready on either jet. Swing shows how far its bank angle has varied since you centered it. Record the wing rock, then mark the other jet. A mistake costs the recorder. Trail within 1.5 NM. On pursuit, center the pilot until the ring fills and tap Cover. Turn left with him for runway 36.',
   steps:['Record the wing rock','Mark the decoy','Cover the landing'],
   facts:[['Challenge','Wing rock'],['Camera','1 NM'],['Escort','1.5 NM']],
   start:{pos:[-36000,940,11000],hdg:90,speed:221,throttle:.65},
@@ -77,12 +85,14 @@ function approach(s,t){
 }
 function identify(f,m,s,dt){
   const t=f.time;
-  const a=trainSight(f,m,s,dt,NM,1.5,s.recorded?s.fake:null);
-  s.label=s.recorded?'Mark decoy':'Wing check';
+  const a=trainSight(f,m,s,dt,NM,1.5,s.recorded?s.fake:null,'bank');
+  s.label=s.recorded?'Mark decoy':s.recheck?'Last try':'Wing check';
   s.status=a.label+' · '+clock(125-t);
   m.button=s.recorded?'Mark':'Record';
-  m.text=s.recorded?'Mark the level jet within 1 NM':
-    s.scan?'Bank '+Math.round(a.bank*180/Math.PI)+'° · Watch for reversal':'Center a jet within 1 NM · Check bank';
+  m.text=s.scan&&!s.centered?'Recenter '+a.label+' · Camera fading':
+    s.recorded?'Mark the level jet within 1 NM':
+    s.scan?'Bank '+Math.round(a.bank*180/Math.PI)+'° · '+(m.ready?'Swing '+(s.high-s.low)+'°':'Watch for reversal'):
+    'Center a jet within 1 NM · Check bank';
   m.ratio=s.recorded?.16:.1*m.aim;
   if(t>=125){f.failure='The two calls reached the runway channel together.';return;}
   if(!s.called&&f.pos.distanceTo(a.pos)<2400){
@@ -200,7 +210,7 @@ const reckoningSpec={
   story:'Two identical weather codes blink in the cloud. Range Control orders a shot. A quieter voice cuts through. “We’re still up here.”',
   order:'Follow the pair west. The survey crew flies straight.',
   lesson:'Close within 1.2 NM. Watch for the weaving jet before pressing Space or tapping Fire.',
-  detail:'Watch the heading change. The survey crew holds 270°. Stay above 430 kt until in range, then match speed. Keep the weaving jet centered for five seconds. Either track can turn green. Fire only on the impostor. You have two rounds. A rushed shot can miss.',
+  detail:'The survey crew holds 270°. Stay above 430 kt until in range, then match speed. Keep the weaving jet centered for five seconds. Either track can turn green. Swing shows how far its heading has varied while you watched. Fire only on the impostor. You have two rounds. A rushed shot can miss.',
   steps:['Join both tracks','Track the weave','Intercept before the boundary'],
   facts:[['Range','1.2 NM'],['Survey','Straight'],['Rounds','2']],
   start:{pos:[-3600,2900,-12800],hdg:270,speed:256,throttle:.76},
@@ -222,9 +232,9 @@ export const reckoning={spec:reckoningSpec,prepare(m,s){
   s.fake.bank=wave?s.side*.6*Math.cos(wave):0;
   if(left<=0){f.failure='The intruder crossed the range boundary.';return;}
   const cone=[.985,.992,.994,.996][m.difficulty];
-  const a=trainSight(f,m,s,dt,1.2*NM,5,null,cone);
-  const tracking=s.scan>0;
-  if(!wave)s.scan=m.aim=0;
+  const a=trainSight(f,m,s,dt,1.2*NM,5,null,'hdg',cone);
+  const tracking=s.centered;
+  if(!wave){s.scan=m.aim=0;m.ready=false;}
   // Start the exchange with the first firing opportunity, even on a slow join.
   if(tracking&&wave&&s.called===undefined){
     s.called=t;
@@ -244,7 +254,9 @@ export const reckoning={spec:reckoningSpec,prepare(m,s){
   const range=f.pos.distanceTo(a.pos);
   const pace=[260,275,290,305][m.difficulty];
   m.text=range>2*NM?'Close to 1.2 NM · Hold 440 kt':range>1.2*NM?'Track '+heading+'° · Close to 1.2 NM':
-    !wave?'Watch for a turn · Hold fire':'Track '+heading+'° · '+(confirmed?'Lock ready · Check ID':tracking?'Match '+pace+' kt':'Center track');
+    !wave?'Watch for a turn · Hold fire':
+    s.scan&&!tracking?'Recenter '+a.label+' · Track fading':
+    'Track '+heading+'° · '+(confirmed?'Swing '+(s.high-s.low)+'° · Check ID':tracking?'Match '+pace+' kt':'Center track');
   if(!m.action||!tracking)return;
   m.shots++;
   if(a===s.live){f.failure='Survey aircraft hit. Exercise terminated.';return;}

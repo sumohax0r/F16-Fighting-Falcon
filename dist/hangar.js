@@ -143,12 +143,23 @@ void main(){
     albedo*=.88+.3*wear.r;
   }
   float concrete=step(.5,k)*step(k,1.5),ribbed=step(1.5,k)*step(k,2.5);
-  float joint=min(repeatBand(p.y,1.55),repeatBand(axis,2.16));
+  vec2 panel=vec2(repeatBand(axis,2.16),repeatBand(p.y,1.55));
+  float joint=min(panel.x,panel.y);
   float joints=1.-concrete*(.62*stripe(joint,.009,.019)+.18*stripe(joint,.036,.06));
   float run=texture2D(grain,uv*vec2(.45,.058)).r;
   float rib=sin(axis*31.416);
   albedo*=joints*(.43+.73*noise+.35*run);
   albedo*=1.+ribbed*(.115*rib-.091*max(0.,cos(axis*31.416)));
+  // Form-tie holes, their chipped rims and mineral streaks down the
+  // concrete. Use the longitudinal grain sample already used by the steel.
+  if(concrete>.5){
+    float hole=length(panel-vec2(.26,.24));
+    albedo*=1.+.22*stripe(hole,.038,.018)-.88*stripe(hole,.021,.014);
+    float stain=(1.-smoothstep(.19,.47,run))*(1.-smoothstep(.02,.42,panel.x));
+    albedo*=1.-vec3(.23,.34,.43)*stain;
+    float damp=1.-smoothstep(.12,.93,p.y+.56*(noise-.5));
+    albedo*=1.-vec3(.29,.33,.36)*damp;
+  }
   float ao=.35+.65*smoothstep(.06,1.9,p.y);
   ao*=.54+.46*smoothstep(0.,.51,min(19.-abs(p.x),26.-abs(p.z))+.25);
   float spec=pow(max(0.,dot(reflect(-sun,N),V)),28.)*(1.-.84*concrete);
@@ -214,6 +225,20 @@ void main(){
   float turn=length(xy-vec2(-1.73,.39));
   float wear=(stripe(turn-5.49,.095,.082)+stripe(turn-5.89,.1,.084))*smoothstep(.31,.77,mottled.g);
   if(marks)base*=1.-.52*wear*(.65+.35*sin(turn*128.));
+  // Recessed steel channel drains just inside the marked service aisles.
+  // Fade individual slots to their average as the camera looks along them.
+  float channel=abs(abs(xy.x)-15.24);
+  float footprint=fwidth(xy.y);
+  float grate=1.-smoothstep(.133,.157,channel);
+  if(channel<.157){
+    float slots=stripe(repeatBand(xy.y,.094),.016,.014);
+    slots=mix(slots,.49,smoothstep(.026,.088,footprint));
+    float gap=stripe(repeatBand(xy.y,1.88),.008,.012);
+    float voids=max(gap,slots*stripe(channel,.087,.012));
+    vec3 steel=vec3(.095,.111,.119)*(.44+grit+.29*fine.g);
+    steel*=1.+.66*stripe(channel-.119,.006,.009)-.93*voids;
+    base=mix(base,steel,grate);
+  }
   vec3 V=normalize(cameraPosition-p);
   float beamLight=pool(p)*(.22+.78*smoothstep(-2.,17.,-xy.y));
   vec3 color=base*(vec3(.46,.48,.515)+vec3(2.49,1.86,1.20)*beamLight);
@@ -233,7 +258,7 @@ void main(){
     reflection+=.205*(textureLod(mirrored,uv-blur,mip).rgb+textureLod(mirrored,uv+blur,mip).rgb);
     reflection+=.115*(textureLod(mirrored,uv-2.7*blur,mip+.6).rgb+textureLod(mirrored,uv+2.7*blur,mip+.6).rgb);
     float fresnel=.088+.28*pow(max(0.,1.-V.y),3.);
-    color+=reflection*fresnel*(1.25-.73*rough)*seam;
+    color+=reflection*fresnel*(1.25-.73*rough)*seam*(1.-.84*grate);
   }
   // Local contact occlusion under the belly, swept wings and all three
   // tires. The directional shadow itself comes from the live gear meshes.
@@ -286,6 +311,15 @@ export async function makeBay(renderer,jet,mounts,environment,options=()=>({})){
   const grain={value:patina()},ink={value:legends()};
   scene.background=new T.Color(0x22272a);
   const emitters=shell(scene,new T.ShaderMaterial({uniforms:{grain,ink},vertexShader:vertex,fragmentShader:walls}));
+  // A wall's bounding sphere reaches halfway across the bay. Test the
+  // static world-space boxes against each eye's actual view instead.
+  const sections=scene.children.slice(),view=new T.Frustum(),vp=new T.Matrix4();
+  function draw(eye){
+    eye.updateMatrixWorld();
+    view.setFromProjectionMatrix(vp.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse));
+    for(const section of sections)section.visible=view.intersectsBox(section.geometry.boundingBox);
+    renderer.clear();renderer.render(scene,eye);
+  }
   const glow=lamps(emitters);scene.add(glow);
   const hdr=renderer.extensions?.has('EXT_color_buffer_float');
   const type=hdr?T.HalfFloatType:T.UnsignedByteType;
@@ -300,6 +334,7 @@ export async function makeBay(renderer,jet,mounts,environment,options=()=>({})){
     scene.environment=cube.texture;
   }
   scene.environmentIntensity=.68;
+  for(const section of sections)section.frustumCulled=false;
   const sun=new T.DirectionalLight(0xfff1df,3.95);
   sun.position.set(12,9,-4.6);sun.castShadow=true;
   sun.shadow.mapSize.setScalar(1536);sun.shadow.autoUpdate=false;
@@ -326,6 +361,7 @@ export async function makeBay(renderer,jet,mounts,environment,options=()=>({})){
   // degrees to the viewer's right of a head-on shot, including on reset.
   const parkedYaw=2.12,front=Math.PI-parkedYaw-20*Math.PI/180;
   const omitted=[],size=new T.Vector2(),location=new T.Vector3(),orientation=new T.Quaternion();
+  let shadowKit;
   return (loadout,turn=0,lift=0)=>{
     const effects=options(),surface=floor.material.uniforms;
     surface.glossy.value=effects.reflections!==false;
@@ -358,13 +394,17 @@ export async function makeBay(renderer,jet,mounts,environment,options=()=>({})){
           omitted.push(o);o.visible=false;
         }
       });
-      sun.shadow.needsUpdate=sun.castShadow;
+      // The parked aircraft and light don't move with the orbit. Reuse
+      // their shadow until a rack changes or shadows are switched back on.
+      const kit=sun.castShadow?[loadout.tip,loadout.outer,loadout.inner].join('/'):null;
+      sun.shadow.needsUpdate=sun.castShadow&&(kit!==shadowKit||!sun.shadow.map);
       if(surface.glossy.value){
         floor.visible=shadow.visible=false;
-        renderer.setRenderTarget(mirror);renderer.clear();renderer.render(scene,below);
+        renderer.setRenderTarget(mirror);draw(below);
       }
       floor.visible=true;shadow.visible=sun.castShadow;
-      renderer.setRenderTarget(target);renderer.clear();renderer.render(scene,cam);
+      renderer.setRenderTarget(target);draw(cam);
+      shadowKit=kit;
     }finally{
       renderer.setRenderTarget(target);
       root.position.copy(location);root.quaternion.copy(orientation);

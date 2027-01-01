@@ -9,8 +9,8 @@ const spec={
   brief:'Destroy both missile trucks before Cargo reaches the coast.',
   story:'Ice tore a propeller off a weather transport. The crew can glide to the runway, but two missile trucks have parked under the approach. A mechanic watching from the pump house has a handheld radio.',
   order:'Cargo · We’ve got the runway in sight. No power for a second try.',
-  detail:'Center Coast and close to 2.4 NM. The sight switches to Inbound automatically when a missile comes at you. Press Space or tap Fire on green. To dodge, bank hard and pull. Save one shot for each truck and stay clear of their guns.',
-  lesson:'Save one shot per truck. For a clean run, hit every shot and take no damage.',
+  detail:'Center Coast inside 2.4 NM. Press Space or tap Fire on green. When the sight switches to Inbound, fire to intercept or bank hard and pull to dodge. Break a radar scan or dodge without firing to lock the next truck in 0.25 s instead of 1 s. Stay clear of the guns.',
+  lesson:'Save one shot per truck. Try clearing both with just two shots and no damage.',
   outcome:'The mechanic talks Cargo through the last mile.',
   facts:[['Time to coast','2:20'],['Fire inside','2.4 NM'],['Missiles','6']],
   steps:['Center Coast','Destroy Coast and Runway','Survive the last missile'],
@@ -27,7 +27,8 @@ function prepare(m,s){
   s.cargo.pitch=-.08;
   s.label='Coast';
   s.lock=0;
-  s.misses=0;
+  s.misses=0;s.intercepts=0;s.evades=0;s.breaks=0;
+  s.quickLock=false;
 }
 
 // Rotate through the queue once. flyMissile advances the front round.
@@ -44,7 +45,8 @@ function rounds(f,m,s,dt,play,toast,ground){
       s.misses++;
       if(!track.hostile&&!m.incoming)toast('Miss · Circle back to '+track.name);
     }else if(track.hostile){
-      interceptBatteryMissile(m,f,()=>play('airBurst'));m.warning='';
+      if(interceptBatteryMissile(m,f,()=>play('airBurst')))s.intercepts++;
+      m.warning='';
       const next=s.sites.find(site=>!site.dead);
       if(next)toast('Intercepted · Back to '+next.name,1.6);
     }else{
@@ -92,7 +94,7 @@ function sight(f,m,s,dt,play,ground,site){
   const close=d<=reach,aligned=facing(f,track.pos)>(incoming?.92:.982);
   const clear=close&&aligned&&visible(f.pos,track.pos,ground);
   m.aim=s.lock;
-  aimAt(f,m,dt,armed&&clear,incoming?.25:1,play,2);
+  aimAt(f,m,dt,armed&&clear,(incoming||s.quickLock)?.25:1,play,2);
   s.lock=m.aim;
   m.button=armed?'Fire':'';
   const cue=m.ready?'Fire':!close?'Close to 2.4 NM':!aligned?'Center':!clear?'Masked · Climb':'Tracking';
@@ -100,6 +102,8 @@ function sight(f,m,s,dt,play,ground,site){
   if(m.ready&&m.action){
     launch(f,m,true,play);
     m.rockets.at(-1).track=track;
+    if(incoming)track.engaged=true;
+    else s.quickLock=false;
     s.lock=0;
   }
 }
@@ -126,13 +130,27 @@ function tick(f,m,dt,play,toast,ground,s){
     runway.actor.hidden=false;
     transmit(m,f,'Cargo · New radar! Right off the end of the strip.');
   }
+  const scan=m.batteryState?.scan,inbound=m.incoming,damage=f.damage;
   tickBatteries(f,m,s,s.sites,dt,play,toast,ground);
   if(f.failure||f.crashed)return;
+  // A turn starts a recovery window. Simply leaving radar range doesn't.
+  // Inspect the inbound before rounds() resolves any player intercept.
+  const broke=scan&&!scan.gun&&!m.batteryState.scan&&m.batteryState.next>f.time;
+  const evaded=inbound&&!m.incoming&&damage===f.damage;
+  if(broke)s.breaks++;
+  if(evaded)s.evades++;
   rounds(f,m,s,dt,play,toast,ground);
   const site=coast.dead?runway.dead?null:runway:coast;
+  if(!site)s.clearance??=left;
+  if((broke||evaded&&!inbound.engaged)&&m.loadout.missiles&&
+      s.sites.some(b=>!b.dead&&!m.rockets.some(r=>r.track===b))){
+    s.quickLock=true;
+    toast((broke?'Lock broken':'Missile evaded')+' · Next truck locks in 0.25 s',2.5);
+  }
   m.index=coast.dead?1:0;
   m.ratio=site?m.index*.45:.9;
   s.status='Cargo '+clock(left)+' · '+(!coast.dead?'0/2 silent':runway.dead?'Both silent':'Coast down');
+  if(s.quickLock&&site)s.status+=' · Quick lock';
   if(site&&left<=0){
     f.failure='Cargo reached the coast under fire. Silence both radars before the clock runs out.';
   }else if(!site&&!m.incoming&&m.batteryState?.volley){
@@ -142,7 +160,10 @@ function tick(f,m,dt,play,toast,ground,s){
     m.target=s.cargo.pos;s.label='Cargo';
     m.text='Approach clear';
     s.clean=!f.damage&&!s.misses;
-    s.reward=s.clean?'Cargo has a clear approach. Every shot connected. No damage.':'Both launchers destroyed. Cargo has a clear approach.';
+    const result=s.clean?(m.shots===2?'Two-shot rescue! No damage.':'Every shot hit. No damage.'):
+      s.misses+' missed · '+Math.ceil(100*f.damage)+'% damage.';
+    s.reward='Cargo clear with '+clock(s.clearance)+' to spare. '+result+' '+
+      'Scans broken '+s.breaks+' · Dodges '+s.evades+' · Intercepts '+s.intercepts+' · Missiles left '+m.loadout.missiles+'.';
     transmit(m,f,'Mechanic · Both quiet. Cargo, you’re clear. I’ll meet you on the pavement.');
     play('gate');
   }else if(site&&!m.loadout.missiles&&!m.rockets.length){

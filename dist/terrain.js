@@ -32,12 +32,13 @@ export function resetTerrain(){
 const N=4096, STEP=25, X0=1608, Z0=2448, seabed=-206;
 let relief, loading, streamTexture, breakerTexture, rockDetail;
 
-function makeMap(data,n,repeat=true){
+// Surveys read exclusively with textureLod(..., 0.) need only their base level.
+function makeMap(data,n,repeat=true,mips=true){
   const t=new T.DataTexture(data,n,n);
   if(repeat)t.wrapS=t.wrapT=T.RepeatWrapping;
-  t.minFilter=T.LinearMipMapLinearFilter;
+  t.minFilter=mips?T.LinearMipMapLinearFilter:T.LinearFilter;
   t.magFilter=T.LinearFilter;
-  t.generateMipmaps=true;
+  t.generateMipmaps=mips;
   t.needsUpdate=true;
   return t;
 }
@@ -104,7 +105,7 @@ async function loadRelief(){
   for(let j=0;j<channels;j++){
     for(let k=j;k<channel.length;k+=4)channel[k]=bytes[i++];
   }
-  streamTexture=makeMap(channel,1024,false);
+  streamTexture=makeMap(channel,1024,false,false);
   gradeRoads(heights,N,STEP,X0,Z0);
   gradeCities(heights,N,STEP,X0,Z0);
   gradeRoutes(heights,N,STEP,X0,Z0);
@@ -350,7 +351,10 @@ function rings(outer,levels,inner){
       pos[cursor++]=x;pos[cursor++]=l;pos[cursor++]=z;
     }
     // A sector owns whole 2x2 patches, with a guard for grid snapping.
-    for(let z=1-half;z<half;z+=2)for(let x=1-half;x<half;x+=2){
+    // Keep two patches across in flight. Adjacent rows then reuse the
+    // just transformed ridge vertices, including their skyline samples.
+    for(let left=1-half;left<half;left+=4)
+    for(let z=1-half;z<half;z+=2)for(let x=left;x<Math.min(half,left+4);x+=2){
       const radius=Math.max(Math.abs(x),Math.abs(z));
       if(l> -2&&radius<hole)continue;
       const id=radius<32?0:1+(Math.floor(Math.atan2(x,-z)*sectorCount/turn)+sectorCount)%sectorCount;
@@ -361,7 +365,10 @@ function rings(outer,levels,inner){
     maximumRadius.push(Math.SQRT2*(half+3)*25*2**l);
   }
   const total=12*inner*inner+(6*levels+2)*outer*outer;
-  const source=new Uint32Array(total*3),starts=[];
+  // WebGL reserves 0xffff for primitive restart. Keep a wider index
+  // when the last vertex could use that value.
+  const IndexArray=count<=65535?Uint16Array:Uint32Array;
+  const source=new IndexArray(total*3),starts=[];
   let k=0;
   for(const patches of sectors){
     for(let i=0;i<patches.length;i+=2){
@@ -384,6 +391,14 @@ function rings(outer,levels,inner){
   }
   const index=new T.BufferAttribute(source.slice(),1).setUsage(T.DynamicDrawUsage);
   g.setIndex(index);
+  // One draw, with the shared core followed by whole pages and a packed
+  // tail. Pages contain 64 complete patches. Every selected page occupies
+  // a distinct source interval, so its start / page is a collision-free
+  // lookup key even when the first visible ring changes.
+  const core=starts[0],page=64*24;
+  const wanted=new Uint32Array(Math.ceil(source.length/page));
+  const slots=new Uint32Array(wanted.length),tails=new Uint32Array(2*sectorCount);
+  let resident=0;
   const rays=Array.from({length:4},()=>new T.Vector3()),angles=[0,0,0,0];
   let lastStart=0,lastCount=sectorCount,lastLevel=ringEnds.length-1,lastFirst=0;
   g.selectView=camera=>{
@@ -435,29 +450,57 @@ function rings(outer,levels,inner){
     }
     if(start===lastStart&&count===lastCount&&level===lastLevel&&first===lastFirst)return;
     lastStart=start;lastCount=count;lastLevel=level;lastFirst=first;
-    // Repack only on a sector crossing. Keep one draw call and retain
-    // the complete inner patch in the immutable prefix of the index.
-    const core=starts[0];
-    let next=core;
-    if(first===0&&level===ringEnds.length-1){
-      const end=Math.min(sectorCount,start+count);
-      index.array.set(source.subarray(starts[start],starts[end]),next);
-      next+=starts[end]-starts[start];
-      const wrap=start+count-end;
-      if(wrap){
-        index.array.set(source.subarray(core,starts[wrap]),next);
-        next+=starts[wrap]-core;
-      }
-    }else for(let i=0;i<count;i++){
+    let pages=0,tail=0;
+    for(let i=0;i<count;i++){
       const sector=(i+start)%sectorCount;
       const skip=first?ringEnds[first-1][sector+1]:0;
-      const offset=starts[sector]+skip,n=ringEnds[level][sector+1]-skip;
-      index.array.set(source.subarray(offset,offset+n),next);
-      next+=n;
+      const end=starts[sector]+ringEnds[level][sector+1];
+      let offset=starts[sector]+skip;
+      for(;offset+page<=end;offset+=page){
+        wanted[Math.floor(offset/page)]=offset;
+        pages++;
+      }
+      if(offset<end){tails[tail++]=offset;tails[tail++]=end}
     }
-    index.clearUpdateRanges();
-    index.addUpdateRange(core,next-core);
-    index.needsUpdate=true;
+    // Retain overlapping sectors in their current slots. Slots beyond
+    // the new draw limit are evicted, as the tail can overwrite them.
+    for(let i=0;i<pages;i++){
+      const src=slots[i],key=Math.floor(src/page);
+      if(i<resident&&wanted[key]===src)wanted[key]=0;
+      else slots[i]=0;
+    }
+    resident=pages;
+    const pending=index.updateRanges.length>0;
+    let key=0;
+    for(let i=0;i<pages;){
+      if(slots[i]){i++;continue}
+      // Fill a run of empty slots with one copy per contiguous source span.
+      const begin=i;
+      while(i<pages&&!slots[i]){
+        while(!wanted[key])key++;
+        const from=wanted[key],dest=core+i*page;
+        let end=from;
+        do{
+          slots[i++]=end;wanted[key++]=0;end+=page;
+        }while(i<pages&&!slots[i]&&wanted[key]===end);
+        index.array.set(source.subarray(from,end),dest);
+      }
+      index.addUpdateRange(core+begin*page,(i-begin)*page);
+    }
+    let next=core+pages*page;
+    for(let i=0;i<tail;i+=2){
+      const from=tails[i],end=tails[i+1];
+      index.array.set(source.subarray(from,end),next);
+      next+=end-from;
+    }
+    if(tail)index.addUpdateRange(core+pages*page,next-core-pages*page);
+    // A culled frame may have left edits unsent. In that case refresh
+    // the whole active span, including retained pages from that frame.
+    if(pending){
+      index.clearUpdateRanges();
+      if(next>core)index.addUpdateRange(core,next-core);
+    }
+    if(index.updateRanges.length)index.needsUpdate=true;
     g.setDrawRange(0,next);
   };
   return g;
@@ -2245,7 +2288,7 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
     sun:new T.Vector3(-.83,.52,-.4).normalize(),haze:new T.Color(0xc6dded),
     sunlight:new T.Color(1.14,1.03,.9),ambient:new T.Color(.38,.47,.59),
     zenith:new T.Color(0x174378),fog:.00004,base:1950,storm:0,cloud:.48,variable:0,
-    gold:0,night:0,clock:0,quality:1,fidelityTier:2,halfSize:64,relief:null,runoff:null,breakers:null,cloudMap:noiseTex,
+    gold:0,night:0,clock:0,quality:0,fidelityTier:2,halfSize:44,relief:null,runoff:null,breakers:null,cloudMap:noiseTex,
     terrainNormals:true,terrainMicro:false,terrainRoughness:false,terrainWear:true,
     terrainShadows:true,terrainOcclusion:true,terrainIndirect:true,
     terrainReflections:true,terrainTrace:true,terrainWaterReflections:false,
@@ -2253,7 +2296,7 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
     ferryPower:new T.Vector3(),mooredShadow:new T.Vector3(),
     patrol:[new T.Vector4(),new T.Vector4()],patrolPower:new T.Vector2(),
     bridgeDeck:new T.Vector4(),bridgeSpan:new T.Vector4(),spanShadow,
-    biomes:makeMap(biomePixels(),biomeSize,false),districtSurvey:districtSurvey(),forestSurvey:forestSurveyMap(),
+    biomes:makeMap(biomePixels(),biomeSize,false,false),districtSurvey:districtSurvey(),forestSurvey:forestSurveyMap(),
     graniteMap:stone,earth:earthDetail(),wave:seaDetail(),woods:foliage(),street:streetMap()
   }))uniforms[name]={value};
   function surface(name,geometry,vertexShader,fragmentShader){
@@ -2264,9 +2307,11 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
     scene.add(mesh);
     return mesh;
   }
-  let ultra;
-  const hi=terrainGrid(1),lo=terrainGrid(0);
-  const land=surface('Haldor Range',hi,landVertex,landFragment);
+  // Low and Ultra never draw the intermediate grid. Keep one compact
+  // fallback and allocate the other grids on first use, once per tier.
+  let medium,ultra;
+  const lo=terrainGrid(0);
+  const land=surface('Haldor Range',lo,landVertex,landFragment);
   // The targeting camera can look away from the pilot. Re-select the
   // index range before each view, including the return to the main pass.
   let activeCamera;
@@ -2345,7 +2390,7 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
       }
       uniforms.clock.value=time;
       uniforms.halfSize.value=quality===0?44:quality===2?176:128;
-      land.geometry=quality===0?lo:quality===2?(ultra??=terrainGrid(2)):hi;
+      land.geometry=quality===0?lo:quality===2?(ultra??=terrainGrid(2)):(medium??=terrainGrid(1));
       land.geometry.selectView(camera);
       activeCamera=camera;
       if(relief)forest(camera,time,weather,quality);

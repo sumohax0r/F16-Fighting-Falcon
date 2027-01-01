@@ -90,32 +90,53 @@ function wreckage(g){
 // panel in the airframe onto itself. The vertical fin casts its own long
 // wedge at dusk. All seventeen stands share one draw and the weather sun.
 function standShadows(scene){
-  const vertices=[],indices=[];
+  const vertices=[],indices=[],opacity=[];
   const profile=[[-8.43,.028],[-7.24,.245],[-5.1,.531],[-3.67,.74],[-1.705,.838],
     [1.66,4.78],[2.82,4.78],[2.83,1.11],[4.07,1.07],[5.58,2.76],[6.61,2.68]];
   function row(z,w,y=0){
     const j=vertices.length/3;
-    vertices.push(-w,y,z,w,y,z);
+    vertices.push(-w,y,z,w,y,z);opacity.push(.39,0,.39,0);
     if(j)indices.push(j-2,j-1,j,j,j-1,j+1);
   }
   for(const [z,w] of profile)row(z,w);
   const j=vertices.length/3;
   vertices.push(0,0,2.62,0,0,6.13,0,3.14,5.346,0,3.14,7.115);
+  opacity.push(.16,0,.16,0,.31,0,.31,0);
   indices.push(j,j+1,j+2,j+2,j+1,j+3);
+  // At low sun angles the airframe shadow reaches well beyond the tyres.
+  // Anchor a soft occlusion patch to each axle, independent of direct light.
+  function contact(x,z,width,length){
+    const start=vertices.length/3;
+    vertices.push(x,-gearY,z);opacity.push(0,.69);
+    for(let i=0;i<10;i++){
+      const a=i*Math.PI/5;
+      vertices.push(x+width*Math.cos(a),-gearY,z+length*Math.sin(a));
+      opacity.push(0,0);
+      indices.push(start,start+i+1,start+(i+1)%10+1);
+    }
+  }
+  contact(0,-3.006,.27,.39);
+  for(const s of [-1,1])contact(s*1.177,.506,.39,.68);
   const geom=new T.BufferGeometry();
   geom.setAttribute('position',new T.Float32BufferAttribute(vertices,3));geom.setIndex(indices);
-  const uniforms={sun:{value:new T.Vector3(-.82,.52,-.4)},storm:{value:0}};
+  geom.setAttribute('shade',new T.Float32BufferAttribute(opacity,2));
+  const uniforms={sun:{value:new T.Vector3(-.82,.52,-.4)},light:{value:1},deck:{value:airport.y+.07}};
   const shadow=new T.InstancedMesh(geom,new T.ShaderMaterial({
     uniforms,transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
     polygonOffset:true,polygonOffsetUnits:-4,
     vertexShader:`uniform vec3 sun;
+    uniform float light,deck;
+    attribute vec2 shade;
+    varying float density;
     void main(){
       vec4 p=instanceMatrix*vec4(position,1.);
-      p.xz-=sun.xz*(p.y-35.07)/max(.128,sun.y);
-      p.y=35.088;gl_Position=projectionMatrix*viewMatrix*p;
+      float d=distance(cameraPosition,instanceMatrix[3].xyz);
+      density=(shade.x*light+shade.y)*(1.-smoothstep(1650.,2100.,d));
+      p.xz-=sun.xz*max(0.,p.y-deck)/max(.128,sun.y);
+      p.y=deck+.018;gl_Position=projectionMatrix*viewMatrix*p;
     }`,
-    fragmentShader:`uniform float storm;
-    void main(){gl_FragColor=vec4(.022,.036,.077,.39-.28*storm);}`
+    fragmentShader:`varying float density;
+    void main(){gl_FragColor=vec4(.022,.036,.077,density);}`
   }),parked.length);
   shadow.name='Apron flight line shadows';
   // The projection can move the silhouette outside the original geometry.
@@ -126,7 +147,7 @@ function standShadows(scene){
     shadow.visible=mask!==0;
     if(!mask)return;
     if(weather?.sun)uniforms.sun.value.copy(weather.sun);
-    uniforms.storm.value=weather?.storm||0;
+    uniforms.light.value=(1-.72*(weather?.storm||0))*(1-.62*(weather?.night||0));
     if(lastMask===mask)return;
     lastMask=mask;shadow.count=0;
     jets.forEach(({holder},i)=>{
@@ -387,6 +408,16 @@ export function parking(scene,jet){
     return {holder,kit,plug,medium,low,load,target:damage.add(284,z,'parked jet')};
   });
   const hulls=mid.map(parkedHull);
+  // At long range each loadout shares one draw. The fixed stands only need
+  // new instance transforms when a distance boundary or a strike changes
+  // the membership. Keep a current bound for each batch for every camera.
+  const distant=horizon.map((geometry,load)=>{
+    const mesh=new T.InstancedMesh(geometry,paint,jets.filter(j=>j.load===load).length);
+    mesh.name='Distant flight line';
+    mesh.visible=false;mesh.count=0;mesh.matrixAutoUpdate=false;
+    scene.add(mesh);
+    return {mesh,mask:0,next:0};
+  });
   const inverse=new T.Matrix4(),a=new T.Vector3(),b=new T.Vector3();
   const detach=attachFieldParts('parking',(start,end,r)=>{
     if(boxHit(start,end,r,2272,34,-710,2296,45,1050)===Infinity)return Infinity;
@@ -407,22 +438,27 @@ export function parking(scene,jet){
   });
   function update(cam,quality,time=Infinity,weather){
     damage.update(time);
-    const reach=quality===0?79:quality===1?119:148;
+    const reach=(quality===0?79:quality===1?119:148)**2;
     let mask=0;
     for(let i=0;i<jets.length;i++){
       const jet=jets[i],{holder,kit,plug,medium,low,target}=jet;
-      const d=cam.position.distanceTo(holder.position);
-      holder.visible=d<6400;
-      const near=!target.broken&&d<reach;
+      const d2=cam.position.distanceToSquared(holder.position);
+      holder.visible=d2<(target.broken?6400**2:1400**2);
+      const near=!target.broken&&d2<reach;
       if(near&&!jet.full){
         jet.full=detailed(jet.load,plug);holder.add(jet.full.model);
         jet.full.model.updateMatrixWorld(true);
       }else if(!near&&jet.full){
         holder.remove(jet.full.model);pool.push(jet.full);jet.full=null;
       }
-      if(!holder.visible&&!target.broken)continue;
-      if(!target.broken&&d<2100)mask|=1<<i;
-      kit.visible=!target.broken&&d<255;
+      if(!target.broken){
+        if(d2<2100**2)mask|=1<<i;
+        if(!holder.visible){
+          if(d2<6400**2)distant[jet.load].next|=1<<i;
+          continue;
+        }
+      }
+      kit.visible=!target.broken&&d2<255**2;
       if(kit.visible&&kit.isMesh){
         kit.geometry=(plug?(near?fineCover:covered):(near?fineChocks:chocks)).geometry;
       }
@@ -446,9 +482,20 @@ export function parking(scene,jet){
         w.updateMatrix();
       }else{
         if(jet.wreck)jet.wreck.visible=false;
-        medium.visible=!near&&d<560;low.visible=d>=560;
-        if(low.visible)low.geometry=(d<1400?far:horizon)[jet.load];
+        medium.visible=!near&&d2<560**2;low.visible=d2>=560**2;
       }
+    }
+    for(const batch of distant){
+      const {mesh,next}=batch;
+      batch.next=0;
+      if(batch.mask===next)continue;
+      batch.mask=next;mesh.visible=next!==0;mesh.count=0;
+      if(!next)continue;
+      for(let i=0;i<jets.length;i++){
+        if(next&(1<<i))mesh.setMatrixAt(mesh.count++,jets[i].holder.matrix);
+      }
+      mesh.instanceMatrix.needsUpdate=true;
+      mesh.computeBoundingSphere();
     }
     shadows(jets,weather,mask);
   }

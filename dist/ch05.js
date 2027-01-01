@@ -6,13 +6,13 @@ import {startBattle,tickBattle} from './story-battle.js';
 const patrol=[-1600,2030,12400],turn=[-1600,2030,29200],exit=52500;
 const spec={
   name:'Friendly Colors',call:'',order:'',mode:'Visual ID',icon:'eye',weather:4,duration:'5–8 min',
-  brief:'Defend the Vey patrol with Kite, then identify the fleeing jet before it crosses the border.',
-  story:'Four jets wear the same bands as Kite. The deck has cleared just one of them to land.',
-  lesson:'For early warning in Chapter 7, scan the patrol and keep yourself and the patrol clear of missile hits.',
-  detail:'Center the patrol’s tail for 3 seconds, then press Scan. Bank and pull to dodge missiles. Chase east at 500 kt for a clear tail view or cut toward Kite’s diamond at 580 kt to save time. Ease off at 3 NM and brake to 350 kt at 2 NM. After Photo, follow the break and press Read before the border.',
+  brief:'Protect the patrol with Kite. Bring back the serial of the jet running for the border.',
+  story:'Four jets wear Kite’s colors. Only one is on the landing register. Aster could close the strait over a coat of paint.',
+  lesson:'Close at 500 kt. From behind the patrol, center its tail for 3 seconds and press Scan.',
+  detail:'For Matching pair, scan the patrol and keep both jets free of hits. Kite can then spot forged bands early in Chapter 7. Bank and pull to dodge missiles. If you miss the Scan, you can still identify the runner. Follow its tail east at 500 kt or cut toward Kite’s diamond at 580 kt. Ease off at 3 NM and brake to 350 kt at 2 NM. After Photo, follow the turn. If the tail slips away, center it again before the timer drains.',
   outcome:'The jet wore Vey colors. Its serial, PA-417, belongs to Palisade.',
-  facts:[['Sector','South channel'],['Scan','1.5 NM aft'],['Wing','Kite']],
-  steps:['Close from behind and Scan before the patrol turns','Stop both attackers with Kite. Hold fire on the third jet.','Track its tail for 3 s within 1.5 NM, then press Photo. Hold for 6 s inside 0.8 NM, then press Read.'],
+  facts:[['Scan & Photo','1.5 NM aft'],['Read','0.8 NM aft'],['Wing','Kite']],
+  steps:['Press Scan before the patrol turns for a comparison photo.','Stop two attackers with Kite. Avoid hits to either you or the patrol for early warning in Chapter 7.','Hold fire on the runner. Track its tail for 3 s and press Photo. Close to 0.8 NM for 6 s and press Read.'],
   start:{pos:[-3400,2340,2100],hdg:171,speed:239,throttle:.74},
   route:[patrol,turn,[13200,2130,34000],[exit,2130,34000]]
 };
@@ -63,16 +63,21 @@ function inspect(f,m,s,dt,ground){
   const job=!s.runner?'Scan':s.photo?'Read':'Photo';
   const goal=s.photo?6:3;
   s.read=clamp(s.read+dt*(inFrame?1:-.7),0,goal);
+  if(s.read>goal-1e-9)s.read=goal;
   m.target=p;m.sensor=aligned&&d<4*NM?p:null;
   m.aim=s.read/goal;m.button=job;m.ready=inFrame&&s.read===goal;
   if(s.runner){
     if(inFrame)s.framed=true;
     if(m.ready)s.offered=true;
   }
-  m.code=m.ready?(s.photo?'PA-417':s.runner?'PA-4??':'V-41'):'TAIL ID';
+  // The photograph survives a lost sight line. Only the live reading fades.
+  const plate=s.read>=3?'PA-41?':'PA-4??';
+  m.code=m.ready?(s.photo?'PA-417':s.runner?'PA-4??':'V-41'):s.photo?plate:'TAIL ID';
   s.label=a.label;
-  const hint=m.lead?'Diamond 580 kt · Tail 500 kt':d>2*NM?(f.ias>510?'Ease to 500 kt':'Close at 500 kt'):d>range*NM?'350 kt · Close to '+range+' NM':d<180?'Brake · Too close':
-    aft<=.46*d?'Fall behind':!aligned?'Center tail':m.ready?job+' now':'Track tail · '+Math.ceil(goal-s.read)+' s';
+  const hint=m.lead?'Diamond 580 kt · Tail 500 kt':d>2*NM?(f.ias>510?'Ease to 500 kt':'Close at 500 kt'):
+    d<180?'Brake · Too close':aft<=.46*d?'Drop behind the tail':
+    d>range*NM?'350 kt · Close to '+range+' NM':!aligned?'Center tail':m.ready?job+' now':
+    (f.ias>380?'Brake to 300 kt':'Hold tail')+' · '+job+' in '+Math.ceil(goal-s.read)+' s';
   m.text=hint+' · '+nm(d);
   if(m.ready&&m.action){
     s.read=0;m.sensor=null;m.button='';m.ready=false;m.aim=0;
@@ -123,19 +128,19 @@ function escape(f,m,s,dt,ground,toast,play){
   // Use the same second point on the radar and on the visor. Drop it
   // when we move in for the photo so it can't distract from the tail.
   m.path=m.lead?s.cutRoute:s.route;
-  s.status=(m.lead?'Kite · Cut to ◇':s.photo?'PA-4?? · Read 6 s':'Hold fire · Photo 3 s')+' · Border '+nm(left);
   m.ratio=(s.photo?.82:.56)+.14*clamp(1-gap/20000);
   const caught=inspect(f,m,s,dt,ground);
+  s.status=(m.lead?'Kite · Cut to ◇':s.photo?m.code+' · Read 6 s':'Hold fire · Photo 3 s')+' · Border '+nm(left);
   if(caught)play('select');
   if(!s.photo&&caught){
     s.photo=true;s.framed=s.offered=false;m.index=3;
-    toast('PA-4?? · Follow the break for the last two digits');
+    toast('PA-4?? · Follow the turn and close to 0.8 NM',4);
   }else if(s.photo&&caught){
     m.done=true;m.ratio=1;s.status='Palisade · PA-417';
     s.clean=s.reference&&!s.battle.hits&&!s.battle.escortHits;
-    s.reward='Palisade · PA-417. '+(s.clean?'Both tails saved. No hits. Kite can flag forged bands in Chapter 7.':
+    s.reward='PA-417 belongs to Palisade. '+(s.clean?'Beside V-41, the forged bands stand out. Kite can warn you early in Chapter 7.':
       (!s.reference?'Missed the patrol Scan. ':'')+(s.battle.hits?'Falcon hit. ':'')+
-      (s.battle.escortHits?'Patrol hit. ':'')+'No tail comparison in Chapter 7.');
+      (s.battle.escortHits?'Patrol hit. ':'')+'Kite needs a clean pair of photos for early warning in Chapter 7.');
   }
 }
 
@@ -146,13 +151,13 @@ function tick(f,m,dt,play,toast,ground,s){
     formation(f,s);
     s.kite.pos.y=Math.max(s.kite.pos.y,ground(s.kite.pos.x,s.kite.pos.z)+20);
     const d=s.patrol.pos.distanceTo(f.pos);
-    s.status='Scan · Patrol turns in '+clock((turn[2]-s.patrol.pos.z)/164);
+    s.status='Bonus Scan · Patrol turns in '+clock((turn[2]-s.patrol.pos.z)/164);
     m.ratio=.2*clamp(1-d/11000);
     s.reference=inspect(f,m,s,dt,ground);
     if(!s.reference&&!s.arc)return;
     if(d>9000){f.failure='The patrol came under fire out of reach. Close with reheat.';return}
     if(s.reference)play('select');
-    toast(s.reference?'V-41 saved · Two duplicate codes':'No reference photo · Two attackers');
+    toast(s.reference?'V-41 saved · Keep both jets unharmed':'Scan missed · Defend the patrol anyway',3);
     s.phase='combat';s.read=0;m.index=1;m.sensor=null;m.action=false;
     startBattle(f,m,s,{wingman:s.kite,escort:s.patrol,range:8300,bearing:s.patrol.hdg,firstShot:3});
     for(const [i,j] of s.battle.jets.entries())j.label=(s.reference?'V-41 copy ':'Attacker ')+(i+1);
@@ -173,6 +178,8 @@ function tick(f,m,dt,play,toast,ground,s){
     s.cutRoute=[...s.route.slice(0,2),s.runner.pos,s.runner.pos.clone()];
     s.runner.hdg=Math.PI/2;
     m.action=false;m.warning='';m.incoming=null;m.threat=0;
+    toast(s.reference&&!s.battle.hits&&!s.battle.escortHits?'V-41 intact · Match the runner’s tail':
+      'Comparison lost · The serial still counts',3);
   }
   guard(s,dt,ground);
   escape(f,m,s,dt,ground,toast,play);

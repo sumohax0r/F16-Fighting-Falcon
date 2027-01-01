@@ -12,6 +12,7 @@ import {onDeck,carrier} from './airfields.js';
 const {sin,cos,exp,abs,max,min,PI,hypot}=Math;
 const V=()=>new T.Vector3(), Y=V().set(0,1,0);
 const sides=[-1,1];
+const keepers=[.18,.84];
 const sat=x=>max(0,min(1,x));
 function ease(x){x=sat(x);return x*x*(3-2*x)}
 const fabric=()=>new T.MeshStandardMaterial({vertexColors:true,roughness:.83,side:T.DoubleSide});
@@ -88,7 +89,15 @@ function fittings(group){
   }
   const line=(c,x,y,z,a,b,d,w)=>join(rod,c,x,y,z,a,b,d,w);
   const band=(c,x,y,z,a,b,d,w,h)=>join(square,c,x,y,z,a,b,d,w,h);
-  return {box,line,band,
+  // Split at the end of each sewn sleeve so transparent coverage is
+  // integrated only once along the last few centimetres of the line.
+  function branch(c,x,y,z,pts,k,sleeve=web){
+    const a=pts[k],b=pts[k+1],d=pts[k+2];
+    const sx=a+.032*(x-a),sy=b+.032*(y-b),sz=d+.032*(z-d);
+    line(c,x,y,z,sx,sy,sz,.013);
+    line(sleeve,sx,sy,sz,a,b,d,.031);
+  }
+  return {box,line,band,branch,
     begin(w){
       if(w?.ambient&&w.sunlight)rod.material.color.copy(w.ambient).multiplyScalar(.65).add(color.copy(w.sunlight).multiplyScalar(.24));
       else rod.material.color.setScalar(.61);
@@ -103,7 +112,7 @@ function fittings(group){
 // on the cloth are read after deformation, including the collapsing tips.
 function suspension(g,r,cloth,pose,fall,t){
   if(!cloth.mesh.visible)return;
-  const {band,line,box}=g,{stitches,pts}=cloth;
+  const {band,line,box,branch}=g,{stitches,pts}=cloth;
   const cut=r.status==='cut',loose=cut?ease(r.elapsed/.77):0;
   const tension=ease(r.deploy*2.24)*(1-fall);
   for(let side=0;side<2;side++){
@@ -116,28 +125,35 @@ function suspension(g,r,cloth,pose,fall,t){
       const z=rootZ+(rear?.18:-.19)*tension+.086*slip;
       band(strap,rootX,rootY,rootZ,x,y,z,.052,.019);
       band(0x7e7857,rootX,rootY,rootZ,x,y,z,.033,.022);
-      for(const p of [.18,.84]){
+      for(const p of keepers){
         const bx=rootX+(x-rootX)*p,by=rootY+(y-rootY)*p,bz=rootZ+(z-rootZ)*p;
         box(parker,bx,by,bz,.067,.075,.029,0,0,-sign*.19);
         box(web,bx,by,bz,.052,.046,.036,0,0,-sign*.19);
       }
-      box(steel,x,y,z,.066,.056,.032);
-      box(ebony,x,y,z,.04,.029,.034);
+      // The folded webbing loops through the lower bar of a trapezoidal
+      // link. The outboard leg carries a darker threaded locking sleeve.
+      const crown=y+.054;
+      box(steel,x,y,z,.074,.012,.024);
+      box(steel,x,crown,z,.052,.013,.022);
+      for(const s of sides)band(steel,x+.031*s,y,z,x+.02*s,crown,z,.012,.018);
+      band(parker,x+.028*sign,y+.012,z,x+.023*sign,y+.038,z,.019,.023);
       for(let j=0;j<4;j++){
         const rib=stitches[side?4+j:3-j];
         const a=3*rib[rear*2],b=3*rib[rear*2+1];
         const mx=x*.53+.235*(pts[a]+pts[b])+.11*slip*sin(t*18+j);
-        const my=y*.53+.235*(pts[a+1]+pts[b+1])-.32*fall;
+        const my=crown*.53+.235*(pts[a+1]+pts[b+1])-.32*fall;
         const mz=z*.53+.235*(pts[a+2]+pts[b+2])+.19*slip;
-        line(0x585549,x,y,z,mx,my,mz,.018);
-        line(0xc4bc9d,mx,my,mz,pts[a],pts[a+1],pts[a+2],.013);
-        line(0xaaa389,mx,my,mz,pts[b],pts[b+1],pts[b+2],.013);
-        line(web,pts[a],pts[a+1],pts[a+2],pts[a]*.968+mx*.032,
-          pts[a+1]*.968+my*.032,pts[a+2]*.968+mz*.032,.031);
+        line(0x585549,x+sign*(j-1.5)*.01,crown,z,mx,my,mz,.018);
+        branch(0xc4bc9d,mx,my,mz,pts,a);
+        branch(0xaaa389,mx,my,mz,pts,b);
       }
       if(!rear)continue;
       const gx=x+.034*sign,gy=y-.055,gz=z+.018;
-      box(steel,gx,gy,gz,.029,.052,.041);
+      // The steering line changes direction through an open guide ring.
+      for(const s of sides){
+        box(steel,gx+s*.016,gy,gz,.009,.012,.042);
+        box(steel,gx,gy,gz+s*.018,.032,.012,.009);
+      }
       const stowed=cut||r.deploy<.08;
       line(amber,stowed?rootX:hand.x,stowed?rootY:hand.y,stowed?rootZ:hand.z,gx,gy,gz,.018);
       const central=stitches[side?6:1][4]*3;
@@ -146,7 +162,7 @@ function suspension(g,r,cloth,pose,fall,t){
       line(amber,gx,gy,gz,mx,my,mz,.016);
       for(let j=1;j<=3;j++){
         const k=stitches[side?4+j:3-j][4]*3;
-        line(0xf4c886,mx,my,mz,pts[k],pts[k+1],pts[k+2],.013);
+        branch(0xf4c886,mx,my,mz,pts,k,amber);
       }
     }
   }
@@ -313,7 +329,10 @@ function distantPilot(){
 // Network actors share three draws for the entire room. Their camera and
 // local controls are untouched.
 function remoteRigs(scene){
-  const {geo}=wing(3,6);
+  const {geo,stitches}=wing(3,6);
+  // Use the same bottom-skin tie points as the full rig. Both ends must
+  // stay attached even while the canopy and pilot bank independently.
+  const ties=[0,2,5,7].map(i=>V().fromBufferAttribute(geo.attributes.position,stitches[i][1]));
   const mesh=new T.InstancedMesh(geo,fabric(),10);
   const bodies=new T.InstancedMesh(distantPilot(),mesh.material,10);
   const cords=new T.InstancedMesh(new T.CylinderGeometry(.012,.012,1,3),
@@ -325,7 +344,8 @@ function remoteRigs(scene){
     p.frustumCulled=false;scene.add(p);
   }
   const matrix=new T.Matrix4(),q=new T.Quaternion(),rotation=new T.Euler(),scale=V();
-  const point=V(),head=V(),end=V(),diff=V(),link=new T.Quaternion();
+  const point=V(),shoulder=V(),end=V(),diff=V(),link=new T.Quaternion();
+  const bodyPose=new T.Matrix4();
   function draw(r){
     const amount=r.deploy,brake=max(r.brake||0,r.flare||0);
     point.fromArray(r.pos);
@@ -336,21 +356,21 @@ function remoteRigs(scene){
     q.setFromEuler(rotation.set(pitch,-r.heading,-r.bank*.17,'YXZ'));
     point.y+=.94;
     point.addScaledVector(diff.copy(Y).applyQuaternion(q),-.94);
-    matrix.compose(point,q,scale.setScalar(1));
-    bodies.setMatrixAt(bodies.count++,matrix);
+    bodyPose.compose(point,q,scale.setScalar(1));
+    bodies.setMatrixAt(bodies.count++,bodyPose);
     if(amount<.08||r.status!=='descending')return;
-    head.copy(point);head.y+=1.43;
     point.y+=(1-amount)*1.57;
     point.x-=sin(r.heading)*.51*brake;point.z+=cos(r.heading)*.51*brake;
     q.setFromEuler(rotation.set(.145*brake,-r.heading,-r.bank*.42,'YXZ'));
     matrix.compose(point,q,scale.set(max(.08,amount),amount,amount));
     mesh.setMatrixAt(mesh.count++,matrix);
-    for(const x of [-4.3,-1.79,1.79,4.3]){
-      end.set(x,8.13-.098*x*x,-.24).applyMatrix4(matrix);
-      diff.subVectors(end,head);
+    for(const tie of ties){
+      end.copy(tie).applyMatrix4(matrix);
+      shoulder.set(tie.x<0?-.17:.17,1.45,-.08).applyMatrix4(bodyPose);
+      diff.subVectors(end,shoulder);
       const len=diff.length();
       link.setFromUnitVectors(Y,diff.normalize());
-      cords.setMatrixAt(cords.count++,matrixForLink.compose(end.lerp(head,.5),link,scale.set(1,len,1)));
+      cords.setMatrixAt(cords.count++,matrixForLink.compose(end.lerp(shoulder,.5),link,scale.set(1,len,1)));
     }
   }
   const matrixForLink=new T.Matrix4();

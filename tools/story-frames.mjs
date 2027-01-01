@@ -8,7 +8,8 @@ import {fileURLToPath} from 'node:url';
 import {storyScript} from '../dist/story-script.js';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const proof=process.argv.includes('--proof'),review=process.argv.includes('--review');
-const catalog=['cover',...storyScript.flatMap((_,i)=>{
+const board=process.argv.includes('--sorties');
+const catalog=board?[21,20,22,23,24,18,25].map(id=>'sortie-'+id):['cover',...storyScript.flatMap((_,i)=>{
   const name=String(i+1).padStart(2,'0');
   return [name,name+'-end'];
 }),'inquiry'];
@@ -19,9 +20,9 @@ if(proof||review)catalog.push('tug','buoy','cutter','station','launcher','airlif
 const only=process.argv.slice(2).filter(k=>!k.startsWith('--'));
 if(only.some(k=>!catalog.includes(k)))throw Error('Choose a chapter like 01, 01-end, cover or inquiry.');
 const names=only.length?[...new Set(only)]:catalog;
-const size=proof?[960,540]:[2560,1440];
+const size=board?[1280,720]:proof?[960,540]:[2560,1440];
 const frames=new Map(names.map(id=>[id+'.webp',size]));
-const output=proof||review?mkdtempSync(join(tmpdir(),'falcon-proofs-')):join(root,'dist/story-frames');
+const output=proof||review?mkdtempSync(join(tmpdir(),'falcon-proofs-')):join(root,board?'dist/sortie-frames':'dist/story-frames');
 if(!proof&&!review)mkdirSync(output,{recursive:true});
 if(process.argv.includes('--check')){
   for(const [file] of frames)verifyFrame(file,readFileSync(join(output,file)),frames);

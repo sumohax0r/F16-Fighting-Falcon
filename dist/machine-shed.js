@@ -25,9 +25,9 @@ export function machineShed(model,trim,b,lot,style){
   const panel=(c,a,t,y,Y,v,kind=0)=>trim.face(c,[P(a,y,v),P(t,y,v),P(t,Y,v),P(a,Y,v)],kind);
   const side=(c,u,a,t,y,Y,kind=0)=>trim.face(c,[P(u,y,a),P(u,y,t),P(u,Y,t),P(u,Y,a)],kind);
   const run=d+.24,y=v=>h+rise*(1-v/d),eave=y(run);
-  model.solid(P,0,-.12,0,2*w,h+.12,2*d,wall,timber?0:-6);
+  model.solid(P,0,-.12,0,2*w,h+.12,2*d,wall,timber?-1:-6);
   for(const s of [-1,1]){
-    model.face(wall,[P(s*w,h,-d),P(s*w,h,d),P(s*w,h+rise,0)]);
+    model.face(wall,[P(s*w,h,-d),P(s*w,h,d),P(s*w,h+rise,0)],timber?-1:-6);
     const slope=(u,v,lift=0)=>P(u,y(v)+lift,v*s);
     model.face(roof,[slope(-w-.19,run),slope(w+.19,run),slope(w+.19,0),slope(-w-.19,0)],
       style===2&&design===1?-8:-7);
@@ -58,8 +58,22 @@ export function machineShed(model,trim,b,lot,style){
     if(design===2&&s>0){
       sheet(steel,-w*.82,w*.82,d*.17,d*.81,.042);
       const span=w*.4;
-      for(let i=-2;i<2;i++)sheet(0x1f3446,i*span+.043,(i+1)*span-.043,d*.19,d*.79,.082,-5);
-    }else if(design!==1){
+      // Two rows on common rails. Vary the glass between replacement
+      // modules, without changing the seeded parcel or adding materials.
+      for(let i=-2;i<2;i++)for(let row=0;row<2;row++){
+        const a=d*(.19+row*.3),newer=(farmId>>>4&7)===2*(i+2)+row;
+        sheet(newer?0x283f55:0x1f3446,i*span+.043,(i+1)*span-.043,
+          a+.036,a+.3*d-.036,.082,-5);
+      }
+      for(const t of [.18,.49,.8])sheet(0x9aa4a6,-w*.84,w*.84,d*t-.024,d*t+.024,.068);
+    }else if(design===1){
+      // One replacement run and a darker lap against the original roof.
+      const u=w*((farmId>>>4&3)-1.5)*.35,sheetWidth=style===2?.72:1.04;
+      if((farmId&64?1:-1)===s){
+        sheet(style===2?0xb35d43:0x647376,u,u+sheetWidth,.1,run-.02,.023,style===2?-8:-7);
+        sheet(0x423e39,u-.055,u,.1,run-.02,.026);
+      }
+    }else{
       const strip=design===3,l=(strip?.78:.57)*w,low=d*(strip?.26:.21),high=d*(strip?.49:.69);
       for(const k of [-1,1]){
         const a=k*(strip?.035:.085)*w,t=k*l;
@@ -130,7 +144,7 @@ export function machineShed(model,trim,b,lot,style){
   panel(steel,-m-.17,m+.17,.07,lintel+.12,v);
   for(const s of [-1,1]){
     const a=s*.047,t=s*m;
-    panel(leaf,a,t,.15,lintel,v+.034,timber?0:-1);
+    panel(leaf,a,t,.15,lintel,v+.034,timber?-2:-1);
     panel(cap,t,t+s*.15,.09,lintel,v+.074);
     panel(steel,a,t,.1,.27,v+.08);
     if(timber){

@@ -286,7 +286,12 @@ function cut(poly,quad,outside){
 function separate(a,b){
   for(let i=0;i<4;i++){
     const p=a[i],q=a[(i+1)%4],x=q[1]-p[1],z=p[0]-q[0];
-    if(b.every(v=>x*(v[0]-p[0])+z*(v[1]-p[1])<1e-6))return true;
+    let j=0;
+    for(;j<b.length;j++){
+      const v=b[j];
+      if(x*(v[0]-p[0])+z*(v[1]-p[1])>=1e-6)break;
+    }
+    if(j===b.length)return true;
   }
   return false;
 }
@@ -385,7 +390,9 @@ export function streetPlan(){
     const p=new T.Vector3(),t=new T.Vector3();
     let previous=null,prev=null,hidden=false,approach;
     for(let j=0;j<=steps;j++){
-      curve.getPointAt(j/steps,p);curve.getTangentAt(j/steps,t);
+      // Both samples use the same arc-length lookup on the surveyed spline.
+      const parameter=curve.getUtoTmapping(j/steps);
+      curve.getPoint(parameter,p);curve.getTangent(parameter,t);
       const distance=j*length/steps;
       const ramp=road===highways[0]?length-distance:road===highways[1]?distance:Infinity;
       if(ramp<.001)t.set(-1500,0,-1100).normalize();
@@ -479,15 +486,18 @@ export function streetPlan(){
 // Never mark pedestrian crossings for dirt tracks or two contiguous
 // lengths of the same road. Slip roads supply their own merge paint.
 function crosswalk(tile){
-  return tile?.cutBy.some(other=>other.type>=5&&other.road!==tile.road);
+  return tile?.cutBy.length&&tile.cutBy.some(other=>other.type>=5&&other.road!==tile.road);
 }
+
+// Existing district finishes share the weather uniforms and distance fade.
+const enamel=7,reflector=9,concrete=13;
 
 // Give-way signs stand on the inbound right verge of a side road where
 // its lane meets a larger street. Faces share the close street batch.
 function yieldSign(tile,plan,ground,layers){
   const ahead=crosswalk(tile.next);
   const junction=ahead?tile.next:tile.prev;
-  if(!junction?.cutBy.some(other=>other.type===6))return;
+  if(!junction?.cutBy.length||!junction.cutBy.some(other=>other.type===6))return;
   const a=tile.quad[ahead?2:0],b=tile.quad[ahead?1:3];
   const dx=b[0]-a[0],dz=b[1]-a[1],len=hypot(dx,dz);
   if(len<6)return;
@@ -497,7 +507,7 @@ function yieldSign(tile,plan,ground,layers){
   const P=(w,h,d)=>[x+w*v+u*d,y+h,z-w*u+v*d];
   g.face(0x6e7777,[P(-.054,-.16,0),P(.054,-.16,0),P(.054,3.19,0),P(-.054,3.19,0)]);
   g.face(0x889091,[P(0,-.16,-.054),P(0,-.16,.054),P(0,3.19,.054),P(0,3.19,-.054)]);
-  const plate=(d,w,h,t,color)=>g.face(color,[P(-w,h,d),P(w,h,d),P(0,t,d)]);
+  const plate=(d,w,h,t,color)=>g.face(color,[P(-w,h,d),P(w,h,d),P(0,t,d)],d>0?enamel:0);
   plate(-.06,.585,3.27,2.25,0x828784);
   plate(.06,.585,3.27,2.25,0xaf2e23);
   plate(.084,.39,3.15,2.47,0xf2ead5);
@@ -524,22 +534,31 @@ function roadsideStops(plan,ground,layers){
     for(let j=-2;j<=2;j++){
       const u=r*j;
       yard.solid(point,u,-.15,v,.22,1.26,.22,0x615447);
-      near.solid(point,u,.91,v,.234,.122,.234,0xe9cd8c);
+      near.solid(point,u,.91,v,.234,.122,.234,0xe9cd8c,reflector);
       if(j<2)yard.solid(point,u+r*.5,.645,v-.13,r,.18,.15,0x86705b);
     }
     if(!big)continue;
     for(let j=-2;j<2;j++){
       const u=2.84*(j+.5);
-      near.solid(point,u,.145,13.17,1.87,.2,.29,0xada99c);
-      for(const k of [-1,1])near.solid(point,u+k*.62,.34,13.17,.27,.017,.29,0xe1c266);
+      near.solid(point,u,.145,13.17,1.87,.2,.29,0xada99c,concrete,0xc1bcac,0,concrete);
+      for(const k of [-1,1])near.solid(point,u+k*.62,.34,13.17,.27,.017,.29,0xe1c266,reflector,0xe1c266,0,reflector);
     }
     // A single blue parking sign by the inbound shoulder.
     near.solid(point,10.27,-.23,4,.096,3.69,.096,0x7c868b);
-    near.solid(point,10.27,2.19,4,.96,1.26,.1,0x24567e);
+    near.solid(point,10.27,2.19,4,.96,1.26,.1,0x24567e,enamel);
     for(const [u,y,w,h] of [[-.21,2.41,.13,.8],[.03,3.08,.37,.13],[.03,2.71,.37,.13],[.21,2.8,.13,.33]])
-      near.solid(point,10.27+u,y,3.935,w,h,.034,0xe6e3d7);
+      near.solid(point,10.27+u,y,3.935,w,h,.034,0xe6e3d7,reflector);
   }
 }
+
+// Lower folds collect road salt first. Use a small set of baked finishes
+// across adjoining panels so the whole rail needn't sample a texture.
+const railFinishes=[
+  [0x757e80,0xbec2bc,0x747c7d,0xa8adaa,0xd6d4c7,0x555a5a],
+  [0x666e70,0xaab1ae,0x636a6b,0x989e9b,0xc6c9c0,0x504e48],
+  [0x7d6856,0xa79c8d,0x756453,0x9b978c,0xbdbbb0,0x634d41],
+  [0x798388,0xc2c9cc,0x7b8587,0xacb7b7,0xdadbd6,0x535e60]
+];
 
 // Cut-and-cover entrances keep the airport strip clear. Traffic disappears
 // inside the portal, which has two concrete wing walls and a lit lintel.
@@ -554,22 +573,22 @@ export function streetFurniture(plan,ground,layers,register){
     // Carry the road and curb into the shade before fading the paint.
     // The first recessed arch shares its exact lip with the street mesh.
     g.solid(P,0,-1,6.56,16,6.4,.86,0x0d0f13);
-    g.face(0x353638,[P(-7,.15,0),P(7,.15,0),P(7,.15,6.14),P(-7,.15,6.14)]);
+    g.face(0x353638,[P(-7,.15,0),P(7,.15,0),P(7,.15,6.14),P(-7,.15,6.14)],concrete);
     for(const k of [-1,1]){
       for(const [j,col] of [0xccccbf,0x8b8a82,0x535559].entries()){
         const strip=(u,h,d)=>P(k*u,h,2*j+d);
         near.face(col,[strip(4.64,.17,0),strip(4.84,.17,0),strip(4.84,.17,2),strip(4.64,.17,2)]);
-        near.face(col,[strip(6.1,.17,0),strip(6.1,.42,0),strip(6.1,.42,2),strip(6.1,.17,2)]);
-        near.face(col,[strip(6.1,.42,0),strip(6.9,.42,0),strip(6.9,.42,2),strip(6.1,.42,2)]);
+        near.face(col,[strip(6.1,.17,0),strip(6.1,.42,0),strip(6.1,.42,2),strip(6.1,.17,2)],concrete,.25);
+        near.face(col,[strip(6.1,.42,0),strip(6.9,.42,0),strip(6.9,.42,2),strip(6.1,.42,2)],concrete,.25);
       }
-      near.face(0x32373a,[P(k*6.88,.41,0),P(k*6.88,5.38,0),P(k*6.88,5.38,6.14),P(k*6.88,.41,6.14)]);
+      near.face(0x32373a,[P(k*6.88,.41,0),P(k*6.88,5.38,0),P(k*6.88,5.38,6.14),P(k*6.88,.41,6.14)],concrete);
       for(const d of [1.7,4.3]){
         near.solid(P,k*6.81,.41,d,.21,4.29,.18,0x474d52);
         near.solid(P,k*6.36,4.7,d,1.12,.25,.18,0x585f63);
         near.solid(P,k*6.69,1.02,d,.14,.21,.16,0xd1994e,10);
       }
     }
-    g.solid(P,0,5.4,3,19.2,1.1,8.2,0x888983);
+    g.solid(P,0,5.4,3,19.2,1.1,8.2,0x888983,concrete);
     g.solid(P,0,6.5,3,18.9,.24,8,0x606949);
     // Coping, drip groove and construction joints across the headwall.
     near.solid(P,0,6.28,-1.14,19.2,.22,.28,0xb0ada1);
@@ -579,20 +598,20 @@ export function streetFurniture(plan,ground,layers,register){
       near.face(0x525551,[P(m,5.4,-1.11),P(m+.05,5.4,-1.11),P(m+.05,6.19,-1.11),P(m,6.19,-1.11)]);
     }
     for(const k of [-1,1]){
-      g.solid(P,k*8,-2,3,2.2,7.5,8,0x90918c);
-      g.face(0x777a75,[P(k*8.6,-.65,-14),P(k*8.6,-.65,0),P(k*8.6,5.8,0)]);
+      g.solid(P,k*8,-2,3,2.2,7.5,8,0x90918c,concrete);
+      g.face(0x777a75,[P(k*8.6,-.65,-14),P(k*8.6,-.65,0),P(k*8.6,5.8,0)],concrete);
       // Recessed strip lights hang from the slab on paired brackets.
       const lamp=k*3.5;
       near.solid(P,lamp,5.03,.54,4,.14,.38,0x44494a);
       for(const end of [-1,1])near.solid(P,lamp+end*1.63,5.17,.54,.12,.24,.19,0x676a67);
       near.solid(P,lamp,4.84,.54,3.8,.19,.2,0xffda89,10);
       // The stripes slope down towards the carriageway.
-      near.solid(P,k*7.98,.55,-1.1,.51,4.64,.22,0xc88e33);
+      near.solid(P,k*7.98,.55,-1.1,.51,4.64,.22,0xc88e33,reflector);
       for(let j=1;j<=4;j++)near.face(0x343436,[P(k*7.725,j,-1.22),P(k*8.235,j+.41,-1.22),
         P(k*8.235,j+.86,-1.22),P(k*7.725,j+.45,-1.22)]);
       // Cap the sloping wing, with a scupper and grate at its foot.
       const lip=(w,h,v)=>P(k*(8.6+w),h,v);
-      near.face(0xb3b0a6,[lip(-.22,-.65,-14),lip(.22,-.65,-14),lip(.22,5.8,0),lip(-.22,5.8,0)]);
+      near.face(0xb3b0a6,[lip(-.22,-.65,-14),lip(.22,-.65,-14),lip(.22,5.8,0),lip(-.22,5.8,0)],concrete,.25);
       near.solid(P,k*8.43,-.48,-6,.42,.72,10,0x888a82);
       near.solid(P,k*8.19,.045,-3,.1,.18,1.32,0x252a2a);
       for(let j=-2;j<=2;j++)near.solid(P,k*8.13,.045,-3+j*.23,.04,.18,.044,0x92958c);
@@ -622,22 +641,29 @@ export function streetFurniture(plan,ground,layers,register){
         A[1]+(B[1]-A[1])*t+h,A[2]+(B[2]-A[2])*t+d*v+dz*w/l];
       // Two pressed ribs with a recessed centre web. Leave the flange on
       // the outside so the corrugation never narrows the driving lane.
-      const fold=(h,d,H,D,c)=>wall.face(c,[rail(0,h,d),rail(1,h,d),rail(1,H,D),rail(0,H,D)]);
-      fold(.68,.08,.75,0,0x757e80);
-      fold(.75,0,.835,.065,0xbec2bc);
-      fold(.835,.065,.92,0,0x747c7d);
-      fold(.92,0,.99,0,0xa8adaa);
-      wall.face(0xd6d4c7,[rail(0,.99),rail(1,.99),rail(1,.99,.18),rail(0,.99,.18)]);
+      const age=Math.imul(floor(a[3]/34)+i*127,0x9e3779b1)>>>29;
+      const finish=railFinishes[age<4?0:age<6?1:age===6?2:3];
+      let left=rail(0,.68,.08),right=rail(1,.68,.08);
+      const fold=(h,d,c)=>{
+        const l=rail(0,h,d),r=rail(1,h,d);
+        wall.face(c,[left,right,r,l]);
+        left=l;right=r;
+      };
+      fold(.75,0,finish[0]);
+      fold(.835,.065,finish[1]);
+      fold(.92,0,finish[2]);
+      fold(.99,0,finish[3]);
+      fold(.99,.18,finish[4]);
       for(const t of [0,.5]){
         wall.face(0x454d4d,[rail(t,.79,.03,-.085),rail(t,.79,.03,.085),rail(t,.88,.03,.085),rail(t,.88,.03,-.085)]);
         wall.face(0xb8bab1,[rail(t,1.04,.04,-.09),rail(t,1.04,.04,.09),rail(t,1.04,.19,.09),rail(t,1.04,.19,-.09)]);
-        wall.face(0x555a5a,[rail(t,-.22,.11,-.09),rail(t,-.22,.11,.09),rail(t,1.04,.11,.09),rail(t,1.04,.11,-.09)]);
+        wall.face(finish[5],[rail(t,-.22,.11,-.09),rail(t,-.22,.11,.09),rail(t,1.04,.11,.09),rail(t,1.04,.11,-.09)]);
         wall.face(0x737676,[rail(t,-.22,.04),rail(t,-.22,.19),rail(t,1.04,.19),rail(t,1.04,.04)]);
       }
       if(tile.id%3===0){
         wall.face(0x373e40,[rail(.5,.705,-.01,-.31),rail(.5,.705,-.01,.31),rail(.5,.975,-.01,.31),rail(.5,.975,-.01,-.31)]);
         wall.face(0xe7b741,[rail(.5,.73,-.025,-.28),rail(.5,.73,-.025,.28),
-          rail(.5,.95,-.025,.28),rail(.5,.95,-.025,-.28)]);
+          rail(.5,.95,-.025,.28),rail(.5,.95,-.025,-.28)],reflector);
       }
     }
   }

@@ -51,7 +51,7 @@ export function prepareOperation(m){
   }
   if(m.id===6){
     m.path=reconRoute.map(p=>position(...p));m.target=m.path[0];
-    m.frameLosses=0;m.peakExposure=0;
+    m.frameLosses=0;m.peakExposure=0;m.cleanPhoto=false;
   }
   if(m.id===7){
     m.ships=[[-25200,3850,-.21],[-31700,17600,.38]].map(([x,z,hdg])=>({
@@ -392,7 +392,7 @@ function chase(f,m,dt,play,toast,ground){
     m.button=cooling?'':'Fire';
     m.code=cooling?'COOL':m.ready?'LOCK':'SEEK';
     m.text=m.offCourse||m.brakeCue||(cooling?'Next missile in '+m.cooldown.toFixed(1)+' s':
-      m.ready?'Locked  ·  Fire missile':!inRange?'Close to 0.55 NM  ·  '+nm(d):
+      m.ready?'Fire  ·  Drone energy '+Math.ceil(100*(1-m.fatigue))+'%':!inRange?'Close to 0.55 NM  ·  '+nm(d):
       !seen?'Reacquire the drone':centered?'Hold steady for lock':'Center the drone');
     if(m.action&&m.ready&&!cooling){
       launch(f,m,true,play);
@@ -416,7 +416,7 @@ function chase(f,m,dt,play,toast,ground){
       m.rockets.length=0;m.aim=0;
       if(!m.burstWater)play('airBurst');
       if(m.shots===1&&m.fatigue<.45)transmit(m,f,'It broke away. Save a missile for the last straight.');
-      toast('Missile lost  ·  Reacquire');
+      toast(m.shots===1?'Missed  ·  One shot left for ribbon':'Missile lost  ·  Reacquire');
       if(!m.loadout&&m.shots>=4)f.failure='Out of missiles. Take the shot on a straight section of the canyon.';
     }
   }
@@ -457,8 +457,10 @@ function recon(f,m,dt,play,toast,ground){
     m.aim=clamp(m.data/3);m.ratio=.2+.23*m.aim;
     m.text=!correct?(alt<1400?'Climb':'Descend')+' to 1,400–2,100 ft MSL':
       !clear?'Face the dish within '+(extended?'3.0':'2.3')+' NM':!m.ready?'Level the wings':
-      !m.active?'Press Record  ·  Keep dish ahead':'Hold steady  ·  '+remaining(m.data,3);
+      !m.active?'Record  ·  Clean photo adds range':'Hold steady  ·  '+remaining(m.data,3);
     if(m.data>=3){
+      m.cleanPhoto=!m.frameLosses;
+      if(m.cleanPhoto)toast('Clean photo  ·  +0.35 NM relay range',3);
       m.phase=2;m.button='';m.index=2;m.target=m.path[2];m.checkpoint=f.time;
       m.code='SAVED';m.sensor=null;m.active=false;m.ready=false;m.aim=0;play('gate');
       m.text='Photo saved  ·  Cross the ridge';
@@ -508,15 +510,20 @@ function recon(f,m,dt,play,toast,ground){
     const second=m.index===5,relay=second?'B':'A';
     const facing=ray.subVectors(m.target,f.pos).normalize().dot(f.forward)>.89;
     const stable=Math.abs(f.bank)<35*RAD;
-    const inRange=left<1.24*NM;
+    // A clean picture lets the receivers start farther out. Each still
+    // needs five seconds of packets and its own low crossing.
+    const inRange=left<(m.cleanPhoto?1.59:1.24)*NM;
     const end=second?10:5;
     if(low&&overSea&&inRange&&facing&&stable)m.track=min(end,m.track+dt);
+    const saved=m.track-(end-5);
     m.code='TX '+relay;
     m.ratio=.52+.38*m.track/10;
     m.text=!low||!overSea?'Stay below 650 ft over water':
       m.track>=end?'Cross relay '+relay+'  ·  '+nm(left):
       !facing?'Turn toward relay '+relay:!inRange?'Close to relay '+relay+'  ·  '+nm(left):
       !stable?'Level wings for relay '+relay:'Uploading '+relay+'  ·  '+remaining(m.track,end);
+    if(saved>0&&m.track<end&&(!low||!overSea||!facing||!inRange||!stable))
+      m.text+='  ·  '+Math.floor(saved*20)+'% saved';
     if(m.track>=end&&left<850&&low&&overSea){
       m.target=m.path[++m.index];play('gate');
       transmit(m,f,second?'Transmission complete. Leave the inlet below radar.':'First half received. Turn northeast for relay B.');
@@ -537,7 +544,7 @@ function offshore(f,m,dt,play,toast,ground){
     if(m.blastAge>7)m.done=true;return;
   }
   if(m.failedDrop){
-    m.code='MISS';m.text='Missed the ship';m.sensor=m.burst;m.button='';
+    m.code='MISS';m.sensor=m.burst;m.button='';
     if(m.burstAge>3.5)f.failure=m.failedDrop;
     return;
   }
@@ -588,14 +595,17 @@ function offshore(f,m,dt,play,toast,ground){
   }
   const lower=second?1650:900,upper=second?2300:1600;
   if(!m.bomb){
-    if(!m.armed){m.text='Press Arm  ·  '+band+' ft';m.code='SAFE';return}
+    if(!m.armed){
+      m.text=m.retryDrop?'Circle back  ·  Arm  ·  '+left+' s':'Press Arm  ·  '+band+' ft';
+      m.code='SAFE';return;
+    }
     releaseCue(f,m,play,alt>=lower&&alt<=upper?'':(alt<lower?'Climb':'Descend')+' to '+band+' ft',dt);
     m.ratio=base+.14+.14*m.aim;
     if(!m.announced&&m.drop.aligned&&m.drop.seconds<10&&m.drop.seconds>4){
       m.announced=true;
       transmit(m,f,'Release on green. Keep the ship ahead until impact.');
     }
-    if(m.ready&&m.action)launch(f,m,false,play);
+    if(m.ready&&m.action){launch(f,m,false,play);m.retryDrop=false}
     else if(m.action)toast('Wait for the green release cue');
   }else{
     const b=m.bomb;
@@ -603,16 +613,23 @@ function offshore(f,m,dt,play,toast,ground){
     m.guidanceLoss=max(m.guidanceLoss,b.lost);
     m.ready=false;m.button='';m.code=b.blind||b.lost>.3?'LOST':'GUIDE';
     m.ratio=base+.28+.22*clamp(b.age/b.time);
-    m.text=b.blind?'Guidance lost':b.lost>.3?'Turn back to restore guidance':
+    m.text=b.blind?'Guidance lost':b.lost>.3?'Turn back  ·  '+remaining(b.lost,2)+' to recover':
       (b.time-b.age<2?'Bomb away':'Keep ship ahead')+'  ·  '+remaining(b.age,b.time);
     laserCue(m,b);
     if(result==='miss'){
-      m.failedDrop=(b.blind?'Guidance lost. ':'Missed the ship. ')+'Keep the marked ship ahead until impact.';
-      m.bomb=null;m.sensor=m.burst;m.code='MISS';m.text='Missed the ship';
+      const reason=b.blind?'Guidance lost':'Missed the ship';
+      m.bomb=null;m.sensor=m.burst;m.code='MISS';m.text=reason;
+      // A heavier loadout can save the run. Reserve one store per live
+      // jammer, keep both ships moving and never reset the convoy clock.
+      if(m.loadout?.bombs>=2-m.index){
+        m.armed=false;m.retryDrop=true;m.announced=false;m.aim=0;
+        m.text='Circle back  ·  Arm again';
+        toast(reason+'  ·  Spare available',3);
+      }else m.failedDrop=reason+'. Keep the marked ship ahead until impact.';
     }else if(result==='hit'){
       const ship=m.ships[m.index];ship.disabled=true;ship.hitTime=f.time;
       damageReporter(m)?.('ship');
-      m.blastStore=b.store;m.blast=b.pos.clone();m.groundBlast=true;m.blastAge=0;m.bomb=null;m.aim=0;
+      m.blastStore=b.store;m.blast=b.pos.clone();m.groundBlast=true;m.blastAge=0;m.bomb=null;m.aim=0;m.bombMiss=false;
       m.sensor=m.blast;m.target=m.path[++m.index]||null;
       if(m.index===1){
         m.phase=0;m.armed=false;m.announced=false;m.ratio=.5;

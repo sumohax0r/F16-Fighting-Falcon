@@ -1,0 +1,132 @@
+/* A single scrolling surface keeps the full report and every action reachable. */
+#shade.flightResult{
+  --line:rgb(217 232 245 / .19);
+  grid-template:minmax(0,1fr) / minmax(0,1fr);
+  background:rgb(var(--slate)/.64);
+  backdrop-filter:blur(6px);
+  color:#f3f7fa;
+}
+#shade.flightResult #panel{
+  --space:clamp(8px,1.25vh,14px);
+  width:min(100%,clamp(730px,54vw,980px));
+  min-width:0;min-height:0;max-height:100%;
+  padding:clamp(18px,2.8vh,36px) clamp(20px,2.6vw,42px);
+  background:rgb(var(--slate)/.98);
+  border:1px solid var(--line);border-radius:0;
+  box-shadow:0 14px 60px #0004;
+  overflow:auto;scroll-padding:10px;scrollbar-color:#b7cddd65 transparent;
+}
+#shade.flightResult .panelTop{gap:10px}
+#shade.flightResult #panelHeading{
+  font-size:clamp(32px,min(4vw,5.7vh),65px);
+  letter-spacing:.012em;text-wrap:balance;
+}
+#shade.flightResult #panel #close.returnNav{
+  min-height:44px;flex:none;background:transparent;
+}
+#shade.flightResult #content{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:var(--space);margin-top:var(--space);
+  font-size:clamp(16px,1.15vw,21px);line-height:1.36;
+  font-variant-numeric:tabular-nums;
+}
+#shade.flightResult #content>:not(.action){grid-column:1/-1;min-width:0}
+#shade.flightResult #content>p{
+  margin:0;line-height:inherit;color:#d6e2eb;text-wrap:pretty;
+}
+#shade.flightResult #content>p+p{color:#afc1d1}
+
+/* Keep the grade, score and rank together above the point breakdown. */
+#shade.flightResult :is(.pilotDebrief,.pilotRetry){
+  font-size:inherit;border-top:1px solid var(--line);
+  margin-top:.15em;padding-top:var(--space);
+}
+#shade.flightResult .pilotSummary{padding:0 0 var(--space);gap:.85em}
+#shade.flightResult .pilotGrade{
+  width:auto;height:auto;clip-path:none;background:none;color:var(--accent);
+  font-size:3.6em;line-height:1;
+}
+#shade.flightResult .pilotScore{border-left:1px solid var(--line);padding-left:.85em}
+#shade.flightResult .pilotScore b{font-size:2.4em}
+#shade.flightResult .pilotScore small{
+  font-size:.48em;font-weight:600;letter-spacing:.025em;color:#b7c7d4;
+}
+#shade.flightResult .pilotRank{min-width:0}
+#shade.flightResult .pilotRank progress{height:3px}
+#shade.flightResult .pilotParts{
+  border-block:1px solid var(--line);padding-block:.55em;
+  line-height:1.25;gap:.3em .65em;
+}
+#shade.flightResult .pilotGoal{
+  background:none;border:0;padding:var(--space) 0 0;gap:.75em;
+}
+#shade.flightResult .tourReport{
+  margin-top:var(--space);padding-top:var(--space);border-top:1px solid var(--line);
+}
+#shade.flightResult .pilotRetry small{color:#dae5ee}
+
+#shade.flightResult #content>.stats{
+  grid-template-columns:repeat(4,minmax(0,1fr));gap:0;
+  background:none;border:0;border-block:1px solid var(--line);
+  margin:.25em 0;padding-block:.75em;
+}
+#shade.flightResult .stats div{
+  background:none;padding:0 .85em;gap:.2em;
+  font:600 .85em/1.15 Cond,sans-serif;letter-spacing:.1em;
+  text-transform:uppercase;color:#b6c6d3;
+}
+#shade.flightResult .stats div+div{border-left:1px solid var(--line)}
+#shade.flightResult .stats div:first-child{padding-left:0}
+#shade.flightResult .stats strong{
+  color:var(--text);font-size:1.7em;line-height:1.1;
+  letter-spacing:.01em;text-transform:none;
+}
+
+/* An odd action count gives the first choice a full row. */
+#shade.flightResult #content>.action{
+  grid-column:auto;margin:0;min-width:0;min-height:max(44px,2.6em);
+  justify-content:center;padding:.45em .55em;gap:.5em;text-wrap:balance;
+  font:600 clamp(17px,1.28vw,23px)/1.12 Cond,sans-serif;
+  letter-spacing:.045em;background:transparent;color:inherit;
+  border:1px solid #d6e7f543;border-radius:0;
+}
+#shade.flightResult #content>.stats+.action:nth-last-child(odd){grid-column:1/-1}
+#shade.flightResult #content>.action .icon{width:1.08em;height:1.08em}
+#shade.flightResult #content>.action:is(:hover,:focus-visible){
+  color:var(--accent);border-color:currentColor;background:rgb(var(--cool)/.7);
+}
+#shade.flightResult #content:not(:has([data-go=nextOrder]))>.action.primary,
+#shade.flightResult #content>.action[data-go=nextOrder]{
+  font-weight:700;color:var(--ink);border-color:var(--accent);background:var(--accent);
+}
+#shade.flightResult button:is(:focus-visible,[data-pad-focus]:focus){outline-offset:2px}
+
+@media(min-width:760px){
+  #shade.flightResult #content:has(>.stats+.action:nth-last-child(n+6)){
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+}
+@media(max-width:600px),(max-height:560px){
+  #shade.flightResult #panel{--space:7px;padding:10px 14px 14px}
+  #shade.flightResult #panelHeading{font-size:clamp(23px,7vw,32px)}
+  #shade.flightResult #content{font-size:15px}
+  #shade.flightResult .pilotGrade{font-size:3em}
+  #shade.flightResult .pilotScore b{font-size:2em}
+  #shade.flightResult #content>.stats{padding-block:.55em}
+  #shade.flightResult #content>.action{
+    padding:.4em .35em;gap:.35em;font-size:clamp(15px,4vw,17px);letter-spacing:.025em;
+  }
+}
+@media(max-width:530px){
+  #shade.flightResult #content>.stats{
+    grid-template-columns:repeat(2,minmax(0,1fr));row-gap:.65em;
+  }
+  #shade.flightResult .stats div:nth-child(odd){padding-left:0;border-left:0}
+  #shade.flightResult .pilotParts{font-size:.9em;column-gap:.4em}
+}
+@media(max-height:450px){
+  #shade.flightResult #panel{--space:6px;padding-block:6px 10px}
+  #shade.flightResult #panelHeading{font-size:26px}
+  #shade.flightResult #content{font-size:14px}
+  #shade.flightResult #content>.stats{margin:0;padding-block:.4em}
+}

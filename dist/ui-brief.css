@@ -1,0 +1,147 @@
+/* Keep the route and launch controls in view while the pilot reads the brief. */
+#shade.dispatch.plan{
+  --brief-line:rgb(218 233 246 / .2);
+  --brief-muted:#b7c8d5;
+  --brief-top:var(--top,clamp(8px,2.6vh,48px));
+  --brief-right:var(--right,var(--pad));
+  grid-template: minmax(0,1fr) / minmax(0,1fr);
+  color:#f3f7fa;
+  background:linear-gradient(112deg,rgb(var(--cool)/.38),transparent 56%),rgb(var(--slate));
+}
+#shade.dispatch.plan #content{
+  display:grid;
+  grid-template:
+    "mark  mark"  auto
+    "brief route" minmax(0,1fr)
+    "setup setup" auto / minmax(0,43fr) minmax(0,57fr);
+  gap:clamp(7px,2vh,36px) 2.5vw;
+  padding:var(--brief-top) var(--brief-right) var(--bottom,var(--brief-top)) var(--left,var(--pad));
+  height:100%;min-height:0;min-width:0;
+}
+#shade.dispatch.plan .badge{grid-area:mark;height:44px;margin:0}
+#shade.dispatch.plan .badge::after{background:var(--brief-line)}
+#shade.dispatch.plan #panel #close.returnNav{top:var(--brief-top);right:var(--brief-right);min-height:44px}
+#shade.dispatch.plan .sortieBrief{display:contents;font-size:clamp(16px,min(1.3vw,2.16vh),28px)}
+#shade.dispatch.plan .briefCopy{
+  grid-area:brief;display:block;align-self:center;min-width:0;min-height:0;max-height:100%;
+  padding-right:min(1vw,.8em);overflow-y:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:#aec7d873 transparent;scroll-padding-block:8px;
+}
+#shade.dispatch.plan .briefCopy .eyebrow{
+  margin:0 0 .5em;font:600 max(13px,.88em)/1.25 Cond,sans-serif;letter-spacing:.12em;
+}
+#shade.dispatch.plan #content .sortieBrief h3{
+  margin:0;font-size:clamp(34px,min(4.25vw,6.5vh),94px);line-height:1;text-shadow:none;text-wrap:balance;
+}
+#shade.dispatch.plan #content .briefCopy p{line-height:1.42;margin:.75em 0;text-wrap:pretty}
+#shade.dispatch.plan #content .briefCopy .story{display:block;color:#d8e3eb;font-size:1em}
+#shade.dispatch.plan #content .briefCopy .flightLesson{
+  padding:.12em 0 .12em .75em;background:none;color:inherit;font-weight:600;font-size:1.06em;
+}
+#shade.dispatch.plan .tourOrder{padding:0;margin:.9em 0;border:0;background:none;gap:.38em 1em}
+#shade.dispatch.plan .tourOrder label{color:inherit;letter-spacing:.065em}
+#shade.dispatch.plan #content #wingOrder{
+  padding-left:.8em;min-height:44px;border-color:var(--brief-line);
+  color:inherit;background-color:rgb(var(--cool)/.65);
+}
+#shade.dispatch.plan #content #wingOrder:is(:hover,:focus-visible){border-color:var(--accent)}
+#shade.dispatch.plan #orderHint{font-size:max(14px,.92em);color:var(--brief-muted);text-wrap:pretty}
+#shade.dispatch.plan .flightFacts{
+  border-color:var(--brief-line);padding:.8em 0;color:var(--brief-muted);
+  font:600 max(12px,.83em)/1.25 Cond,sans-serif;letter-spacing:.09em;
+}
+#shade.dispatch.plan .flightFacts>div{min-width:0;overflow-wrap:anywhere}
+#shade.dispatch.plan .flightFacts>div+div{border-color:var(--brief-line);padding-left:clamp(6px,1.4vw,2em)}
+#shade.dispatch.plan .flightFacts strong{
+  margin-top:.1em;white-space:normal;letter-spacing:.02em;color:#f3f7fa;font-size:1.45em;
+}
+#shade.dispatch.plan .missionPlan{gap:.8em}
+#shade.dispatch.plan .missionPlan li{line-height:1.4;grid-template-columns:5.4em minmax(0,1fr)}
+#shade.dispatch.plan .briefCopy summary{cursor:pointer;font:600 1.08em Cond,sans-serif;letter-spacing:.03em}
+#shade.dispatch.plan .briefCopy summary:hover{color:var(--accent)}
+#shade.dispatch.plan .briefCopy .pilotGoal{
+  padding:.8em 0 0;border:0;border-top:1px solid var(--brief-line);background:none;font-size:max(14px,.92em);
+}
+
+/* Fit the entire 4:3 chart, including the compass and elevation profile. */
+#shade.dispatch.plan .missionAtlas{
+  grid-area:route;position:relative;inset:auto;z-index:0;margin:0;background:none;
+  width:100%;height:100%;min-width:0;min-height:0;max-height:none;aspect-ratio:auto;
+  container-type:size;color:var(--brief-muted);
+}
+#shade.dispatch.plan .missionAtlas::after{display:none}
+@supports (width:1cqh){
+  #shade.dispatch.plan .missionAtlas canvas{
+    width:min(100%,133.333cqh);height:auto;outline:1px solid var(--brief-line);outline-offset:-1px;
+  }
+}
+
+#shade.dispatch.plan .briefSetup{
+  grid-area:setup;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:clamp(6px,1vw,20px);margin:0;padding-top:clamp(6px,1.6vh,28px);border-top:1px solid var(--brief-line);
+}
+#shade.dispatch.plan #content .briefSetup .row{
+  display:flex;flex-direction:column;align-items:stretch;justify-content:center;
+  min-width:0;gap:1px;padding:.35em .8em;margin:0;border:1px solid var(--brief-line);
+  background:rgb(var(--cool)/.48);font-size:inherit;
+}
+#shade.dispatch.plan .briefSetup .row label{
+  flex:none;color:var(--brief-muted);font-size:max(12px,.8em);letter-spacing:.1em;
+}
+#shade.dispatch.plan #content .briefSetup .row select{
+  width:100%;max-width:none;min-width:0;height:auto;min-height:1.45em;
+  padding:0 20px 0 0;background-position:right center;text-align:left;text-align-last:left;
+  font-size:1.13em;letter-spacing:.02em;
+}
+@supports (appearance:base-select){
+  #shade.dispatch.plan #content :is(.briefSetup .row select,#wingOrder){
+    justify-content:space-between;align-items:center;background-image:none;padding-right:.35em;gap:.3em;
+  }
+}
+#shade.dispatch.plan #content .briefSetup button{
+  width:100%;min-width:0;min-height:48px;margin:0;gap:.45em;padding:.48em .8em;
+  font:600 1.1em/1.1 Cond,sans-serif;letter-spacing:.04em;text-transform:uppercase;
+  border-radius:0;clip-path:none;
+}
+#shade.dispatch.plan #content .briefSetup .missionKit{
+  justify-content:center;background:none;border-color:var(--brief-line);text-align:left;
+}
+#shade.dispatch.plan #content .briefSetup .bevel{
+  justify-content:space-between;font-weight:700;font-size:1.35em;background:var(--accent);color:var(--ink);
+}
+#shade.dispatch.plan .briefSetup .bevel::after{flex:none;margin:0 .18em 0 0}
+#shade.dispatch.plan #content .briefSetup :is(.missionKit,.row):is(:hover,:focus-within){
+  border-color:var(--accent);color:var(--accent);
+}
+#shade.dispatch.plan :is(button,select,summary):focus-visible{outline-offset:-2px}
+#shade.dispatch.plan #content .bevel:is(:focus-visible,[data-pad-focus]:focus){
+  outline:2px solid var(--ink)!important;outline-offset:-5px;
+}
+
+@media (max-aspect-ratio:9/10),(max-width:550px) and (min-height:481px){
+  #shade.dispatch.plan #content{
+    grid-template:"mark" auto "brief" minmax(0,1fr) "route" min(65vw,32vh) "setup" auto / minmax(0,1fr);
+    gap:clamp(6px,1.4vh,18px);
+  }
+}
+@media (max-width:740px) and (min-height:481px),(max-width:550px){
+  #shade.dispatch.plan .briefSetup{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:840px),(max-height:615px){
+  #shade.dispatch.plan .sortieBrief{font-size:15px}
+  #shade.dispatch.plan .briefCopy .eyebrow{margin-bottom:4px}
+  #shade.dispatch.plan #content .sortieBrief h3{font-size:clamp(28px,min(9vw,6vh),40px)}
+  #shade.dispatch.plan #content .briefCopy p{margin:.62em 0;line-height:1.36}
+  #shade.dispatch.plan .missionPlan{gap:.65em}
+  #shade.dispatch.plan .briefSetup{padding-top:0;border:0;gap:6px}
+  #shade.dispatch.plan #content .briefSetup .row{padding:4px 7px}
+  #shade.dispatch.plan #content .briefSetup .row select{font-size:16px}
+  #shade.dispatch.plan #content .briefSetup button{font-size:15px;padding:5px 7px;letter-spacing:.02em}
+  #shade.dispatch.plan #content .briefSetup .bevel{font-size:18px}
+}
+@media (max-width:700px) and (orientation:landscape),(max-width:365px){
+  #shade.dispatch.plan .missionPlan li{grid-template-columns:1fr;gap:.14em}
+  #shade.dispatch.plan #content .briefSetup .row select{font-size:14px;letter-spacing:0}
+  #shade.dispatch.plan #content .briefSetup button{font-size:14px;gap:4px}
+  #shade.dispatch.plan #content .briefSetup .bevel{font-size:16px}
+}

@@ -35,7 +35,7 @@ for(let i=-7;i<=7;i++){
   shapes.station.push([2*i-2,12.45,-2*w,2*i+2,14.15,2*w]);
 }
 const air=new Set(['jet','fighter','bomber','heli','drone']);
-const p=new Vector3(),q=new Vector3(),angles=new Euler(),inverse=new Quaternion();
+const p=new Vector3(),q=new Vector3(),angles=new Euler(),inverse=new Quaternion(),remoteRot=new Quaternion();
 const history=new Map(),pool=[],start={pos:new Vector3(),rot:new Quaternion()};
 let active=null;
 function each(m,visit){
@@ -43,35 +43,49 @@ function each(m,visit){
     if(a.hidden||!a.pos||!Object.hasOwn(shapes,a.kind))continue;
     const kind=a.kind==='fighter'&&/^kite\b/i.test(a.label)?'jet':
       a.kind==='beacon'&&/buoy/i.test(a.label)?'buoy':a.kind;
-    visit(a,kind,a.pos,inverse.setFromEuler(angles.set(a.pitch||0,-(a.hdg||0),-(a.bank||0),'YXZ')).invert());
+    visit(a,kind,a.pos,angles.set(a.pitch||0,-(a.hdg||0),-(a.bank||0),'YXZ'));
   }
   if(m?.playerId!=null)for(const a of m.networkFrame?.actors||[]){
     if(!a.alive||a.id===m.playerId)continue;
-    visit(a.id,'jet',remote.fromArray(a.pos),inverse.fromArray(a.rot).normalize().invert(),a.life);
+    visit(a.id,'jet',remote.fromArray(a.pos),remoteRot.fromArray(a.rot),a.life);
   }
 }
 const remote=new Vector3();
-function localHit(kind,a,b,r,from,to,oldRot,newRot){
-  // Reject distant actors before rotating probe coordinates.
+// Most actors are far away. Keep their unconverted poses until the
+// relative path enters range, including crossings between samples.
+function distant(kind,a,b,r,from,to){
   const size=(kind==='pier'?62:kind==='station'||kind==='ferry'?33:kind==='bomber'?29:16)+r;
-  if(Math.abs(a.x-from.x)>size&&Math.abs(b.x-to.x)>size&&(a.x-from.x)*(b.x-to.x)>0||
-     Math.abs(a.z-from.z)>size&&Math.abs(b.z-to.z)>size&&(a.z-from.z)*(b.z-to.z)>0)return Infinity;
+  const x=a.x-from.x,u=b.x-to.x;
+  if(x>size&&u>size||x< -size&&u< -size)return true;
+  const z=a.z-from.z,v=b.z-to.z;
+  return z>size&&v>size||z< -size&&v< -size;
+}
+function invertPose(pose){
+  return pose.isEuler?inverse.setFromEuler(pose).invert():inverse.copy(pose).normalize().invert();
+}
+function localHit(kind,a,b,r,from,to,oldRot,newRot){
   p.subVectors(a,from).applyQuaternion(oldRot);
   q.subVectors(b,to).applyQuaternion(newRot);
   let t=Infinity;
-  for(const box of shapes[kind])t=Math.min(t,boxHit(p,q,r,...box));
+  for(const box of shapes[kind]){
+    t=Math.min(t,boxHit(p,q,r,box[0],box[1],box[2],box[3],box[4],box[5]));
+    if(t===0)break;
+  }
   return t;
 }
 export function cameraActors(m){active=m}
 registerSolids('mission object',(a,b,r,jet)=>{
   if(jet||!active)return Infinity;
   let hit=Infinity;
-  each(active,(_,kind,pos,rot)=>{
+  each(active,(_,kind,pos,pose)=>{
+    if(hit===0||distant(kind,a,b,r,pos,pos))return;
+    const rot=invertPose(pose);
     hit=Math.min(hit,localHit(kind,a,b,r,pos,pos,rot,rot));
   });
   // The drone already has its own glancing-strike and kill logic.
   if(active.sandbox&&active.foes){
     for(const enemy of active.foes){
+      if(distant('drone',a,b,r,enemy.pos,enemy.pos))continue;
       inverse.copy(enemy.rot||active.rotation).invert();
       hit=Math.min(hit,localHit('drone',a,b,r,enemy.pos,enemy.pos,inverse,inverse));
     }
@@ -79,7 +93,7 @@ registerSolids('mission object',(a,b,r,jet)=>{
   }
   const drone=active.sandbox?active.foe?.pos:
     (active.id===3||active.id===5)&&!active.blast&&!active.hit?active.target:null;
-  if(drone&&active.rotation){
+  if(drone&&active.rotation&&!distant('drone',a,b,r,drone,drone)){
     inverse.copy(active.rotation).invert();
     hit=Math.min(hit,localHit('drone',a,b,r,drone,drone,inverse,inverse));
   }
@@ -92,22 +106,27 @@ registerSolids('mission object',(a,b,r,jet)=>{
 export function recordActors(f,m){
   history.clear();
   start.pos.copy(f.pos);start.rot.copy(f.rot);start.aoa=f.aoa;start.gear=f.gear;
-  each(m,(key,kind,pos,rot,life)=>{
-    const old=pool[history.size]??={pos:new Vector3(),rot:new Quaternion()};
-    old.pos.copy(pos);old.rot.copy(rot);old.life=life;
+  each(m,(key,kind,pos,pose,life)=>{
+    const old=pool[history.size]??={pos:new Vector3(),angles:new Euler(),rot:new Quaternion(),inverse:new Quaternion()};
+    old.pos.copy(pos);old.pose=(pose.isEuler?old.angles:old.rot).copy(pose);old.life=life;
     history.set(key,old);
   });
 }
 export function actorContact(f,m){
   if(!history.size||f.crashed||f.failure)return;
   const candidates=[];
-  each(m,(key,kind,pos,rot,life)=>{
+  each(m,(key,kind,pos,pose,life)=>{
     const old=history.get(key);
     if(!old||life!==old.life||old.pos.distanceToSquared(pos)>100**2)return;
-    if(localHit(kind,start.pos,f.pos,9,old.pos,pos,old.rot,rot)>1)return;
+    if(distant(kind,start.pos,f.pos,9,old.pos,pos))return;
+    old.inverse.copy(invertPose(old.pose));
+    const rot=invertPose(pose);
+    const broad=localHit(kind,start.pos,f.pos,9,old.pos,pos,old.inverse,rot);
+    if(broad>1)return;
     const end=pos.clone(),turn=rot.clone();
     candidates.push({name:air.has(kind)?'passing aircraft':kind,surface:air.has(kind)?'air':'rock',
-      query:(a,b,r)=>localHit(kind,a,b,r,old.pos,end,old.rot,turn)});
+      query:(a,b,r,jet,collect)=>collect?broad:distant(kind,a,b,r,old.pos,end)?Infinity:
+        localHit(kind,a,b,r,old.pos,end,old.inverse,turn)});
   });
   if(!candidates.length)return;
   beginSweep(start);

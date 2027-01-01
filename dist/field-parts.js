@@ -21,7 +21,8 @@ export function fieldParts(origin){
       extent.min.y=Math.min(0,extent.min.y);
     }
     bounds.union(extent);
-    const item={region:extent.clone(),shape,mesh,i,pose:mesh?null:m.clone(),round:g.type==='CylinderGeometry',sphere:g.type==='SphereGeometry',seen:0};
+    const item={region:extent.clone(),shape,mesh,i,inverse:mesh?null:m.clone().invert(),
+      round:g.type==='CylinderGeometry',sphere:g.type==='SphereGeometry',seen:0};
     for(let x=cell(extent.min.x);x<=cell(extent.max.x);x++)
       for(let z=cell(extent.min.z);z<=cell(extent.max.z);z++){
         const key=x*4096+z;
@@ -37,7 +38,8 @@ export function fieldParts(origin){
     lo.copy(a).min(b).addScalar(-r).max(min);
     hi.copy(a).max(b).addScalar(r).min(max);
     let best=Infinity;
-    for(let x=cell(lo.x);x<=cell(hi.x);x++)for(let z=cell(lo.z);z<=cell(hi.z);z++){
+    const endX=cell(hi.x),endZ=cell(hi.z),startZ=cell(lo.z);
+    for(let x=cell(lo.x);x<=endX;x++)for(let z=startZ;z<=endZ;z++){
       const list=grid.get(x*4096+z);
       if(!list)continue;
       for(const item of list){
@@ -45,13 +47,25 @@ export function fieldParts(origin){
         item.seen=query;
         const {min:l,max:h}=item.region;
         if(hi.x<l.x||hi.y<l.y||hi.z<l.z||lo.x>h.x||lo.y>h.y||lo.z>h.z)continue;
-        if(item.mesh)item.mesh.getMatrixAt(item.i,matrix);
-        else matrix.copy(item.pose);
-        matrix.invert();
-        u.copy(a).applyMatrix4(matrix);v.copy(b).applyMatrix4(matrix);
-        const e=matrix.elements;
-        const rx=r*Math.hypot(e[0],e[4],e[8]),ry=r*Math.hypot(e[1],e[5],e[9]),rz=r*Math.hypot(e[2],e[6],e[10]);
         const {min:p,max:q}=item.shape;
+        let inverse=item.inverse;
+        if(item.mesh){
+          item.mesh.getMatrixAt(item.i,matrix);
+          const e=matrix.elements;
+          // Most intact hangar panels are aligned with the field. Clip in
+          // field space until a collapse introduces rotation or shear.
+          if(!item.round&&!item.sphere&&e[0]>0&&e[5]>0&&e[10]>0&&
+             !(e[1]||e[2]||e[4]||e[6]||e[8]||e[9])){
+            best=Math.min(best,boxHit(a,b,r,e[12]+p.x*e[0],e[13]+p.y*e[5],e[14]+p.z*e[10],
+              e[12]+q.x*e[0],e[13]+q.y*e[5],e[14]+q.z*e[10]));
+            if(best===0)return 0;
+            continue;
+          }
+          inverse=matrix.invert();
+        }
+        u.copy(a).applyMatrix4(inverse);v.copy(b).applyMatrix4(inverse);
+        const e=inverse.elements;
+        const rx=r&&r*Math.hypot(e[0],e[4],e[8]),ry=r&&r*Math.hypot(e[1],e[5],e[9]),rz=r&&r*Math.hypot(e[2],e[6],e[10]);
         let t=boxHit(u,v,0,p.x-rx,p.y-ry,p.z-rz,q.x+rx,q.y+ry,q.z+rz);
         if(t>=best)continue;
         // Solve entry into the radome or a cylindrical wall after
@@ -67,6 +81,7 @@ export function fieldParts(origin){
             t=entry;
           }
         }
+        if(t===0)return 0;
         best=Math.min(best,t);
       }
     }

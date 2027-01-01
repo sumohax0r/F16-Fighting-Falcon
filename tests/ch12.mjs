@@ -84,13 +84,42 @@ test('the last inbound round can still destroy the jet after both receipts',()=>
   f.time+=4;step(4);
   assert.ok(m.incoming);
   assert.equal(s.copy,.99);
+  assert.match(m.text,/Bank and pull · Progress saved/);
+  assert.doesNotMatch(m.text,/Ease bank/);
   f.bank=0;
   f.time+=1;step(1);
   assert.equal(m.ratio,1);
   assert.ok(!m.done&&m.incoming);
   assert.match(s.status,/West Ice ✓ · East Ice ✓/);
+  assert.match(m.text,/Both copies safe · Bank and pull/);
   f.time+=m.incoming.duration;step(7);
   assert.ok(f.failure&&!m.done&&!s.clean);
+  assert.match(f.failure,/Keep evading after 100%/);
+});
+
+test('both links show the remaining orbit time and credit only the accelerated part of East Ice',()=>{
+  for(const cleared of [false,true]){
+    const messages=[];
+    const {f,m,s,step}=start(cleared,noop,line=>messages.push(line));
+    for(const site of s.batteries)site.active=false;
+    const seconds=cleared?58:75;
+    f.pos.copy(m.target).setY(4400);
+    m.action=true;step(10);
+    assert.match(m.text,new RegExp((seconds-10)+' s left'));
+    assert.equal(messages.some(message=>message.includes('17 s saved')),cleared);
+    step(seconds);
+    assert.equal(m.aim,0);
+    f.pos.copy(m.target).setY(4400);
+    m.action=true;
+    f.heading=90*RAD;
+    step(seconds*.75);
+    step(1);
+    assert.match(m.text,/5×/);
+    step(seconds);
+    assert.ok(m.done&&s.clean);
+    assert.match(s.reward,new RegExp('saved '+Math.round(seconds*.2)+' s'));
+    assert.match(s.reward,/30 extra seconds/);
+  }
 });
 
 test('fly both broadcasts from spawn over the shipped Glacier Pass terrain',t=>{
@@ -161,5 +190,7 @@ test('each receiver needs Send, interruptions preserve data and Cut the Wire red
     f.damage=.35;
     m.action=true;step(75);
     assert.ok(m.done&&!s.clean);
+    assert.match(s.reward,/Break away on launch/);
+    assert.doesNotMatch(s.reward,/eastbound run saved/);
   }
 });

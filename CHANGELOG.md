@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.1.9 · Alpha
+
+- Fly with a new mobile stick and throttle slider. Hold A/B for afterburner, switch weapons from the bottom bar and find Eject in the flight menu.
+- Explore redesigned menus, mission briefings and debriefs. Take on 14 optional Wing Tour objectives across seven standalone sorties.
+- Story briefings now reflect earlier choices, with more ways to recover when a mission goes wrong.
+- See finer aircraft, airfield and coastal detail, with continuous cockpit rain and less memory used by terrain on mobile.
+
 ## 0.1.8 · Alpha
 
 - Fixed a thin bright ring that appeared around the horizon at high altitude.

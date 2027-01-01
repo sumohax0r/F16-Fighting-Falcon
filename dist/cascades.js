@@ -23,11 +23,14 @@ function exposure(ground,x,y,z){
 // The same path samples drive both the mesh and the wet zone. Keep the
 // dense falling sheet local, but let finer drops spread across the pool.
 const falls=[];
+const bandHeight=16;
 let wind=0;
 export function waterfallSpray(p){
-  for(const {base,v,side,span,pool,path} of falls){
+  for(const {base,v,side,span,pool,ceiling,bands} of falls){
     const h=p.y-pool,dx=p.x-base.x,dz=p.z-base.z;
-    if(h<0||h>path[0].y-pool+38||dx*dx+dz*dz>580*580)continue;
+    if(h<0||h>ceiling||dx*dx+dz*dz>580*580)continue;
+    const rows=bands[Math.floor(h/bandHeight)];
+    if(!rows)continue;
     const d=side*(dx*v.z-dz*v.x),k=dx*v.x+dz*v.z;
     if(Math.abs(k)>155)continue;
     // Valley flow runs away from the divide. A crosswind in the same
@@ -36,7 +39,7 @@ export function waterfallSpray(p){
     const reach=181+span-wind*side*(v.z-.29*v.x);
     const loft=clamp((179-h)/169);
     let wet=0;
-    for(const q of path){
+    for(const q of rows){
       const dy=p.y-q.y-4;
       if(Math.abs(dy)>48)continue;
       const gap=q.d-d;
@@ -79,7 +82,8 @@ function cascade(station,side,span,ground){
     const k=span*(.23*sin(d*.054+seed)+.12*cos(d*.093)+.071*sin(d*.164+seed));
     const [x,z]=point(d,k),y=ground(x,z),prev=path.at(-1);
     const slope=max(0,(height(d+6)-height(d-6))/12);
-    const turn=atan((height(d+15)-height(d))/15)-atan((height(d)-height(d-15))/15);
+    const center=height(d);
+    const turn=atan((height(d+15)-center)/15)-atan((center-height(d-15))/15);
     const impact=clamp(turn*2.6+.55*clamp((34-y+pool)/30));
     if(prev){
       const ds=hypot(step,y-prev.y,k-prev.k);
@@ -87,6 +91,20 @@ function cascade(station,side,span,ground){
       length+=ds;elapsed+=2*ds/(speed+next);speed=next;
     }
     path.push({d,k,y,slope,impact,s:length,t:elapsed,sky:exposure(ground,x,y,z)});
+  }
+  // A ledge can reverse the height order. Cache every sample whose
+  // vertical plume overlaps a band and retain the exact test at its edges.
+  const ceiling=path[0].y-pool+38,bands=[];
+  for(const q of path){
+    const h=q.y+4-pool;
+    const end=Math.floor(min(h+48,ceiling)/bandHeight);
+    for(let b=max(0,Math.floor((h-48)/bandHeight));b<=end;b++)(bands[b]??=[]).push(q);
+    const a=q.s/length;
+    q.radius=span*(.84+.62*a+.61*q.impact+.14*sin(q.s*.092+seed)+.19*cos(q.s*.043));
+    // Cache the deflection of each shelf. Shorter ledges interrupt
+    // the long meander and split the veil at different heights.
+    const s=q.s+seed;
+    q.shelf=.61*sin(s*.043+.9)+.46*cos(s*.061)+.23*sin(s*.157+q.d*.31);
   }
 
   // A rock-hugging wet bed and a second veil thrown out over the ledges.
@@ -101,16 +119,14 @@ function cascade(station,side,span,ground){
     }
   }
   for(let layer=0;layer<2;layer++)grid(n,layer?8:14,(i,u)=>{
-    const {d,k,slope,s,t,impact}=path[i],a=s/length;
-    const radius=span*(.84+.62*a+.61*impact+.14*sin(s*.092+seed)+.19*cos(s*.043));
+    const {d,k,slope,s,t,impact,radius,shelf}=path[i],a=s/length;
     const offset=(2*u-1)*radius;
-    const [x,z]=point(d,k+offset);
-    const y=ground(x,z);
+    const y=u===.5?path[i].y:ground(...point(d,k+offset));
     const jump=layer*clamp(slope*1.4)*clamp(a*12)*(.78+.31*cos(s*.09+offset*.36))*(1.4+impact*2.7);
     const [px,pz]=point(d-jump,k+offset);
     pos.push(px,y+.24+slope*.44+jump*.48,pz);
     flow.push(layer?.001+.998*u:u,a,t);
-    bed.push(s+seed,offset,impact,layer);
+    bed.push(s+seed,shelf,impact,layer);
     light.push(...path[i].sky);
   });
 
@@ -166,7 +182,7 @@ function cascade(station,side,span,ground){
   // Keep the mist sequence intact. Each emitter also sheds a small clump
   // of white water and an outrunning spray of drops. Encode the kind in
   // the integer part of opacity so they share the mist draw and lighting.
-  const sources=plume.length;
+  const sources=plume.length,mistCount=faces.length;
   for(let i=0;i<sources;i+=16){
     const j=i/4*3,sky=daylight.slice(i,i+4);
     const dx=verts[j]-base.x,dz=verts[j+2]-base.z;
@@ -196,7 +212,20 @@ function cascade(station,side,span,ground){
   const spray=geometry(faces,{position:[verts,3],arc:[arc,4],plume:[plume,4],uv:[uv,2]});
   spray.setAttribute('skyline',new T.Uint8BufferAttribute(daylight,4,true));
   spray.computeBoundingSphere();spray.boundingSphere.radius+=span*4;
-  return {sheet,spray,zone:{base,v,side,span,pool,path}};
+  return {sheet,spray,mistCount,zone:{base,v,side,span,pool,ceiling,bands}};
+}
+
+// Match the shader's view-space fades for each camera. Beyond the bead
+// fade only submit the mist prefix. Bounds include the particle motion.
+function limitRange(mesh,far,mistCount){
+  const g=mesh.geometry;
+  if(!g.boundingSphere)g.computeBoundingSphere();
+  const {center,radius}=g.boundingSphere;
+  mesh.onBeforeRender=(_renderer,_scene,camera)=>{
+    const m=camera.matrixWorldInverse.elements;
+    const near=-(m[2]*center.x+m[6]*center.y+m[10]*center.z+m[14])-radius;
+    g.setDrawRange(0,near>=far?0:mistCount&&near>=780?mistCount:g.index.count);
+  };
 }
 
 const lighting=`
@@ -260,18 +289,21 @@ export function cascades(scene,ground,noiseTex){
         vec2 pixel=fwidth(p);
         float fine=1.-smoothstep(.003,.013,max(pixel.x,pixel.y));
         float lace=fine*foamRim(ripples.a+.23*(bubbles.g-.5));
+        // Return currents trap short, broken chains of bubbles outside
+        // the main boil. Use the coarser cells once the lace disappears.
+        float backwash=smoothstep(.07,.24,dot(curl,curl)*4.)*foamRim(bubbles.a);
         // A scalloped line of froth collects against wet stones. Keep
         // the dry cutoff tied to the river datum even as the wash moves.
         float wet=smoothstep(.13,.86,bank.z);
         float wash=(1.-wet)*smoothstep(.07,.56,bank.z);
         float cap=.32*eddy.g+.49*bubbles.a+.41*ripples.b+.19*bubbles.r;
-        float white=smoothstep(.47,.91,cap-.31*r+.13+.14*lip+.18*lace+.36*wash);
+        float white=smoothstep(.47,.91,cap-.31*r+.13+.14*lip+.18*lace+.36*wash+.21*backwash);
         float edge=smoothstep(-.35,.07,p.x)*(1.-smoothstep(.41,1.13,jump));
         float skirt=(1.-smoothstep(.77,.995,abs(v.x*2.-1.)))*(1.-smoothstep(1.17,1.51,p.x));
         vec3 tint=mix(vec3(.039,.27,.31)*foamLight(1.33),foamLight(.96+.34*ripples.g+.18*lace),white);
         // Short wave groups spread past the aerated centre, bending with
         // the same current as the foam. Fade before individual crests alias.
-        float wave=jump*5.2-time*.86;
+        float wave=jump*5.2-time*.86+.32*(bubbles.b-.5);
         float crest=1.-smoothstep(.018,.14,abs(fract(wave)-.5));
         crest*=smoothstep(.42,.7,r)*(1.-smoothstep(.09,.45,fwidth(wave)))*wet;
         tint=mix(tint,foamLight(1.24),crest*(.28+.44*ripples.r));
@@ -284,16 +316,19 @@ export function cascades(scene,ground,noiseTex){
         // eddies advect with the falling water, shearing in free air.
         vec4 rock=texture(noise,vec3(x*.56,s*.009,.34+layer*.16));
         vec4 boil=texture(noise,vec3(x*.79,travel*.28,s*.003+layer*.29));
-        float bend=x+.38*(rock.g-.5)+.24*(boil.r-.5)+.058*sin(s*.124+4.*rock.r);
+        float bend=x+.38*(rock.g-.5)+.24*(boil.r-.5)+.061*bank.y;
         vec3 q=vec3(bend*1.72,travel*.46,s*.002+time*.029);
         vec4 plume=texture(noise,q+.16*(boil.gba-.5));
         float dx=bend+.11*(plume.g-.5);
-        vec4 fleck=texture(noise,vec3(dx*5.7,travel*.87,boil.b*.3+time*.032));
-        vec4 veins=texture(noise,vec3(dx*3.75+.16*fleck.b,s*.011+travel*.49+rock.r*.18,time*.026));
         // Narrow strands dissolve into broader plumes rather than
         // turning into sparkling pixels at oblique or distant views.
         float pixel=fwidth(dx);
         float detail=1.-smoothstep(.027,.21,pixel);
+        vec4 fleck=vec4(.5),veins=vec4(.5);
+        if(detail>0.){
+          fleck=textureLod(noise,vec3(dx*5.7,travel*.87,boil.b*.3+time*.032),0.);
+          veins=textureLod(noise,vec3(dx*3.75+.16*fleck.b,s*.011+travel*.49+rock.r*.18,time*.026),0.);
+        }
         float wisps=detail*(.58*(veins.g-.5)+.51*(fleck.r-.5)+.41*(fleck.b-.5));
         float froth=.52*plume.g+.34*plume.b+.48*boil.g+.23*rock.r+wisps;
         // Stretch the same bubbles into rivulets at speed. Let them
@@ -305,16 +340,19 @@ export function cascades(scene,ground,noiseTex){
         // each ledge, carrying foam with it instead of sliding up the wall.
         float line=detail*(1.-smoothstep(.015,.13,abs(veins.b-.44+.25*(plume.r-.5))));
         float foam=smoothstep(.5,1.08,froth+.14*impact+.08*line+.21*rib);
-        float obstacle=.61*sin(s*.043+1.8*rock.r)+.46*cos(s*.061)+.9*(rock.b-.5);
+        float obstacle=bank.y+.9*(rock.b-.5)+.42*(rock.r-.5);
         float split=smoothstep(.19,1.12,abs(obstacle));
         float grit=.52*(rock.r-.5)-.44*(boil.g-.5)-.44*(plume.r-.5);
         float core=abs(dx-.16*obstacle);
         float lace=abs(dx+.49*obstacle+.08*(boil.b-.5));
         float fringeJet=split*(1.-smoothstep(.01,.20,lace+grit*.42));
         float coverage=max(.73*fringeJet,1.-smoothstep(.015,.66+.16*impact-.17*split,core+grit));
+        // Stretched gaps open in the suspended veil between ledges.
+        // Keep the wet bed visible through them and rejoin at impacts.
+        float gap=detail*(1.-impact)*smoothstep(.54,.83,veins.a+.24*(plume.r-.5));
         float fringe=1.-smoothstep(.69,1.,abs(x));
         float broken=smoothstep(.34,.91,froth+.34*impact);
-        float air=coverage*(.08+.61*broken+.11*line);
+        float air=coverage*(.08+.61*broken+.11*line)*(1.-.62*gap);
         float stain=.25*(1.-smoothstep(.33,.94,core+grit+.15*(rock.b-.5)));
         float wet=coverage*(.26+.51*foam)+stain;
         float alpha=mix(wet,air,layer)*fringe*smoothstep(0.,.064,a)*(1.-smoothstep(.945,1.,a));
@@ -408,11 +446,13 @@ export function cascades(scene,ground,noiseTex){
   });
   falls.length=0;
   for(const site of sites){
-    const {sheet,spray,zone}=cascade(...site,ground);
+    const {sheet,spray,mistCount,zone}=cascade(...site,ground);
     falls.push(zone);
     const water=new T.Mesh(sheet,mat),mist=new T.Mesh(spray,air);
     water.name='Glacier spillway';water.renderOrder=2;
     mist.name='Waterfall spray';mist.renderOrder=3;
+    limitRange(water,4400);
+    limitRange(mist,3040,mistCount);
     scene.add(water,mist);
   }
   return (t,w)=>{

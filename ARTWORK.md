@@ -71,6 +71,7 @@ Story Mode uses the flight renderer. The shot list in [story-shots.js](tools/sto
 - Run `node tools/story-frames.mjs --proof alder-night summit-night solana-night` to capture matching night approaches. Omit the suffix for day and use `-low` or `-wide` to review street alignment, neighbourhoods, shorelines and the transitions to forest. The proof folder stays outside the shipped game.
 - Run `node tools/story-frames.mjs --review convoy launcher buoy cutter tug station gate rescue airlift kite interceptor` to inspect the model finishes. Also check the actual story shots and a distance transition. Check for missing wheels, glass, contact shadows, hulls, wakes and aircraft markings. Both review modes accept a chapter number such as `10` and `10-end`.
 - Run `node tools/story-frames.mjs` for all 32 campaign shots, or add just the shot names that changed. Production captures use the flight camera at 3840 × 2160 before reduction to 2560 × 1440. Check the frames in the story menu and after-flight archive. Use `node tools/story-frames.mjs --check` to validate dimensions and WebP containers.
+- Run `node tools/story-frames.mjs --sorties` to capture all seven independent mission previews, or append a shot name such as `sortie-21`. Run it with `--sorties --check` to verify the exported frames. The menu requests only the selected mission image.
 - To regenerate the offline campaign brief, use `node tools/story-reader.mjs "The Ninth Channel.html"` with your preferred output path. The standalone reader does not ship in the game.
 
 ## Glacier Pass and Port Alder

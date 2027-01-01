@@ -23,7 +23,7 @@ function handset(t,api={},bindings){
       map.set(id,Object.assign(new EventTarget(),{
         classList:{add:s=>cls.add(s),remove:s=>cls.delete(s),contains:s=>cls.has(s),
           toggle:(s,v)=>v?cls.add(s):cls.delete(s)},
-        firstElementChild:{style:{}},lastElementChild:{},
+        firstElementChild:{style:{setProperty(k,v){this[k]=v}}},lastElementChild:{},
         getAttribute(k){return this[k]},setAttribute(k,v){this[k]=v},
         setPointerCapture:noop
       }));
@@ -52,6 +52,49 @@ function handset(t,api={},bindings){
   const finger=(pointerId,clientX,clientY)=>({pointerType:'touch',pointerId,currentTarget:stick,clientX,clientY,preventDefault:noop});
   return {get,input,gear,throttle,brake,stick,finger,reads:()=>reads};
 }
+
+test('throttle drag is independent of stick contact and releases on interruption',t=>{
+  let value=.6;
+  const {get,input,stick,finger}=handset(t,{throttle:d=>value+=d});
+  const rail=get('thrustRail');
+  rail.getBoundingClientRect=()=>({height:130,bottom:321});
+  input.sync({lever:value,gear:0,burner:0});
+  assert.equal(rail['aria-valuenow'],'60');
+  stick.onpointerdown(finger(1,130,260));
+  stick.onpointermove(finger(1,170,260));
+  rail.onpointerdown(finger(2,700,225));
+  assert.equal(value,.75);
+  assert.equal(rail.firstElementChild.style['--lever'],'75%');
+  assert.ok(input.poll().roll>0);
+  rail.onpointermove(finger(1,700,300));
+  assert.equal(value,.75);
+  rail.onpointermove(finger(2,700,180));
+  assert.equal(value,1);
+  rail.onpointercancel(finger(2,700,210));
+  rail.onpointermove(finger(2,700,300));
+  assert.equal(value,1);
+  rail.onpointerdown(finger(3,700,316));
+  assert.equal(value,0);
+  window.dispatchEvent(new Event('blur'));
+  assert.ok(!rail.classList.contains('engaged'));
+  assert.equal(input.poll().roll,0);
+});
+
+test('a stale throttle gesture cannot launch a serviced aircraft',t=>{
+  const {get,input,finger}=handset(t,{throttle:noop});
+  const rail=get('thrustRail');
+  rail.getBoundingClientRect=()=>({height:130,bottom:321});
+  rail.onpointerdown(finger(3,700,200));
+  input.sync({lever:0,gear:1,burner:0,deckParked:true});
+  rail.onpointermove(finger(3,700,200));
+  assert.equal(input.poll().throttle,0);
+  rail.onpointerdown(finger(4,700,250));
+  assert.equal(input.poll().deckBlocked,true);
+  rail.onpointermove(finger(4,700,201));
+  assert.equal(input.poll().throttle,1);
+  rail.onlostpointercapture(finger(4,700,201));
+  assert.equal(input.poll().throttle,0);
+});
 
 test('flight shortcuts support digits and letters while reserving safety and chat keys',t=>{
   const bindings=flightBindings({Q:'1',C:'V',N:'T',J:'E'});

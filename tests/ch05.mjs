@@ -37,7 +37,7 @@ before(async()=>{
 
 function fly({evade=true,skip='',idle=false,cut=false}={}){
   const {f,m,s}=spawn(),beats=new Set(),codes=new Set();
-  const events=[];
+  const events=[],messages=[];
   let input,photoAt,overshoots=0,abeam=false,launches=0;
   for(let i=0;i<60*540&&!m.done&&!f.failure&&!f.crashed;i++){
     if(!idle&&i%6===0)input=pilot(f,m,evade,cut);
@@ -47,7 +47,7 @@ function fly({evade=true,skip='',idle=false,cut=false}={}){
       codes.add(m.code);
     }
     f.step(1/120,input);f.step(1/120,input);
-    chapter.tick(f,m,1/60,name=>events.push(name),quiet,ground,s);
+    chapter.tick(f,m,1/60,name=>events.push(name),text=>messages.push(text),ground,s);
     if(m.lead){
       assert.equal(m.path[m.index],s.runner.pos);
       assert.equal(m.path[m.index+1],m.lead);
@@ -77,17 +77,19 @@ function fly({evade=true,skip='',idle=false,cut=false}={}){
       if(a.kind==='fighter'&&!a.hidden)assert.ok(a.pos.y>ground(a.pos.x,a.pos.z),a.label);
     }
   }
-  return {f,m,s,beats:[...beats],codes:[...codes],events,photoAt,overshoots};
+  return {f,m,s,beats:[...beats],codes:[...codes],events,messages,photoAt,overshoots};
 }
 
 test('Friendly Colors · join, evade, defend and photograph using flight controls',()=>{
-  const {f,m,s,beats,codes,events}=fly();
+  const {f,m,s,beats,codes,events,messages}=fly();
   assert.ok(m.done,f.failure||m.text);
   assert.deepEqual(beats,[2]);
   assert.equal(events.filter(e=>e==='select').length,3);
   assert.ok(events.indexOf('alert')>=0&&events.indexOf('alert')<events.indexOf('locked'));
   assert.deepEqual(codes,['V-41','PA-4??','PA-417']);
   assert.equal(s.clean,true);
+  assert.ok(messages.some(text=>text.includes('V-41 intact')));
+  assert.match(s.reward,/V-41.*Chapter 7/);
   assert.equal(s.battle.kills,1);
   assert.equal(s.battle.wingKills,1);
   assert.ok(s.battle.launches>0);
@@ -126,11 +128,38 @@ test('Friendly Colors · distinguish a missed approach from incomplete Read trac
 });
 
 test('Friendly Colors · a missed reference and missile damage still permit recovery',()=>{
-  const {f,m,s,codes}=fly({skip:'Scan',evade:false});
+  const {f,m,s,codes,messages}=fly({skip:'Scan',evade:false});
   assert.ok(m.done,f.failure||m.text);
   assert.deepEqual(codes,['PA-4??','PA-417']);
   assert.ok(s.battle.hits&&f.damage);
   assert.equal(s.clean,false);
+  assert.ok(messages.some(text=>text.includes('Scan missed')));
+  assert.match(s.reward,/PA-417.*Scan.*Falcon hit/);
+});
+
+test('Friendly Colors · losing the live reading retains the photograph and allows another try',()=>{
+  const {f,m,s}=spawn();
+  s.phase='pursuit';s.photo=true;s.route=m.path;
+  s.runner={pos:position(20000,2130,34000),hdg:Math.PI/2,label:'Runner'};
+  function follow(frames,aligned){
+    for(let i=0;i<frames;i++){
+      const {hdg,pos}=s.runner;
+      f.forward.set(Math.sin(hdg),0,-Math.cos(hdg));
+      f.pos.copy(pos).addScaledVector(f.forward,-1000);
+      if(!aligned)f.forward.negate();
+      chapter.tick(f,m,1/60,quiet,quiet,ground,s);
+    }
+  }
+  follow(190,true);
+  assert.equal(m.code,'PA-41?');
+  assert.equal(m.ready,false);
+  follow(30,false);
+  assert.match(m.text,/Center tail/);
+  assert.equal(m.code,'PA-4??');
+  assert.ok(m.aim>0&&m.aim<.5);
+  follow(200,true);
+  assert.equal(m.code,'PA-417');
+  assert.ok(m.ready&&!m.done);
 });
 
 test('Friendly Colors · a partial plate is lost at the boundary',()=>{

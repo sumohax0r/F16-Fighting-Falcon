@@ -8,10 +8,16 @@ const ring=new T.TorusGeometry(1,.028,6,24);
 const hoop=new T.TorusGeometry(.43,.023,5,14,Math.PI);
 const lathe=(profile,n=24)=>new T.LatheGeometry(profile.map(p=>new T.Vector2(...p)),n);
 const roof=lathe([[.19,.03],[.86,.03],[.89,.06],[.88,.12],[.31,.26],[.19,.26]]);
+// Follow the hood's 15-degree facets, just clear of the metal. Leave
+// vermilion margins at the crown, outside lip and folded seams.
+const roofStripe=new T.LatheGeometry([
+  new T.Vector2(.836,.137),new T.Vector2(.36,.254)
+],2,-Math.PI/12,Math.PI/6);
 const lens=lathe([[.59,0],[.65,.058],[.65,.09],[.59,.105]]);
 const cap=lathe([[.001,0],[.1,0],[.1,.02],[.079,.055],[.038,.072],[.001,.075]],12);
 const tilt=new T.Quaternion().setFromAxisAngle(new T.Vector3(1,0,0),halfPi);
 const flat=tilt.clone().invert(),plate=new T.PlaneGeometry();
+const treadStripe=new T.PlaneGeometry().applyMatrix4(new T.Matrix4().makeShear(0,0,1,0,0,0));
 const gateAngle=Math.PI/8;
 // Cut the ladder well through all three deck courses. The inner cylinder
 // overlaps the sector, leaving a curved sill under the lantern base.
@@ -333,6 +339,7 @@ export function beacon(){
   part(cap,red,0,15.258,0,1.357,.899,1.357,undefined,true);
   // Bake contact shading and variations in the painted finish into the batch.
   const result=finish(),{position,color,normal:surface}=result.children[0].geometry.attributes;
+  shadeLamps(result.children[1].geometry.attributes);
   for(let i=0;i<position.count;i++){
     const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
     let exposure=.93+.07*surface.getY(i);
@@ -354,6 +361,24 @@ export function beacon(){
   return result;
 }
 
+function shadeLamps({position,color}){
+  // The unlit glass shares one draw. Give each Fresnel ridge a pale
+  // crest and amber valley, with a shadow behind each cage upright.
+  for(let i=0;i<position.count;i++){
+    const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
+    if(y>12&&y<13){
+      const rim=T.MathUtils.smoothstep(Math.hypot(x,z),.59,.65);
+      const clear=.84-.16*Math.cos(8*Math.atan2(x,z));
+      const peak=rim*clear;
+      color.setXYZ(i,.95+.05*peak,.39+color.getY(i)*.82*peak,.051+.45*peak*peak);
+    }else if(y>15){
+      // The obstruction light brightens towards the centre of the dome.
+      const core=T.MathUtils.smoothstep(y,15.11,15.33);
+      color.setXYZ(i,.8+.2*core,.018+.21*core*core,.009+.052*core*core);
+    }
+  }
+}
+
 function instruments({part,box,drum,bar},polar){
   // Radial grate, lens cage, drip lip and the folded joints in the
   // lantern roof. The same open sector as the platform admits the ladder.
@@ -366,6 +391,7 @@ function instruments({part,box,drum,bar},polar){
   }
   for(let i=0;i<8;i++){
     const a=i*Math.PI/4;
+    if(i%2)part(roofStripe,ivory,0,12.635,0,1,1,1,new T.Quaternion().setFromAxisAngle(up,a));
     box(alloy,...polar(a,12.36,.715),.035,.547,.036,0,a);
     for(const h of [12.147,12.558]){
       box(iron,...polar(a,h,.716),.085,.07,.051,0,a);
@@ -413,6 +439,9 @@ function instruments({part,box,drum,bar},polar){
 }
 
 function serviceGear({part,box,drum,bar}){
+  // Diagonal paint warns of the step up from the apron to the doors.
+  part(plate,iron,0,.425,1.88,1.92,.226,1,flat);
+  for(let i=0;i<8;i++)part(treadStripe,ochre,(i-3.5)*.22,.43,1.88,.103,.201,1,flat);
   // Galvanised hanger bars and individually colour-coded feeder sleeves.
   for(let i=0;i<8;i++){
     const y=2.79+i*1.2;

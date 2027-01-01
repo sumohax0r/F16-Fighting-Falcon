@@ -61,17 +61,19 @@ for(const storm of [0,1]){
   const weather=storm?' in turbulence':' in calm air';
   test('Glacier Pursuit permits an opening launch and rewards a patient second shot'+weather,()=>{
     let tried=false,droneClearance=Infinity;
-    const launches=[];
+    const launches=[],energy=[];
     const {m,calls,notices}=success(fly(5,(f,m)=>{
       const p=m.target;
       if(p)droneClearance=Math.min(droneClearance,p.y-ground(p.x,p.z));
       const early=m.button&&!m.ready&&!tried;
       if(early)tried=true;
       const fire=m.ready&&(!m.shots||m.station>m.total*.79);
+      if(m.ready&&m.text.includes('Drone energy'))energy.push(m.fatigue);
       if(fire)launches.push(m.station);
       return {...chase(f,m),action:early||fire};
     },205,storm));
     assert.ok(launches[0]<1000&&launches[1]>m.total*.79);
+    assert.ok(energy.length&&notices.includes('Missed  ·  One shot left for ribbon'));
     assert.ok(m.droneKill&&m.tracking>=80&&m.hit&&m.shots===2&&m.loadout.missiles===2);
     assert.ok(calls.filter(k=>k==='terrain').length<=1,'a safe river run should not repeat pull-up calls');
     assert.ok(droneClearance>90&&Number.isFinite(droneClearance));
@@ -89,6 +91,7 @@ for(const storm of [0,1]){
       return {...recon(f,m),action:m.ready&&!m.active};
     },200,storm));
     assert.ok(m.hold>=15&&m.data>=3&&m.track===10);
+    assert.equal(m.cleanPhoto,true);
     assert.deepEqual([...stages],[0,1,2,3,4,5,6]);
     assert.ok(ground(f.pos.x,f.pos.z)<0&&f.agl*FT<650);
   });
@@ -327,6 +330,25 @@ test('Silent Shutter needs both steady, low relay passes and the marked exit',()
   approach(6,650);run(1);
   assert.ok(m.done&&!f.failure);
 });
+test('a clean photo opens the relay earlier and an interrupted upload keeps its packets',()=>{
+  const quiet=()=>{},sea=()=>-100;
+  for(const broken of [false,true]){
+    const f=new Flight(missions[6].start,sea,quiet),m=sortie(6);
+    Object.assign(m,{phase:1,index:1,target:m.path[1],active:true,frameLosses:broken?1:0});
+    f.pos.copy(m.target).setY(500);f.pos.z+=1600;f.rot.identity();f.sync();
+    const step=dt=>{f.time+=dt;tick(f,m,dt,quiet,quiet,sea)};
+    step(3);
+    assert.equal(m.phase,2);
+    assert.equal(m.cleanPhoto,!broken);
+    m.index=4;m.target=m.path[4];
+    f.pos.copy(m.target).setY(120);f.pos.z+=2550;f.sync();
+    step(2);
+    assert.equal(m.track,broken?0:2);
+    f.bank=1;step(1);
+    assert.equal(m.track,broken?0:2);
+    if(!broken)assert.match(m.text,/40% saved/);
+  }
+});
 test('Black Tide resets arming and exposure between ships and gives a full camera recovery before the second sweep',()=>{
   let hit;
   const {f,m}=fly(7,(f,m)=>{
@@ -394,6 +416,43 @@ test('A prolonged turn loses guidance before impact',()=>{
   assert.match(f.failure,/Guidance lost/);
   assert.ok(!m.done&&m.shots===1&&m.ships.every(s=>!s.disabled));
   assert.ok(m.bombMiss&&m.burst&&m.burstAge>3&&!m.blast);
+});
+test('Black Tide permits a re-arm only if every remaining jammer has a spare or assigned bomb',()=>{
+  const quiet=()=>{},sea=()=>-80;
+  for(const inner of ['tank','bomb']){
+    const f=new Flight({pos:[0,346,0],speed:176,throttle:.55},sea,quiet),m=sortie(7);
+    attach(f,m,{outer:'bomb',inner});
+    const ship=m.ships[0];
+    ship.pos.set(0,0,-1630);ship.speed=0;
+    m.phase=1;m.armed=true;
+    const step=()=>{f.time+=.05;tick(f,m,.05,quiet,quiet,sea)};
+    step();
+    f.pos.z-=m.drop.seconds*f.speed;
+    m.action=true;step();
+    assert.ok(m.bomb);
+    ship.pos.x+=300;
+    for(let n=0;n<300&&m.bomb;n++)step();
+    assert.ok(m.bombMiss&&!ship.disabled);
+    assert.equal(m.index,0);
+    if(inner==='tank'){
+      assert.match(m.failedDrop,/Missed the ship/);
+      continue;
+    }
+    assert.ok(!m.failedDrop&&!m.armed);
+    assert.equal(m.loadout.bombs,3);
+    step();
+    assert.equal(m.button,'Arm');
+    assert.match(m.text,/Circle back/);
+    f.pos.x=ship.pos.x;m.action=true;step();
+    assert.ok(m.armed&&m.ready);
+    m.action=true;step();
+    for(let n=0;n<300&&m.bomb;n++)step();
+    assert.ok(ship.disabled&&!m.bombMiss&&!m.failedDrop);
+    assert.equal(m.index,1);
+    assert.equal(m.shots,2);
+    assert.equal(m.loadout.bombs,2);
+    assert.equal(m.deadline,215);
+  }
 });
 
 test('Visual Contact counts only search time and distinguishes overshooting from never closing',()=>{

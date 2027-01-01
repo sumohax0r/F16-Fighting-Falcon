@@ -2,7 +2,7 @@ import test,{before} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {Scene} from '../dist/three.module.js';
-import {Flight,position,clamp,FT} from '../dist/flight.js';
+import {Flight,position,clamp,FT,NM} from '../dist/flight.js';
 import {createTerrain,ground} from '../dist/terrain.js';
 import {attach} from '../dist/payload.js';
 import {prepareOperation} from '../dist/operations.js';
@@ -73,6 +73,7 @@ test('Breakwater needs two guided deck hits, a defensive turn and an exit flight
   assert.ok(f.time>m.ships[1].hitTime+10);
   assert.ok(s.tanker.pos.z>800&&s.tug.pos.z>s.tanker.pos.z);
   assert.ok(s.reported&&!s.pass);
+  assert.match(s.reward,/Direct exit in [\d.]+ s/);
 });
 
 test('a low channel check is optional after either a first hit or a recovery',()=>{
@@ -80,13 +81,50 @@ test('a low channel check is optional after either a first hit or a recovery',()
     const {f,m,s}=fly(mode,true);
     assert.ok(ground(s.channel.pos.x,s.channel.pos.z)<=0);
     assert.ok(m.done&&s.pass&&s.reported,f.failure||mode+' '+m.text);
-    assert.match(s.reward,/channel/);
+    assert.match(s.reward,/channel shortcut in [\d.]+ s/);
+    const exit=m.path[2];
+    const distance=Math.hypot(f.pos.x-exit.x,f.pos.z-exit.z);
+    assert.ok(distance>NM&&distance<1.4*NM,'a low pass opens the exit early');
     assert.equal(s.clean,mode==='clean');
     m.done=false;f.time=270;
     run.tick(f,m,1/60,quiet,quiet,ground,s);
     assert.match(f.failure,/corridor closed/);
     assert.equal(m.done,false);
   }
+});
+
+test('route switching is reversible and an overflight above the buoy earns no shortcut',()=>{
+  const f=new Flight(run.spec.start,ground,quiet);
+  const m=prepareOperation({id:21,index:2,difficulty:1,path:run.spec.route.map(p=>position(...p))});
+  const s=m.storyFlight={actors:[]},notes=[];
+  run.prepare(m,s);
+  const exit=m.path[2];
+  function step(action=false){
+    m.action=action;
+    run.tick(f,m,1/60,quiet,line=>notes.push(line),ground,s);
+  }
+  f.pos.copy(m.path[1]);f.pos.y=f.agl=600;
+  step();
+  assert.equal(m.button,'Via buoy');
+  step(true);
+  assert.equal(m.target,s.channel.pos);
+  assert.match(m.text,/Descend below/);
+  assert.equal(m.button,'Direct');
+  step(true);
+  assert.equal(m.target,exit);
+  step(true);
+  f.pos.copy(s.channel.pos).setY(600);
+  step();
+  assert.ok(!s.pass&&!m.done);
+  f.pos.x=exit.x+1.1*NM;f.pos.z=exit.z;
+  step();
+  assert.equal(m.target,exit);
+  assert.ok(!s.pass&&!m.done);
+  assert.match(notes.at(-1),/too high/);
+  f.pos.x=exit.x+.99*NM;
+  step();
+  assert.ok(m.done&&!s.pass);
+  assert.equal(m.button,'');
 });
 
 test('the second attack keeps its heading and altitude cues through immediate re-arm',()=>{

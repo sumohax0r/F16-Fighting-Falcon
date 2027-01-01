@@ -4,6 +4,7 @@ import * as T from './three.module.js';
 
 const {min,max,exp,sin,cos,floor}=Math;
 const pairs=6,steps=72,embers=5,smokeLife=2.15;
+const samples=Float64Array.from({length:steps+1},(_,i)=>(i/steps)**1.36);
 const V=()=>new T.Vector3();
 function fade(a,b,x){
   const t=min(1,max(0,(x-a)/(b-a)));
@@ -26,6 +27,13 @@ varying float strength,mode;
 void main(){
   vec3 a=(viewMatrix*vec4(head.xyz,1.)).xyz;
   vec3 b=(viewMatrix*vec4(tail.xyz,1.)).xyz;
+  // A whole billboard can miss this pass. Clip all four corners together
+  // so a streak crossing the blend region still interpolates normally.
+  if((closeView>.5 && max(a.z,b.z)<=-split-14.) ||
+     (closeView<.5 && min(a.z,b.z)>=-split)){
+    gl_Position=vec4(2.,2.,2.,1.);
+    return;
+  }
   vec2 axis=a.xy*b.z-b.xy*a.z;
   axis=dot(axis,axis)>.00001?normalize(axis):vec2(1.,0.);
   local=position.xy;
@@ -43,8 +51,12 @@ void main(){
   vec3 tint;
   if(mode<.5){
     float r=dot(local,local);
-    light=exp(-4.9*r)*.26+exp(-29.*r)*.64+exp(-185.*r)*1.5;
-    tint=mix(vec3(1.,.153,.012),vec3(1.,.96,.82),exp(-97.*r));
+    // Amber scattering gives way to a white magnesium core.
+    float halo=exp(-5.*r),glow=halo*halo*halo;
+    float core=glow*glow;
+    light=.26*halo+.65*core+1.5*exp(-185.*r);
+    tint=mix(vec3(1.,.134,.009),vec3(1.,.58,.148),glow);
+    tint=mix(tint,vec3(1.,.98,.88),core*core*core);
   }else{
     float t=.5+.5*local.x;
     float r=local.y*local.y*(1.+t*2.5);
@@ -59,25 +71,33 @@ void main(){
 const smokeVertex=layers+`
 attribute vec4 state;
 varying vec4 wake;
+varying float heat;
 void main(){
   vec4 p=viewMatrix*vec4(position,1.);
   wake=state;
   wake.z*=visibility(p.xyz);
+  heat=exp(-state.w*19.);
   gl_Position=projectionMatrix*p;
 }`;
 const smokeFragment=`
 uniform highp sampler3D wind;
 uniform vec3 lightTint;
 varying vec4 wake;
+varying float heat;
 void main(){
-  vec3 uv=vec3(wake.x*.071,wake.y*.31,wake.w*.11);
-  vec3 curl=texture(wind,uv).rgb-.5;
-  float detail=texture(wind,uv*2.43+curl*.147).g-.5;
-  float n=.61*curl.x+.51*curl.y+.32*detail;
-  float r=abs(wake.x+.39*n);
-  float density=(1.-smoothstep(.02,.94,r))*(.78+n*.71);
-  vec3 veil=lightTint*(.87+n*.38+.23*curl.z);
-  vec3 hot=vec3(1.,.54,.19)*exp(-wake.w*21.)*(1.-r);
+  if(wake.z<.001)discard;
+  // The weather volume packs two turbulent fields and two scales of
+  // cellular noise in one sample. Let the cooling wake break into rolls.
+  vec3 uv=vec3(wake.x*.089,wake.y*.31,wake.w*.11+wake.x*.043);
+  vec4 curl=textureLod(wind,uv,0.)-.5;
+  float drift=.65*curl.x+.53*curl.y;
+  float rolls=.57*curl.z+.43*curl.w;
+  float cool=smoothstep(.02,.85,wake.w);
+  float r=abs(wake.x+(.26+.19*cool)*drift);
+  float density=(1.-smoothstep(.02,.91+rolls*.19,r))*(.78+.66*drift+.45*rolls*cool);
+  density*=1.-smoothstep(.81,1.,abs(wake.x));
+  vec3 veil=lightTint*(.88+.32*drift+.34*rolls);
+  vec3 hot=vec3(1.,.47,.135)*heat*max(0.,1.-r);
   gl_FragColor=vec4(veil+hot,wake.z*density);
   #include <colorspace_fragment>
 }`;
@@ -125,6 +145,7 @@ export function defensiveFlares(landscape,airframe,noise){
   }
   const far=layer(landscape,false),near=layer(airframe,true);
   const origin=V(),velocity=V(),wind=V(),p=V(),v=V(),end=V(),eye=V(),axis=V(),last=V(),look=V();
+  const sides=[V(),V(),V(),V()];
   const wake=Array.from({length:steps+1},()=>({pos:V(),age:0,flow:0}));
   let sparks,n,j;
   function emit(type,a,b,width,energy){
@@ -147,17 +168,25 @@ export function defensiveFlares(landscape,airframe,noise){
     const stop=min(age,burn);
     // In chase view the aircraft quickly leaves the entire wake behind.
     // Bound its forward reach, allowing for smoke drift and the streak.
-    const reach=max(0,velocity.dot(look))*((1-exp(-drag*stop))/drag+.04);
-    const drift=max(0,wind.dot(look))*age+(5-wind.y)*min(smokeLife,age);
-    if(eye.subVectors(origin,camera.position).dot(look)+reach+drift+8<0)return;
+    const retained=exp(-drag*stop);
+    const travel=(1-retained)/drag+.04,drift=(5-wind.y)*min(smokeLife,age)+8;
+    eye.subVectors(origin,camera.position);
+    if(eye.dot(look)+max(0,velocity.dot(look))*travel+max(0,wind.dot(look))*age+drift<0)return;
+    // Test the same swept volume against the side planes before walking
+    // terrain. Allow for the expanding glow in distant replay views.
+    const margin=drift+.012*eye.length();
+    for(let i=0;camera.isPerspectiveCamera&&i<sides.length;i++){
+      const normal=sides[i];
+      if(eye.dot(normal)+max(0,velocity.dot(normal))*travel+max(0,wind.dot(normal))*age+margin<0)return;
+    }
     let points=0,hit=false;
     for(let i=0;i<=steps;i++){
-      const t=min(stop,burn*(i/steps)**1.36),d=age-t;
-      const retain=exp(-drag*t),run=(1-retain)/drag;
+      const t=min(stop,burn*samples[i]),d=age-t;
+      const retain=t===stop?retained:exp(-drag*t),run=(1-retain)/drag;
       p.copy(origin).addScaledVector(velocity,run).addScaledVector(wind,t);
       if(p.y<=max(0,ground(p.x,p.z))){hit=true;break}
-      v.copy(velocity).multiplyScalar(retain).add(wind);
       if(d<smokeLife){
+        v.copy(velocity).multiplyScalar(retain).add(wind);
         const node=wake[points++],coast=(1-exp(-27*d))/27;
         const flow=phase+run*23,twist=flow*1.53+d*2.1;
         node.age=d;node.flow=flow;
@@ -197,7 +226,7 @@ export function defensiveFlares(landscape,airframe,noise){
       *exp(-range*w.fog)*(1-.63*(w.mist||0));
     emit(0,p,p,1.38+range*.0072,power);
     const exposure=min(.034,age);
-    end.copy(p).addScaledVector(velocity,-exposure*exp(-drag*age)).addScaledVector(wind,-exposure)
+    end.copy(p).addScaledVector(velocity,-exposure*retained).addScaledVector(wind,-exposure)
       .addScaledVector(event.vel,exposure*exp(-6*age));
     emit(1,p,end,.36+.0026*range,power);
     // Small pieces peel away and cool independently. Anchor each to its
@@ -206,10 +235,10 @@ export function defensiveFlares(landscape,airframe,noise){
       const tick=floor(age*32)-i;
       if(tick<0)break;
       const t=tick/32,d=age-t,angle=tick*2.4+phase,retain=exp(-drag*t);
-      const drift=(1-exp(-11*d))/11;
+      const cooling=exp(-11*d),drift=(1-cooling)/11;
       p.copy(origin).addScaledVector(velocity,(1-retain)/drag+drift*retain).addScaledVector(wind,age)
         .addScaledVector(event.right,8*sin(angle)*drift).addScaledVector(event.up,7*cos(angle)*drift);
-      end.copy(p).addScaledVector(velocity,-.008*retain*exp(-11*d));
+      end.copy(p).addScaledVector(velocity,-.008*retain*cooling);
       emit(2,p,end,.054+.0011*range,power*.86*(1-fade(.013,.15,d)));
     }
   }
@@ -219,6 +248,14 @@ export function defensiveFlares(landscape,airframe,noise){
     sparks=n=j=0;
     split.value=max(17,camera.near+3);
     look.set(0,0,-1).applyQuaternion(camera.quaternion);
+    if(camera.isPerspectiveCamera){
+      const matrix=camera.projectionMatrix.elements;
+      sides[0].set(matrix[0],0,matrix[8]-1);
+      sides[1].set(-matrix[0],0,-matrix[8]-1);
+      sides[2].set(0,matrix[5],matrix[9]-1);
+      sides[3].set(0,-matrix[5],-matrix[9]-1);
+      for(const normal of sides)normal.normalize().applyQuaternion(camera.quaternion);
+    }
     lightTint.value.copy(w.ambient).multiplyScalar(.92).add(sunlight.copy(w.sunlight).multiplyScalar(.31));
     for(let i=max(0,m.flares.length-pairs);i<m.flares.length;i++){
       const event=m.flares[i],age=f.time+(f.crashTime||0)-event.time;

@@ -5,13 +5,14 @@ import {aimAt,transmit,visible} from './operations.js';
 import {actor,facing,clock,burst,nm} from './story-tools.js';
 
 const berth=[3893,0,14450],entry=[100,0,17750],crossing=390,groupTime=30;
+const coverRange=3*NM,decoyOffset=1.2*NM;
 const manifest=[0,22,44,66,86];
 const spec={
   name:'Eighty-Six',call:'',icon:'target',mode:'Harbor escort',duration:'9–12 min',weather:3,
   brief:'Escort eighty-six witnesses through the last turn into South Bay.',
   story:'The keeper can see the ferry. Rusk has sent his last patrol to stop it reaching the pier.',
   order:'Cover the ferry and keep the pier clear for two minutes.',
-  detail:'Orbit within 3 NM. Center a patrol and intercept on green, or hold 1.2 NM west of the convoy for four seconds and press Decoy. Fly west to break a radar scan. If the ferry loses power, cover the shuttles until everyone is ashore.',
+  detail:'Orbit within 3 NM. Center a patrol and intercept on green, or hold at least 1.2 NM west of the convoy for four seconds and press Decoy. Fly west to break a radar scan. If the ferry loses power, cover the shuttles. For an extra challenge, divert every patrol with decoys.',
   outcome:'The keeper corrects the manifest. All eighty-six are accounted for.',
   lesson:'Fly to the ferry. Bank left into a wide orbit within 3 NM.',
   steps:['Join the ferry','Protect the last turn','Cover the pier'],
@@ -39,7 +40,7 @@ function prepare(m,s){
   const shuttle=groups>0&&!!s.flags.shuttle;
   const elapsed=groups?crossing+groups*groupTime:0;
   Object.assign(s,{groups,shuttle,elapsed,travel:shuttle?s.flags.stranded||0:Math.min(crossing,elapsed),
-    joined:false,away:0,relief:0,lock:0,divert:0,age:0,patrol:0,scan:0,
+    joined:false,away:0,relief:0,lock:0,divert:0,decoys:0,age:0,patrol:0,scan:0,
     ship:actor(s,'ferry','FERRY',entry),berth:m.path[2],
     pier:actor(s,'pier','SOUTH BAY',[3925,0,14450]),
     kite:actor(s,'fighter','KITE',[0,750,18000]),
@@ -55,9 +56,10 @@ function prepare(m,s){
   s.pier.hdg=-Math.PI/2;
   for(const a of [...s.boats,s.mercy,...s.jets.map(j=>j.plane),...s.sites.map(j=>j.site)])a.hidden=true;
   s.patrol=s.jets.filter(j=>j.at<elapsed).length;
+  s.patrolsThisFlight=s.jets.length-s.patrol;
   s.scan=s.sites.filter(j=>j.at<elapsed).length;
   sail(s);
-  m.target=s.ship.pos;
+  m.target=groups?s.berth:s.ship.pos;
 }
 
 function losePower(f,m,s){
@@ -70,7 +72,7 @@ function losePower(f,m,s){
     'MERCY SIX  •  Her engines are out. I’m here. Cover the launches.',6);
 }
 
-function defend(f,m,s,dt,play,ground){
+function defend(f,m,s,dt,play,ground,covered){
   const jet=s.jets[s.patrol],radar=s.sites[s.scan],p=m.target;
   if(radar&&s.elapsed>=radar.at){
     const site=radar.site;
@@ -104,7 +106,8 @@ function defend(f,m,s,dt,play,ground){
   const approach=Math.max(0,1-s.age/duration);
   a.pos.set(p.x-5400*approach,540+410*approach,p.z+3400*approach);
   a.hdg=Math.atan2(5400,3400);
-  const west=f.pos.x<=p.x-1.2*NM&&f.pos.distanceTo(p)<5556;
+  const westToGo=f.pos.x-(p.x-decoyOffset);
+  const west=westToGo<=0&&covered;
   s.divert=west?s.divert+dt:0;
   const tracking=f.pos.distanceTo(a.pos)<5556&&facing(f,a.pos)>.93&&visible(f.pos,a.pos,ground);
   const decoy=west&&!tracking;
@@ -116,12 +119,16 @@ function defend(f,m,s,dt,play,ground){
     aimAt(f,m,dt,tracking,1,play);
     s.lock=m.aim;
   }
-  m.text=m.ready?(decoy?'Press Decoy now':'Intercept now'):decoy?
-    'Stay west  ·  '+clock(4-s.divert):'Center patrol or fly 1.2 NM west';
-  s.status='PATROL  ·  '+clock(Math.max(0,duration-s.age));
+  if(m.ready)m.text=decoy?'Press Decoy now':'Intercept now';
+  else if(decoy)m.text='Stay west  ·  '+clock(4-s.divert);
+  else if(tracking)m.text='Keep patrol centered';
+  else if(!covered)m.text='Decoy  ·  Return within 3 NM of '+(s.elapsed>=crossing?'pier':s.shuttle?'shuttles':'ferry');
+  else m.text='Center patrol or fly '+nm(Math.max(.01*NM,westToGo))+' west';
+  s.status='PATROL '+(s.patrol+1)+'/'+s.jets.length+'  ·  '+clock(duration-s.age);
   const acted=m.ready&&m.action,fire=acted&&!decoy;
   if(acted||s.age>=duration){
     if(fire)burst(m,f,a.pos);
+    if(acted&&decoy)s.decoys++;
     const saved=acted||s.flags.lighthouse&&!s.patrol;
     a.hidden=true;s.patrol++;s.age=s.lock=s.divert=0;
     m.target=p;m.button='';m.ready=false;m.aim=0;
@@ -149,15 +156,15 @@ function tick(f,m,dt,play,toast,ground,s){
   s.mercy.hidden=!dock&&(!s.shuttle||s.relief>0);
   s.mercy.pos.set(p.x-140,65,p.z+105);
   m.ratio=s.elapsed/(crossing+120);
-  const covered=f.pos.distanceTo(p)<=5556;
+  const covered=f.pos.distanceTo(p)<=coverRange;
   if(!s.joined){
-    m.text='Join convoy within 3 NM';s.status='SOUTH BAY';
+    m.text=dock?'Rejoin pier within 3 NM':'Join convoy within 3 NM';s.status='SOUTH BAY';
     if(!covered)return;
     s.joined=true;
     transmit(m,f,dock?'MERCY SIX  •  Back over the pier. Keep the approach clear.':s.flags.lighthouse?'KITE  •  Light’s on. I can cover the first patrol.':
       'KITE  •  I’ll light the channel. First patrol is yours.');
   }
-  if(defend(f,m,s,dt,play,ground))return;
+  if(defend(f,m,s,dt,play,ground,covered))return;
   if(!covered){
     s.away+=dt;
     const left=45-s.away;
@@ -188,9 +195,10 @@ function tick(f,m,dt,play,toast,ground,s){
     if(s.elapsed>=crossing)transmit(m,f,'MERCY SIX  •  Lines fast. Give me two minutes for the stretchers.');
     return;
   }
-  m.text='Cover pier within 3 NM';
+  const nextGroup=crossing+groupTime*(s.groups+1);
+  m.text='Cover pier  ·  '+manifest[s.groups+1]+' ashore in '+clock(nextGroup-s.elapsed);
   s.status='HOLD  ·  '+clock(Math.max(0,crossing+120-s.elapsed));
-  if(s.elapsed<crossing+groupTime*(s.groups+1))return;
+  if(s.elapsed<nextGroup)return;
   const count=manifest[++s.groups];
   s.label=count+'/86 ASHORE';s.flags.ashore=count;s.flags.shuttle=s.shuttle;
   play('gate');toast(count+' passengers ashore');
@@ -204,6 +212,9 @@ function tick(f,m,dt,play,toast,ground,s){
   s.flags.rescued=s.shuttle;
   s.reward=s.clean?'Harbor flypast earned. All eighty-six came home aboard the ferry.':
     'Shuttle rescue earned. June flew the last passenger to the pier.';
+  if(s.decoys===s.jets.length)s.reward+=' You diverted every patrol with decoys.';
+  else if(s.patrolsThisFlight)s.reward+=' Decoys this flight · '+s.decoys+'/'+s.patrolsThisFlight+' patrols diverted.';
+  m.text='All 86 ashore';
   m.done=true;m.ratio=1;
 }
 

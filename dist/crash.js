@@ -4,7 +4,7 @@ import * as T from './three.module.js';
 import {clamp,position,gearY} from './flight.js';
 const {sin,cos,abs,min,max,exp,sqrt,PI,floor}=Math;
 const tau=2*PI,up=position(0,1,0),unitX=position(1,0,0),unitZ=position(0,0,1);
-const smooth=t=>clamp(t)**2*(3-2*clamp(t));
+const smooth=t=>{t=clamp(t);return t*t*(3-2*t)};
 const drag=(t,k)=>(1-exp(-k*t))/k;
 function random(seed) {
   return ()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
@@ -14,24 +14,40 @@ function random(seed) {
 // the wet wake. The second channel carries finer detail at the turbulent edges.
 function turbulence(){
   const n=192, pixels=new Uint8Array(n*n*4),rand=random(78219);
+  const cell=new Uint16Array(n),next=new Uint16Array(n),weight=new Float64Array(n);
   for(let ch=0;ch<2;ch++){
     const field=new Float32Array(n*n);
     for(let j=0;j<6;j++){
-      const size=(ch===0?4:6)<<j;
-      const grid=Float32Array.from({length:size*size},()=>rand());
-      for(let i=0;i<n*n;i++){
-        const x=(i%n)/n*size,y=floor(i/n)/n*size;
-        const a=floor(x),b=floor(y),c=(a+1)%size,d=(b+1)%size;
-        const tx=smooth(x-a),ty=smooth(y-b);
-        const f0=(1-tx)*grid[a+size*b]+tx*grid[c+size*b];
-        const f1=(1-tx)*grid[a+size*d]+tx*grid[c+size*d];
-        field[i]+=((1-ty)*f0+ty*f1-.5)*.59**j;
+      const size=(ch===0?4:6)<<j,amplitude=.59**j;
+      const grid=new Float32Array(size*size);
+      for(let i=0;i<grid.length;i++)grid[i]=rand();
+      for(let i=0;i<n;i++){
+        const x=i/n*size;
+        cell[i]=floor(x);next[i]=(cell[i]+1)%size;
+        weight[i]=smooth(x-cell[i]);
+      }
+      for(let y=0;y<n;y++){
+        const b=cell[y]*size,d=next[y]*size,ty=weight[y];
+        for(let x=0;x<n;x++){
+          const a=cell[x],c=next[x],tx=weight[x];
+          const f0=(1-tx)*grid[a+b]+tx*grid[c+b];
+          const f1=(1-tx)*grid[a+d]+tx*grid[c+d];
+          field[y*n+x]+=((1-ty)*f0+ty*f1-.5)*amplitude;
+        }
       }
     }
     for(let i=0;i<n*n;i++)pixels[i*4+ch]=255*clamp(.5+.68*field[i]);
   }
-  for(let i=0;i<n*n;i++) {
-    pixels[i*4+2]=floor(rand()*255);pixels[i*4+3]=255;
+  // Store the local billow slope in BA. Mip filtering then softens both
+  // density and relief together without a third dependent texture fetch.
+  function height(x,y){
+    const i=4*((x+n)%n+n*((y+n)%n));
+    return .64*pixels[i]+.36*pixels[i+1];
+  }
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const i=4*(y*n+x);
+    pixels[i+2]=clamp(128+1.75*(height(x+3,y)-height(x-3,y)),0,255);
+    pixels[i+3]=clamp(128+1.75*(height(x,y+3)-height(x,y-3)),0,255);
   }
   const tex=new T.DataTexture(pixels,n,n);
   tex.wrapS=tex.wrapT=T.RepeatWrapping;
@@ -41,9 +57,19 @@ function turbulence(){
 
 // Each batch renders all particles of one family in a single draw call.
 function sheet(parent,name,count,vertexShader,fragmentShader,uniforms,order,add=false){
-  const base=new T.PlaneGeometry(2,2);
   const g=new T.InstancedBufferGeometry();
-  g.index=base.index;g.attributes.position=base.attributes.position;g.attributes.uv=base.attributes.uv;
+  if(vertexShader===puffVertex){
+    // Clip the empty corners before rasterizing large overlapping clouds.
+    // The octagon encloses the entire unit circle, including the soft rim.
+    const k=Math.SQRT2-1;
+    g.setAttribute('position',new T.Float32BufferAttribute([
+      -k,-1,0,k,-1,0,1,-k,0,1,k,0,k,1,0,-k,1,0,-1,k,0,-1,-k,0
+    ],3));
+    g.setIndex([0,1,2,0,2,3,0,3,4,0,4,5,0,5,6,0,6,7]);
+  }else{
+    const base=new T.PlaneGeometry(2,2);
+    g.index=base.index;g.attributes.position=base.attributes.position;g.attributes.uv=base.attributes.uv;
+  }
   const anchors=new T.InstancedBufferAttribute(new Float32Array(4*count),4);
   const sizes=new T.InstancedBufferAttribute(new Float32Array(4*count),4);
   const meta=new T.InstancedBufferAttribute(new Float32Array(4*count),4);
@@ -77,13 +103,14 @@ const puffVertex=`
 attribute vec4 anchor,shape,state;
 varying vec4 groupInfo;
 varying float opacity;
-varying vec2 vUv,local;
+varying vec2 vUv,local,lightSlope;
 void main(){
   vec4 mv=modelViewMatrix*vec4(anchor.xyz,1.);
   vec2 q=position.xy;
   float s=sin(shape.z),c=cos(shape.z);
-  vec2 twist=mat2(c,s,-s,c)*q;
-  local=twist;vUv=q;
+  mat2 twist=mat2(c,s,-s,c);
+  local=twist*q;vUv=q;
+  lightSlope=twist*vec2(.45,-.89);
   mv.xy+=q*shape.xy;
   groupInfo=state;
   opacity=anchor.w*smoothstep(.2,2.6,-mv.z);
@@ -91,30 +118,30 @@ void main(){
 }`;
 const puffFragment=`
 uniform sampler2D grain;
-uniform float seconds;
 varying vec4 groupInfo;
 varying float opacity;
-varying vec2 vUv,local;
+varying vec2 vUv,local,lightSlope;
 void main(){
   float r2=dot(vUv,vUv);
   if(r2>1.)discard;
   float kind=groupInfo.x,age=groupInfo.y,seed=groupInfo.z,heat=groupInfo.w;
   vec2 p=local*.61+vec2(seed,-seed);
   vec2 detail=texture2D(grain,p*.38+vec2(.09*age,-.26*age)).xy;
-  vec2 cloud=texture2D(grain,p+detail*.24-vec2(.05*age,.17*age)).xy;
-  vec2 fines=texture2D(grain,p*2.81+.35*cloud).yx;
-  float n=detail.x*.36+cloud.x*.31+cloud.y*.18+fines.x*.15;
+  vec4 cloud=texture2D(grain,p+detail*.24-vec2(.05*age,.17*age));
+  float relief=dot(cloud.ba-.5,lightSlope);
+  float n=detail.x*.36+cloud.x*.4+cloud.y*.24;
   float radius=sqrt(r2);
   float density=1.-smoothstep(.28,.96,radius+.6*(.53-n));
-  float edge=smoothstep(.22,.78,n);
-  float lit=clamp(.49+.38*vUv.y-.19*vUv.x+(.32*cloud.y+.36*detail.x+.32*fines.y-.5)*1.61,0.,1.);
   float a=opacity*density;
+  if(a<.006)discard;
+  float edge=smoothstep(.22,.78,n);
+  float lit=clamp(.49+.38*vUv.y-.19*vUv.x+.56*(cloud.y+detail.x-1.)+.73*relief,0.,1.);
   vec3 col;
   if(kind<.5){
     // Heavy, almost opaque fuel smoke. Ambient skylight scatters at the top.
     col=mix(vec3(.015,.016,.018),vec3(.185,.197,.208),lit*lit);
     col=mix(col,vec3(.32,.34,.37),.16*age);
-    col+=vec3(.61,.103,.014)*heat*(1.-lit)*(.3+edge);
+    col+=vec3(.61,.103,.014)*heat*(1.-lit)*(.3+edge)*(.91-.43*vUv.y);
     a*=.55+.45*edge;
   }else if(kind<1.5){
     // Dust, pulverized soil and brake smoke.
@@ -126,7 +153,7 @@ void main(){
     col=mix(vec3(.119,.254,.329),vec3(1.42,1.58,1.78),lit*.57+.28+.15*age);
     a*=.36+.64*edge;
   }else{
-    float temp=clamp(heat*1.23+n*.99-radius*.58-.23+(fines.r-.5)*.24,0.,1.);
+    float temp=clamp(heat*1.23+n*.99-radius*.58-.23+.19*relief-.083*vUv.y,0.,1.);
     vec3 ember=mix(vec3(.035,.016,.012),vec3(1.91,.106,.007),smoothstep(.175,.493,temp));
     vec3 flame=mix(ember,vec3(5.71,1.53,.068),smoothstep(.446,.803,temp));
     col=mix(flame,vec3(10.2,6.55,2.14),smoothstep(.731,.998,temp));
@@ -169,9 +196,10 @@ const streakFragment=`
 varying vec2 st;
 varying vec4 color;
 void main(){
-  float fade=sin(st.y*3.141593)*smoothstep(0.,.42,st.y);
-  float k=1.-smoothstep(.01,.49,abs(st.x-.5));
-  gl_FragColor=vec4(color.rgb,color.a*fade*k);
+  float head=st.y*st.y;
+  float fade=4.*st.y*(1.-st.y)*smoothstep(0.,.42,st.y);
+  float k=1.-smoothstep(.01,.29+.21*st.y,abs(st.x-.5));
+  gl_FragColor=vec4(color.rgb*(.76+.82*head),color.a*fade*k);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -190,6 +218,8 @@ function patch(parent,uniforms,mode){
       varying vec2 st;
       void main(){
         vec2 p=st*2.-1.;
+        // A dry scar only uses the center of the water ripple footprint.
+        if(mode<.5&&wet<.5&&dot(p,p)>.37)discard;
         vec2 fb=texture2D(grain,p*.68).rg;
         float n=texture2D(grain,p*2.1+.13*fb).x;
         float r=length(p)+.088*(fb.x-.5)+.038*(n-.5);
@@ -198,7 +228,7 @@ function patch(parent,uniforms,mode){
         if(mode>1.5){
           float offset=(abs(p.x)-.54)*9.2;
           float tracks=exp(-offset*offset)*.72+exp(-p.x*p.x*52.)*.43;
-          float wear=(.43+.55*n)*smoothstep(.0,.18,st.y);
+          float wear=(.43+.55*n)*smoothstep(.0,.18,st.y)*(1.-smoothstep(.7,1.,abs(p.x)));
           a=(tracks+.18)*wear;
           if(wet>.5){col=vec3(.63,.84,.92);a*=.72;}
         }else if(mode>.5){
@@ -208,9 +238,10 @@ function patch(parent,uniforms,mode){
           float front=1.-exp(-seconds*.89);
           float wave=sin((r-front)*67.+1.32*(n-.5))*.5+.5;
           float ring=exp(-abs(r-front)*20.);
-          float foam=(1.-smoothstep(.02,front*.64+.01,r))*(.36+.64*smoothstep(.31,.76,n+.18*fb.y));
+          float foam=(1.-smoothstep(.02,front*.64+.03,r))*(.36+.64*smoothstep(.31,.76,n+.18*fb.y));
           col=mix(vec3(.045,.174,.235),vec3(.81,1.19,1.41),max(wave,foam));
           a=clamp(foam+ring*(.23+.7*wave)+(1.-smoothstep(.12,.99,r))*.14,0.,1.);
+          a*=1.-smoothstep(.84,1.,length(p));
         }else{
           float ash=1.-smoothstep(.004,.1+.27*power,r);
           float heat=exp(-seconds*3.75)*(1.-smoothstep(.001,.54,r));
@@ -274,7 +305,7 @@ export function createCrash(scene){
   const fire=sheet(fx,'burning fuel',68,puffVertex,puffFragment,uni,15);
   const glare=sheet(fx,'firelight',16,puffVertex,glowFragment,uni,16,true);
   const streaks=sheet(fx,'splash and embers',540,streakVertex,streakFragment,uni,17);
-  const q=new T.Quaternion(),pose=new T.Object3D();
+  const q=new T.Quaternion(),pose=new T.Object3D(),attitude=new T.Euler();
   const groundTilt=new T.Quaternion(),surfaceNormal=position(),restRotation=new T.Quaternion();
   const p=position(),v=position(),focus=position(),center=position(),trail=position();
   const pieces=[],flares=[],wisps=[];
@@ -495,7 +526,7 @@ export function createCrash(scene){
       const yaw=-s.heading-s.sign*(1-exp(-t*1.13))*min(.92,.15+s.shock*1.11+abs(s.bank));
       aimAtSurface(groundTilt,center.x,center.z);
       const roll=clamp(-s.bank,-.27,.27)*(.35+.65*rise)+s.sign*.056*wave;
-      q.setFromEuler(new T.Euler(-.013+.049*wave,yaw,roll,'YXZ')).premultiply(groundTilt);
+      q.setFromEuler(attitude.set(-.013+.049*wave,yaw,roll,'YXZ')).premultiply(groundTilt);
       m.quaternion.slerp(q,smooth(t/.43));
       if(s.blast)m.quaternion.multiply(q.setFromAxisAngle(unitZ,s.sign*t*2.27));
     }
@@ -506,12 +537,16 @@ export function createCrash(scene){
     }
     if(!s.air){
       const len=hypot2(center);
+      if(s.water){
+        mark.material.uniforms.fade.value=1-smooth((t-1.4)/3.6);
+        mark.visible=t<5;
+      }
       shadow.visible=m.visible;
       shadow.position.copy(center);shadow.position.y+=.06;
       shadow.quaternion.setFromAxisAngle(up,-s.heading).premultiply(groundTilt);
       shadow.scale.set(6.2,1,8.25);
       shadow.material.uniforms.fade.value=s.water?.34:.75;
-      track.visible=len>.5&&!s.blast;
+      track.visible=len>.5&&!s.blast&&(!s.water||t<1.15/.263);
       if(track.visible){
         track.position.copy(center).multiplyScalar(.5);
         track.position.y+=.052;
@@ -533,8 +568,9 @@ export function createCrash(scene){
     for(const item of wisps){
       const age=t-item.start,a=age/item.life;
       if(a<0||a>=1)continue;
-      p.copy(item.origin).addScaledVector(item.vel,drag(age,item.dragK));
       const alpha=smooth(age/.091)*(1-smooth((a-.37)/.63))*item.density;
+      if(alpha<.006)continue;
+      p.copy(item.origin).addScaledVector(item.vel,drag(age,item.dragK));
       let r=item.size*(.245+.801*sqrt(a));
       let heat=s.pavement?.96:.08;
       if(item.kind===2){
@@ -555,13 +591,13 @@ export function createCrash(scene){
       if(!s.air)p.y=max(p.y,baseAt(p.x,p.z)+r*.193);
       vapor.emit(p,alpha,r,r*item.aspect,item.rot+item.spin*age*.62,0,item.kind,a,item.seed,heat);
     }
-    if(s.blast){
+    if(s.blast&&t<4.6){
       const strength=exp(-t*5.61);
       const r=(8+1.89*s.radius)*(.54+.46*smooth(t/.16));
       p.copy(center).multiplyScalar(.6);p.y+=1.61;
       glare.emit(p,.9*strength,r,r*.65,0,0,0,1.52,.59,.185);
       glare.emit(p,strength,r*1.22,r*.082,0,0,0,1.48,.711,.276);
-      if(!s.air)glare.emit(p,.16+.038*sin(29*t),r*.47,r*.32,0,0,0,1.21,.29,.062);
+      if(!s.air)glare.emit(p,(.16+.038*sin(29*t))*(1-smooth((t-2.6)/2)),r*.47,r*.32,0,0,0,1.21,.29,.062);
     }
     let active=0;
     for(let index=0;index<pieces.length;index++){
@@ -618,16 +654,21 @@ export function createCrash(scene){
         }
       }
     }
-    shards.count=active;shards.visible=active>0;shards.instanceMatrix.needsUpdate=true;
+    shards.count=active;shards.visible=active>0;
+    if(active){
+      const attr=shards.instanceMatrix;
+      attr.clearUpdateRanges();attr.addUpdateRange(0,active*16);attr.needsUpdate=true;
+    }
     for(const item of flares){
       const age=t-item.start,a=age/item.life;
       if(a<0||a>=1)continue;
-      p.copy(item.origin).addScaledVector(item.vel,drag(age,item.dragK));
+      const decay=exp(-age*item.dragK);
+      p.copy(item.origin).addScaledVector(item.vel,(1-decay)/item.dragK);
       p.y-=.5*item.gravity*age*age;
-      v.copy(item.vel).multiplyScalar(exp(-age*item.dragK));v.y-=age*item.gravity;
       const h=baseAt(p.x,p.z);
+      if(p.y<h&&(s.water||p.y<h-3))continue;
+      v.copy(item.vel).multiplyScalar(decay);v.y-=age*item.gravity;
       if(p.y<h){
-        if(s.water||p.y<h-3)continue;
         p.y=h+.022+abs(sin(age*23))*item.width*3;
         v.y=.46*sin(age*45);
       }

@@ -46,6 +46,8 @@ test('Open Frequency · join, intercept and lead both transports over the ridges
     assert.equal(notices.filter(text=>text.startsWith('Visual contact')).length,1);
     assert.equal(notices.filter(text=>text.startsWith('West ridge clear')).length,1);
     assert.ok(clearance>350);
+    assert.equal(s.minClearance,Math.floor(clearance));
+    assert.match(s.reward,/4-second lifts in Chapter 6/);
     assert.ok(traveled>1000);
     assert.ok(overlap,'both raiders are engageable before the first impact');
     assert.equal(s.battle.kills,2);
@@ -58,6 +60,7 @@ test('Open Frequency · one late intercept costs Mercy the clean crossing',()=>{
   assert.ok(m.done,f.failure);
   assert.equal(s.battle.escortHits,1);
   assert.match(s.reward,/took a hit/);
+  assert.match(s.reward,/7 seconds in Chapter 6/);
   assert.ok(!s.clean);
 });
 
@@ -68,7 +71,28 @@ test('Open Frequency · a low crossing still costs an inspection after a success
   assert.equal(s.battle.escortHits,0);
   assert.equal(s.clean,false);
   assert.match(s.reward,/350 m/);
+  assert.ok(s.minClearance<350);
+  assert.ok(s.reward.includes(s.minClearance+' m'));
   assert.equal(notices.filter(text=>text.startsWith('Below 350')).length,1);
+});
+
+test('Open Frequency · an overshoot guides the pilot high and keeps watch on the trailing transport',()=>{
+  const quiet=()=>{},s={actors:[],flags:{}},m=prepareOperation({id:26,difficulty:1,storyFlight:s});
+  const f=new Flight(mission.spec.start,ground,quiet);
+  mission.prepare(m,s);
+  Object.assign(s,{phase:'lead',battle:{escortHits:0}});
+  f.pos.copy(s.mercy.pos);f.pos.z-=6100;f.pos.y=4100;
+  mission.tick(f,m,0,quiet,quiet,ground,s);
+  assert.match(m.text,/Circle back/);
+  assert.equal(m.target.x,s.mercy.pos.x);
+  assert.equal(m.target.z,s.mercy.pos.z);
+  assert.ok(m.target.y>3658);
+  assert.equal(s.mercy.pos.y,2600);
+  const ridge=(x,z)=>z===s.two.pos.z?2200:0;
+  mission.tick(f,m,0,quiet,quiet,ridge,s);
+  assert.match(s.status,/460 m clear/);
+  assert.match(m.warning,/REJOIN HIGH/);
+  assert.equal(s.low,false);
 });
 
 test('Open Frequency · abandoning the flight, withholding fire or accepting descent loses the airlift',()=>{

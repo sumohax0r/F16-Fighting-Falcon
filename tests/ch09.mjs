@@ -40,6 +40,7 @@ for(const direct of [false,true])test(direct?'Direct strike recovers on battery 
   assert.equal(s.beat,2);
   assert.ok(s.west.dead&&s.east.dead&&s.transfer===1);
   assert.equal(s.outage>0,direct);
+  assert.match(s.reward,direct?/on batteries.*75 seconds/:/from 75 to 58 seconds/);
   assert.ok(m.hostileSerial<0);
   assert.ok(f.time>300&&f.time<480);
 });
@@ -72,6 +73,7 @@ for(const direct of [false,true])test('Early north upload preserves the power ch
   assert.ok(sent>0&&sent<.5);
   f.pos.y=3200;advance(5);
   assert.equal(s.transfer,sent);
+  assert.ok(s.status.includes('Saved '+Math.floor(sent*100)+'%'));
   if(direct)f.pos.z=m.path[3].z+2*NM;
   else f.pos.y=3700;
   advance(4.1);
@@ -82,6 +84,17 @@ for(const direct of [false,true])test('Early north upload preserves the power ch
   assert.equal(receipts,1);
   assert.ok(m.done);
   assert.equal(s.clean,!direct);
+});
+
+test('Grid link counts down while connected and flags fading progress when low',()=>{
+  const {f,m,s}=sortie();
+  f.pos.copy(m.path[0]);
+  for(let i=0;i<40;i++)chapter.tick(f,m,.05,quiet,quiet,flat,s);
+  assert.match(m.text,/6 s left/);
+  f.pos.y=2500;
+  chapter.tick(f,m,.05,quiet,quiet,flat,s);
+  assert.match(m.text,/Climb above 9,000 ft.*% fading/);
+  assert.ok(s.link<.25);
 });
 
 test('Grid link requires line of sight to both ends',()=>{

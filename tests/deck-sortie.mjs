@@ -29,9 +29,10 @@ function scenario(difficulty=0){
     assert.equal(s.cleared,1);
     assert.equal(m.shots,0);
   }
-  function join(){
+  function join(lead=false){
     for(let i=0;i<4400&&!s.landed;i++){
       f.pos.copy(s.kite.pos);f.pos.x+=700;
+      m.action=lead&&m.ready&&m.button==='Lead';
       tick();
     }
     assert.ok(s.landed,f.failure||'Kite missed final');
@@ -63,9 +64,9 @@ test('the opening intercept uses a real guided shot and the next patrol waits it
   assert.equal(m.impacts?.length,1);
 });
 
-function recoverAtCarrier(){
+function recoverAtCarrier(lead=false){
   const {draw,join,tick,m,s}=scenario();
-  draw();join();
+  draw();join(lead);
   const flight=new Flight({pos:[carrier.x,carrier.y+gearY+430*Math.tan(3*RAD),carrier.z+carrier.touchdown+430],pitch:-3,
     speed:84,gear:1,throttle:.272,hdg:0},ground,silent);
   attach(flight,m,{tip:'missileHeavy',outer:'missileLite'});
@@ -103,6 +104,65 @@ test('early tow after a catch completes recovery with only the stores already mo
   assert.ok(!m.parking?.active);
   assert.match(m.text,/Early tow/);
   assert.doesNotMatch(s.reward,/refueled/);
+});
+
+test('Lead needs three continuous airborne seconds and a deliberate press, then pauses at wide spacing',()=>{
+  const {draw,m,s,tick,f}=scenario();
+  draw();
+  const follow=(seconds,gap=700)=>{
+    for(let i=0;i<seconds*10;i++){
+      f.pos.copy(s.kite.pos);f.pos.x+=gap;
+      tick();
+    }
+  };
+  m.action=true;follow(2);
+  assert.equal(m.button,'Lead');
+  assert.ok(!m.ready&&!s.leading&&m.aim>0);
+  f.grounded=true;follow(.1);
+  assert.equal(m.aim,0);
+  f.grounded=false;follow(2);
+  follow(.1,3000);
+  assert.equal(m.aim,0);
+  follow(3);
+  assert.ok(m.ready&&!s.leading);
+  assert.equal(s.saved,0);
+  m.action=true;follow(2);
+  assert.equal(m.button,'');
+  assert.ok(s.leading&&Math.abs(s.saved-1)<1e-6);
+  const saved=s.saved;
+  follow(2,3100);
+  assert.equal(s.saved,saved);
+  assert.match(m.text,/Resume lead/);
+  follow(2);
+  assert.ok(s.saved>saved);
+  assert.equal(m.shots,0);
+});
+
+test('Lead saves real flight time on either route, with an unchanged final approach and landing',()=>{
+  for(const divert of [false,true]){
+    const fly=lead=>{
+      const run=divert?diversion():scenario();
+      if(!divert)run.draw();
+      const {m,f,s}=run;
+      run.join(lead);
+      assert.ok(s.kite.hidden&&!m.done&&m.index===2);
+      assert.equal(s.divert,divert);
+      assert.equal(m.button,'');
+      return {time:f.time,saved:s.saved};
+    };
+    const normal=fly(false),fast=fly(true);
+    assert.equal(normal.saved,0);
+    assert.ok(fast.saved>(divert?30:18));
+    assert.ok(Math.abs(normal.time-fast.time-fast.saved)<.3);
+  }
+});
+
+test('the debrief credits a no-shot return and the time earned without changing the ribbon',()=>{
+  const {m,s,step}=recoverAtCarrier(true);
+  for(let i=0;i<300&&!m.done;i++)step();
+  assert.ok(m.done&&s.clean&&s.flags.carrier);
+  assert.match(s.reward,/without firing/);
+  assert.match(s.reward,/saved 19 s/);
 });
 
 test('neither a runway stop without diversion nor missing the wire can grant supplies',()=>{

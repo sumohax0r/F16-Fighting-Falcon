@@ -16,17 +16,29 @@ const width=N*scenerySites.length,pixels=new Uint8Array(width*N*4);
 const stocking=[0,.04,.16,.055,.43,.98,.93,.96];
 const broadleaf=[0,.35,.39,.56,.32,.035,.96,.46];
 const sources={alder:ALDER,glacier:GLACIER};
-for(const [index,site] of scenerySites.entries()){
-  const map=sources[site.name];
-  for(let j=0;j<N;j++)for(let i=0;i<N;i++){
-    const n=map[j*N+i],kind=n>>5,h=n&31;
-    const k=4*(j*width+index*N+i);
-    pixels[k]=round(255*stocking[kind]*(.70+.30*min(1,h/15)));
-    pixels[k+1]=round(h*255/31);
-    pixels[k+2]=round(255*broadleaf[kind]);
-    // Carry cultivated area on the same fetch. Linear filtering on the
-    // coverage mask leaves soft field margins at the resolution limit.
-    pixels[k+3]=kind===3?255:0;
+// Decode the 256 possible class/height combinations once. Both views
+// use native word order so copying a texel preserves its RGBA byte order.
+const pages=scenerySites.map(({name,x,z,size},index)=>{
+  const cell=size/N;
+  return {name,x,z,half:size*.5,cell,warp:max(0,cell-40)*.84,fade:max(800,size/16),start:index*N};
+});
+{
+  const palette=new Uint8Array(256*4);
+  for(let n=0;n<256;n++){
+    const kind=n>>5,h=n&31;
+    palette[4*n]=round(255*stocking[kind]*(.70+.30*min(1,h/15)));
+    palette[4*n+1]=round(h*255/31);
+    palette[4*n+2]=round(255*broadleaf[kind]);
+    // Filter the coverage mask to soften field margins.
+    palette[4*n+3]=kind===3?255:0;
+  }
+  const colors=new Uint32Array(palette.buffer),atlas=new Uint32Array(pixels.buffer);
+  for(const {name,start} of pages){
+    const map=sources[name];
+    for(let j=0;j<N;j++){
+      const row=j*width+start;
+      for(let i=0;i<N;i++)atlas[row+i]=colors[map[j*N+i]];
+    }
   }
 }
 
@@ -41,9 +53,9 @@ export function forestSurveyMap(){
 // Reject an entire placement tile before walking the roots. Reuse the
 // same sample object for every candidate, including the distant groves.
 export function forestSite(x,z,pad=0){
-  for(let i=0;i<scenerySites.length;i++){
-    const s=scenerySites[i];
-    if(abs(x-s.x)<s.size*.5+pad&&abs(z-s.z)<s.size*.5+pad)return i;
+  for(let i=0;i<pages.length;i++){
+    const s=pages[i];
+    if(abs(x-s.x)<s.half+pad&&abs(z-s.z)<s.half+pad)return i;
   }
   return -1;
 }
@@ -53,18 +65,18 @@ function filtered(k,fx,fy){
         +(pixels[j]*(1-fx)+pixels[j+4]*fx)*fy)/255;
 }
 export function sampleForest(x,z,out={},index=forestSite(x,z),stand=.5,grove=.5){
-  const s=scenerySites[index],dx=s?x-s.x:Infinity,dz=s?z-s.z:Infinity;
-  const d=(s?s.size*.5:0)-max(abs(dx),abs(dz));
+  const s=pages[index],dx=s?x-s.x:Infinity,dz=s?z-s.z:Infinity;
+  const d=(s?s.half:0)-max(abs(dx),abs(dz));
   if(d<=0){
     out.weight=out.stock=out.height=out.leaf=0;
     return out;
   }
   // Let existing 311 m stand and 109 m grove noise bend coarse class
   // boundaries. No new random seeds, geometry or extra texture reads.
-  const cell=s.size/N,warp=max(0,cell-40)*.84,fade=max(800,s.size/16);
+  const {cell,warp,fade}=s;
   const u=max(0,min(N-1,(dx+warp*(stand-.5))/cell+N*.5-.5));
   const v=max(0,min(N-1,(dz+warp*(grove-.5))/cell+N*.5-.5));
-  const i=min(N-2,floor(u)),j=min(N-2,floor(v)),k=4*(j*width+N*index+i);
+  const i=min(N-2,floor(u)),j=min(N-2,floor(v)),k=4*(j*width+s.start+i);
   const fx=u-i,fy=v-j,t=min(1,d/fade);
   out.stock=filtered(k,fx,fy);
   out.height=filtered(k+1,fx,fy)*31;
@@ -87,6 +99,7 @@ function smooth(a,b,x){
 // treeline. In our river valley, let local moisture and exposure reclaim
 // sheltered benches. Keep the measured height of mature stands intact.
 export function valleyShelter(stand,y,grade){
+  if(stand.stock>=.65||y>=1080)return;
   const barren=(1-smooth(.15,.65,stand.stock))*(1-smooth(390,1080,y));
   const bank=1-smooth(155,420,y);
   stand.weight*=1-barren*(.31+.11*(1-smooth(.24,2.35,grade))+.19*bank);
@@ -95,9 +108,8 @@ export function valleyShelter(stand,y,grade){
 
 export const forestSurveyGLSL=`
 uniform sampler2D forestSurvey;
-// The footprint can expand by orders of magnitude at a grazing angle.
-// Inset both edges by half a texel of the coarser mip to keep unrelated
-// surveys from bleeding together. Weight the border in world metres.
+// The two surveys share a horizontal seam. A continuous guard band avoids
+// jumping a row of trees as the footprint crosses an integer mip level.
 vec4 surveyedForest(vec2 xz,float footprint,vec2 grain,out float crops){
   crops=0.;
   vec2 q;
@@ -107,22 +119,26 @@ vec4 surveyedForest(vec2 xz,float footprint,vec2 grain,out float crops){
     q=xz-vec2(${x}.,${z}.);page=${i}.;side=${size}.;
   }else`).join('')} return vec4(0.);
   float cell=side/${N}.;
-  float lod=clamp(log2(max(1.,footprint/cell)),0.,5.);
-  float pad=.5*exp2(ceil(lod))/${N}.;
+  float span=footprint/cell;
+  float lod=log2(clamp(span,1.,32.));
+  // Half a texel at the coarser mip is at most one footprint, capped
+  // at 16 base texels for mip 5. The texture clamps vertically itself.
+  float pad=clamp(span,.5,16.)/${N}.;
   vec2 offset=max(0.,cell-40.)*.84*(grain-.5);
-  vec2 uv=clamp(.5+(q+offset)/side,vec2(pad),vec2(1.-pad));
-  uv.x=(uv.x+page)/${scenerySites.length}.;
+  vec2 uv=.5+(q+offset)/side;
+  uv.x=(clamp(uv.x,pad,1.-pad)+page)/${scenerySites.length}.;
   vec4 values=textureLod(forestSurvey,uv,lod);
-  crops=values.a;
   float edge=side*.5-max(abs(q.x),abs(q.y));
-  return vec4(values.rgb,smoothstep(0.,max(800.,side/16.),edge));
+  float weight=smoothstep(0.,max(800.,side/16.),edge);
+  crops=values.a*weight;
+  return vec4(values.rgb,weight);
 }
 vec4 surveyedForest(vec2 xz,float footprint){
   float unused;
   return surveyedForest(xz,footprint,vec2(.5),unused);
 }
 vec4 valleyShelter(vec4 stand,float y,float grade,vec2 xz){
-  if(stand.a==0.||any(greaterThan(abs(xz-vec2(${glacier.x}.,${glacier.z}.)),vec2(${glacier.size*.5}.))))return stand;
+  if(stand.a==0.||stand.r>=.65||y>=1080.||any(greaterThan(abs(xz-vec2(${glacier.x}.,${glacier.z}.)),vec2(${glacier.size*.5}.))))return stand;
   float barren=(1.-smoothstep(.15,.65,stand.r))*(1.-smoothstep(390.,1080.,y));
   float bank=1.-smoothstep(155.,420.,y);
   stand.a*=1.-barren*(.31+.11*(1.-smoothstep(.24,2.35,grade))+.19*bank);
@@ -133,9 +149,12 @@ float surveyedCover(float thicket,vec4 stand){
   return mix(thicket,stand.r*(.73+.27*thicket),.84*stand.a);
 }
 vec3 surveyedTint(vec3 spruce,vec4 stand){
-  // Dense mature conifers cast deeper shade. Low mixed woods have
-  // more yellow-green foliage in the sunlit upper crown.
-  vec3 hue=mix(vec3(.88,.96,1.09),vec3(1.36,1.20,.90),stand.b);
-  return spruce*mix(vec3(1.),hue*(1.16-.29*stand.g),stand.a);
+  if(stand.a==0.)return spruce;
+  // Skylight fills the shade in tall, closed stands. Preserve warmer
+  // sunlit gaps in open woodland even when its tallest trees are old.
+  float closure=stand.r*stand.g;
+  vec3 hue=mix(vec3(.91,.98,1.04),vec3(1.27,1.16,.88),stand.b);
+  vec3 light=vec3(1.14,1.14,1.07)-vec3(.39,.31,.13)*closure;
+  return spruce*mix(vec3(1.),hue*light,stand.a);
 }
 `;

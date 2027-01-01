@@ -12,109 +12,160 @@
   --bottom:max(4vh,env(safe-area-inset-bottom),12px);
   --left:max(var(--side),env(safe-area-inset-left));
   --right:max(var(--side),env(safe-area-inset-right));
-  padding:0;backdrop-filter:none;background:#05111e;
+  --label:clamp(14px,1.06vw,23px);
+  grid-template:minmax(0,1fr)/minmax(0,1fr);padding:0;backdrop-filter:none;background:var(--ink);
 }
-.storyMode #panel{position:relative;width:100%;height:100%;padding:0;border:none;overflow:hidden;box-shadow:none;animation:none}
+#shade.storyMode #panel{position:relative;width:100%;min-width:0;height:100%;padding:0;border:none;border-radius:0;overflow:hidden;box-shadow:none;animation:none;background:var(--ink)}
 .storyMode .panelTop{display:contents}
 .storyMode #panelHeading{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(100%)}
 #shade.storyMode #panel #close{position:absolute;right:var(--right);top:var(--top);z-index:2;min-height:44px}
 .storyMode #content{margin:0;height:100%;display:flex;flex-direction:column;padding:var(--top) var(--right) var(--bottom) var(--left)}
-.storyBrand{position:relative;display:flex;align-items:center;gap:1em;z-index:1;min-height:44px;color:#fff;font:700 italic clamp(15px,1.45vw,31px) Chakra,sans-serif;letter-spacing:.13em;text-transform:uppercase;text-shadow:0 2px 9px #061421}
-.storyBrand img{width:3.5em}
-.storyBrand:after{content:'';height:1px;flex:1;background:#d1e6ff57;margin-right:max(95px,9vw)}
-.storyBoard{display:grid;grid-template-columns:minmax(310px,34%) 1fr;flex:1;min-height:0;gap:4vw;margin-top:3vh}
-.storyMode h3{margin:0;font:700 clamp(30px,3.5vw,86px)/.98 Cond,sans-serif;text-transform:uppercase;letter-spacing:-.015em}
-.storyList{min-height:0;display:flex;flex-direction:column}
-.storyCount,.storyStamp,.storySlate,#storyRoster h4{font:700 clamp(14px,1.18vw,25px)/1.2 Raj,sans-serif;text-transform:uppercase;color:var(--accent);letter-spacing:.09em}
-.storyCount{margin:.75em 0 .4em}
-.storyCount span{display:flex;gap:3px;margin-top:.55em}
-.storyCount i{height:4px;flex:1;background:#b0cee142}
+.storyBrand{position:relative;display:flex;align-items:center;gap:.7em;z-index:1;min-height:44px;color:var(--text);font:italic 700 clamp(15px,1.45vw,31px)/1 Chakra,sans-serif;letter-spacing:.13em;text-transform:uppercase}
+.storyBrand img{width:1.9em}
+.storyBrand:after{content:'';height:1px;flex:1;background:var(--line);margin:0 max(95px,9vw) 0 .6em}
+.storyBoard{
+  --gap:4vw;--rail:clamp(268px,30vw,720px);
+  display:grid;grid-template-columns:var(--rail) minmax(0,1fr);flex:1;min-height:0;gap:var(--gap);margin-top:3vh
+}
+.storyMode h3{margin:0;font:700 clamp(30px,3.25vw,82px)/1 Cond,sans-serif;text-transform:uppercase;letter-spacing:-.012em;text-wrap:balance}
+.storyList{min-height:0;display:flex;flex-direction:column;padding-right:.4em}
+.storyCount,.storyStamp,.storySlate,#storyRoster h4{font:700 var(--label)/1.25 Cond,sans-serif;text-transform:uppercase;color:var(--accent);letter-spacing:.095em}
+.storyCount{margin:.85em 0 .6em}
+.storyCount span{display:flex;gap:3px;margin-top:.65em}
+.storyCount i{height:3px;flex:1;background:var(--line)}
 .storyCount i:nth-child(5n+1):not(:first-child){margin-left:5px}
 .storyCount i.flown{background:var(--accent)}
-.storyGuide{display:flex;justify-content:space-between;gap:.4em;color:#e0efff;font:600 clamp(14px,1.1vw,24px)/1.35 Cond,sans-serif}
-#storyScroll{color:var(--accent)}
-#storyRoster{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#a1baca61 transparent;padding-right:8px}
-#storyRoster h4{margin:1.2em 0 .6em;color:#dceeff}
-#storyRoster button{display:grid;grid-template-columns:1.4em 1fr 1em;gap:.6em;align-items:center;text-align:left;padding:.52em .68em;width:100%;background:none;border:none;border-radius:0;border-top:1px solid var(--line);min-height:44px;font:600 clamp(18px,min(1.8vw,3vh),39px)/1.1 Cond,sans-serif;text-transform:uppercase}
-#storyRoster button span{font:500 .7em Mono,monospace}
+.storyGuide{display:flex;justify-content:space-between;gap:.4em;color:var(--dim);font:600 var(--label)/1.35 Cond,sans-serif;letter-spacing:.025em}
+#storyScroll{color:var(--text)}
+#storyRoster,#storyDescription,.storyCaption{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--dim) transparent}
+#storyRoster{margin-right:-.4em;padding-right:.4em}
+#storyRoster h4{margin:1.45em 0 .7em;color:var(--text)}
+#storyRoster button{
+  display:grid;grid-template-columns:1.4em minmax(0,1fr) 1em;gap:.6em;align-items:center;text-align:left;
+  padding:.55em .68em;width:100%;background:none;border:none;border-radius:0;border-top:1px solid var(--line);min-height:44px;
+  font:600 clamp(18px,min(1.62vw,2.85vh),38px)/1.1 Cond,sans-serif;letter-spacing:.025em;text-transform:uppercase
+}
+#storyRoster button span{font:500 max(13px,.68em) Mono,monospace;color:var(--dim)}
 #storyRoster i{display:flex;justify-content:center;color:var(--accent);font:normal .82em system-ui}
 #storyRoster svg{width:1em}
-#storyRoster button:disabled{color:#94a7b7;cursor:default}
+#storyRoster button:disabled{color:var(--dim);cursor:default}
 #storyRoster button:disabled i{color:inherit}
-#storyRoster button:enabled:hover{background:#c4e1ff20}
-#storyRoster button[aria-pressed=true],#storyRoster button[aria-pressed=true]:hover{background:linear-gradient(100deg,var(--accent),#ffcd66);color:#091721;clip-path:polygon(0 0,100% 0,97% 100%,0 100%);padding-right:1.15em}
-#storyRoster button[aria-pressed=true] i{color:inherit}
-#storyRoster button:focus-visible{outline-offset:-4px;outline-color:#071420}
+#storyRoster button[aria-pressed=false]:hover{background:rgb(var(--cool)/.85)}
+#storyRoster button[aria-pressed=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 11%,var(--ink));box-shadow:inset .17em 0 var(--accent);font-weight:700}
+#storyRoster button[aria-pressed=true] span{color:inherit}
+#storyRoster button:focus-visible{outline:2px solid var(--text);outline-offset:-3px}
 .storyPreview{min-width:0;min-height:0;display:flex;align-items:end}
 #storyLandscape,.storyStill{position:absolute;inset:0;pointer-events:none}
-#storyLandscape{left:31%;overflow:hidden}
+#storyLandscape{left:calc(var(--left) + var(--rail));overflow:hidden}
 #storyLandscape img,.storyStill img{display:block;width:100%;height:100%;object-fit:cover}
-#storyLandscape:after,.storyStill:after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#071420,transparent 27%),linear-gradient(0deg,#030c17 2%,#04101dec 23%,#04101d91 42%,transparent 68%,#06111e85)}
-.storyList,.storySummary{position:relative;z-index:1}
-.storySummary{max-height:100%;overflow:auto;width:min(100%,52em);padding:1em 0 1vh;text-shadow:0 2px 8px #010914;font-size:clamp(16px,1.42vw,31px)}
-.storySummary{display:flex;flex-direction:column;background:linear-gradient(0deg,#05111edf,#05111e99 84%,transparent)}
-#storyDescription{overflow:auto;min-height:5em;scrollbar-width:thin}
+#storyLandscape:after,.storyStill:after{content:'';position:absolute;inset:0}
+#storyLandscape:after{background:linear-gradient(90deg,var(--ink),transparent 25%),linear-gradient(180deg,rgb(var(--slate)/.6),transparent 22%)}
+.storyList{position:relative;z-index:1}
+.storySummary{position:relative;z-index:0;container-type:inline-size;display:flex;flex-direction:column;width:100%;max-height:100%;font-size:clamp(16px,1.34vw,29px)}
+/* Fade the artwork beneath the full text area, even when a file runs long. */
+.storySummary:before{
+  content:'';position:absolute;z-index:-1;pointer-events:none;
+  inset:-12vh calc(-1 * var(--right)) calc(-1 * var(--bottom)) calc(-1 * var(--gap));
+  background:linear-gradient(0deg,var(--ink),rgb(var(--slate)/.86) 50%,rgb(var(--slate)/.72) calc(100% - 12vh),transparent)
+}
+#storyDescription{padding-right:.4em}
 #storyDescription:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-.storySummary h3{font-size:clamp(42px,5.4vw,135px);margin-top:.14em}
-#content .storySummary p{color:white;max-width:52ch;line-height:1.36;margin:.78em 0 1.25em;text-wrap:pretty}
-.storyActions,.storyControls{display:flex;align-items:stretch;gap:10px}
-.storyActions button,.storyControls button{font:700 clamp(18px,1.58vw,36px)/1 Cond,sans-serif;text-transform:uppercase;padding:.7em 1em;min-height:44px;letter-spacing:.04em;border-radius:0}
-.storyActions{flex-wrap:wrap}
-.storyActions .primary{flex:1 0 auto;max-width:16em;justify-content:space-between}
+.storySummary h3{font-size:clamp(32px,min(10cqi,8.7vh),128px);margin-top:.12em}
+#content .storySummary p{color:var(--text);max-width:52ch;line-height:1.45;margin:.75em 0 0;text-wrap:pretty}
+.storyActions,.storyControls{display:flex;flex:none;align-items:stretch;gap:clamp(8px,.75vw,16px)}
+.storyActions button,.storyControls button{
+  font:700 clamp(18px,1.45vw,32px)/1.1 Cond,sans-serif;text-transform:uppercase;letter-spacing:.04em;
+  padding:.68em .95em;min-height:44px;min-width:0;border-radius:0;background:rgb(var(--slate)/.8)
+}
+.storyActions{flex-wrap:wrap;margin-top:1.2em}
+.storyActions .primary{flex:1 0 auto;max-width:14em;justify-content:space-between;clip-path:none}
+.storyActions .primary:after{flex:none;margin:0 .14em 0 0}
+.storyActions .primary,#storyStep{background:var(--accent);color:var(--ink);border-color:var(--accent)}
+.storyActions button:focus-visible,.storyControls button:focus-visible{outline-offset:2px}
+.storyActions .primary:focus-visible,#storyStep:focus-visible{outline:2px solid var(--ink);outline-offset:-4px}
+.storyActions .primary[data-pad-focus]:focus,#storyStep[data-pad-focus]:focus{box-shadow:inset 0 0 0 5px var(--ink)}
+.storyActions button:not(.primary):hover,.storyControls button:not(#storyStep):hover{border-color:var(--accent);color:var(--accent)}
+#storyStep:hover{filter:brightness(1.08)}
 #shade.storyFilm #content{padding:0}
 #shade.storyFilm #close{display:none}
 .storyReel{position:relative;overflow:hidden;isolation:isolate;display:flex;flex-direction:column;justify-content:end;height:100%;padding:var(--top) var(--right) var(--bottom) var(--left);background:#02060a}
 .storyStill{z-index:-1;inset:5vh 0 7vh;overflow:hidden;animation:storyFade .78s ease-out}
 .storyStill img{transform:scale(calc(1 + var(--shot)*.045));transform-origin:55% 42%;transition:transform 5.8s ease-out}
 .storyStill:after{background:linear-gradient(0deg,#02060a,#020712eb 14%,#02071299 30%,transparent 55%,#01091966)}
-.storySlate{margin-bottom:auto;color:white;text-shadow:0 1px 6px #02060a}
-.storyCaption{max-width:50em;font-size:clamp(21px,2.5vw,54px);padding-bottom:2vh}
-.storyCaption .storyStamp{font-size:.67em;letter-spacing:.15em}
-#content .storyCaption p{font:600 1em/1.2 Barlow,sans-serif;color:#fff;margin:.35em 0;max-width:46ch;text-shadow:0 2px 8px #000;text-wrap:balance;animation:storyFade .4s ease-out}
+.storySlate{margin-bottom:auto;color:var(--text);text-shadow:0 1px 6px #02060a}
+.storyCaption{max-width:50em;font-size:clamp(21px,min(2.45vw,4.4vh),52px);padding-bottom:2.8vh;text-shadow:0 2px 7px #000}
+.storyCaption .storyStamp{font-size:max(15px,.62em);letter-spacing:.12em}
+#content .storyCaption p{font:600 1em/1.27 Barlow,sans-serif;color:var(--text);margin:.35em 0 0;max-width:46ch;text-wrap:balance;animation:storyFade .4s ease-out}
 .storyControls{align-items:center}
-.storyControls button{font-size:clamp(16px,1.3vw,28px)}
-.storyTrack{flex:1;height:2px;background:#b8dcef40;margin-right:2vw}
+.storyControls button{font-size:clamp(16px,1.28vw,28px);min-width:7em}
+.storyTrack{flex:1;height:3px;background:var(--line);margin-right:2vw}
 .storyTrack span{display:block;width:100%;height:100%;background:var(--accent);transform-origin:left}
 @keyframes storyFade{from{opacity:0}}
+/* The preview shares a row with the roster on landscape phones. Measure
+   its own space so the controls also fit on portrait tablets. */
+@container (max-width:550px){
+  .storyActions button{padding:.55em .62em;font-size:16px;gap:.55em}
+}
+@container (max-width:440px){
+  .storyActions{display:grid;grid-template-columns:1.12fr 1fr;gap:8px}
+  .storyActions .primary{max-width:none}
+  .storyActions:has(#storyReplay:not([hidden])) .primary{grid-column:1/-1}
+}
 @media(max-height:540px){
-  .storyBoard{grid-template-columns:minmax(225px,36%) 1fr;gap:3vw;margin-top:1vh}
-  .storyMode h3{font-size:clamp(24px,3.55vw,37px)}
+  .storyBoard{--rail:clamp(222px,32vw,340px);--gap:3vw;margin-top:1vh}
+  .storyList h3{font-size:clamp(24px,3.55vw,37px)}
   .storyCount{margin:.38em 0}
+  .storyCount span{margin-top:.35em}
   #storyRoster h4{margin:.6em 0 .35em}
-  #storyRoster button{font-size:16px}
-  .storySummary{font-size:15px;padding:0;max-height:100%;overflow:auto}
-  #content .storySummary p{margin:.45em 0 .8em}
+  #storyRoster button{font-size:16px;gap:.42em;padding-inline:.48em}
+  #content .storySummary p{margin-top:.45em;line-height:1.34}
+  .storyActions{margin-top:.65em}
   .storyActions button,.storyControls button{padding:.52em .68em;font-size:16px;gap:.5em}
 }
 @media(orientation:portrait){
   .storyStill img{object-fit:contain;object-position:center 32%}
 }
 @media(max-width:670px) and (orientation:portrait),(max-width:520px){
-  .storyBoard{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;gap:1.5vh;margin-top:1vh}
+  .storyBoard{--gap:var(--left);grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) min(44vh,360px);gap:1.5vh;margin-top:1vh}
   #storyLandscape{left:0}
-  #storyLandscape:after{background:linear-gradient(0deg,#020b14 4%,#061320da 32%,#06132091 68%,#061320d9)}
-  .storyList{background:linear-gradient(90deg,#051320eb,transparent);text-shadow:0 1px 5px #05111d}
-  #storyRoster button:disabled{color:#ccdae5}
-  #storyRoster button[aria-pressed=true]{text-shadow:none}
-  .storySummary{padding:0;max-height:46vh;overflow:auto}
-  .storySummary h3{font-size:34px}
-  #content .storySummary p{margin:.46em 0 .85em}
-  .storyActions button,.storyControls button{padding:.6em;font-size:16px;gap:.6em}
-  .storyControls{display:grid;grid-template-columns:repeat(3,1fr)}
+  #storyLandscape:after{background:linear-gradient(180deg,rgb(var(--slate)/.93),rgb(var(--slate)/.75) 52%,transparent 77%)}
+  .storyList{padding-right:0}
+  .storyCount{margin:.55em 0}
+  #storyRoster h4{margin:.75em 0 .5em}
+  .storySummary h3{font-size:clamp(32px,9.6vw,48px)}
+  #content .storySummary p{margin-top:.5em;line-height:1.38}
+  .storyActions{margin-top:.8em}
+}
+@media(max-width:570px){
+  .storyControls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .storyControls button{min-width:0;padding:.6em .32em;font-size:16px;letter-spacing:.025em}
   .storyTrack{grid-column:1/-1;margin:0 0 1vh}
   .storyBrand:after{display:none}
 }
 @media(max-width:520px) and (max-height:460px){
-  .storyBoard{overflow:auto;grid-template-rows:200px auto}
-  .storySummary{max-height:none}
-  .storyPreview{align-items:start}
-  #storyRoster{overscroll-behavior:auto}
+  .storyBoard{overflow:auto;grid-template-rows:200px 245px}
+  #storyRoster,#storyDescription{overscroll-behavior:auto}
 }
+.storyReel.signOff .storyStill{opacity:0;transition:opacity 2s}
+.storyReel.signOff .storySlate{opacity:0}
 @media(prefers-reduced-motion:reduce){
   .storyStill img{transition:none;transform:none}
   #content .storyCaption p,.storyStill{animation:none}
+  .storyReel.signOff .storyStill{transition:none}
 }
-.storyMode #panel{background:#071420;min-width:0}
-.storyReel.signOff .storyStill{opacity:0;transition:opacity 2s}
-.storyReel.signOff .storySlate{opacity:0}
-@media(prefers-reduced-motion:reduce){.storyReel.signOff .storyStill{transition:none}}
+
+/* A written insert is distinct from the radio captions. Keep the pilot's
+   reading controls and the archive at the same scale on short screens. */
+#content .sortieBrief .story:has(.campaignBrief){display:block}
+.storyReplayNote{color:var(--dim);font:600 .95em/1.3 Cond,sans-serif;margin-top:.7em}
+.storyLetter{border-left:2px solid var(--accent);padding:.2em 0 .2em 1em;margin-top:1.15em}
+#content .storyLetter p{margin:.46em 0 0;text-wrap:pretty;color:var(--text)}
+.storyReel.reading .storySlate{opacity:1;margin-bottom:0}
+.storyReel.reading .storyCaption{font-size:clamp(18px,1.9vw,40px);margin-block:auto;padding:1em 0;text-shadow:none}
+.storyReel.reading .storyLetter{background:rgb(var(--slate)/.91);max-width:34em;margin:0;padding:1em 1.3em}
+.storyReel.reading .storyStamp{font-size:clamp(14px,.68em,25px)}
+#content .storyReel.reading .storyLetter p{font-weight:500;line-height:1.45;max-width:58ch;text-wrap:pretty}
+@media(max-height:440px),(max-width:420px){
+  .storyReel.reading .storyLetter{padding:.55em .85em}
+  .storyReel.reading .storyCaption{font-size:16px;padding:.5em 0}
+}

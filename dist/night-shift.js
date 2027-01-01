@@ -9,6 +9,7 @@ import {Quaternion} from './three.module.js';
 import {actor,burst,clock,facing,nm} from './story-tools.js';
 
 const start=[-20100,1800,13800],speed=180,turn=22,straight=34,exit=86;
+const dashRamp=4,dashBoost=.5,dashDeadline=exit-9;
 const course=-18*RAD,rate=course/(straight-turn),radius=speed/rate;
 const forward=position(Math.sin(course),0,-Math.cos(course)),right=position(-forward.z,0,forward.x);
 function track(t,p=position()){
@@ -21,7 +22,7 @@ const spec={
   brief:'Defend two bombers carrying emergency generators to the western islands.',
   story:'The islands have gone black. Lantern One is leading Two by sight. Two’s navigation lights are out, and a pair of Moth raiders have spotted the gap.',
   order:'Lantern Two · I can just make out Lead. Come up on my wing before the coast.',
-  detail:'Keep Lantern Two ahead within 1 NM for three seconds before the turn. Adjust speed to stay half a mile behind. Center each Moth inside 3 NM. On lock, press Space or tap Fire. Bank and pull if targeted. If a missile targets Lantern Two, lock it and fire again. Two hits bring her down.',
+  detail:'Keep Lantern Two ahead within 1 NM for three seconds before the turn. Center each Moth inside 3 NM. On lock, press Space or tap Fire. Bank and pull if targeted. Intercept missiles aimed at Two. Two hits bring her down. Keep her unharmed to try a faster finish. Close to 0.35 NM behind Two and press Dash, then match 480 kt.',
   outcome:'Both generators made it across the water.',
   lesson:'For Blackout escort, keep both bombers untouched. Watch high right for Moth Two and track its missile as soon as it launches.',
   facts:[['Station','1 NM'],['Course','342°'],['Fire','3 NM']],
@@ -39,7 +40,8 @@ function prepare(m,s){
     jet.hidden=true;
     return {jet,at,side:i?1:-1,release:i?[11,17]:[5],shots:0};
   });
-  Object.assign(s,{visual:0,hits:0,label:s.two.label,lock:0,kills:0,intercepts:0});
+  Object.assign(s,{visual:0,hits:0,label:s.two.label,lock:0,kills:0,intercepts:0,
+    dashAt:null,crossAt:exit});
   m.target=s.two.pos;
 }
 
@@ -158,15 +160,47 @@ function weapons(f,m,s,dt,play,toast,ground){
   return true;
 }
 
+// The two crews accelerate together along the original route. Advance only
+// their position on that route, leaving the flight and radio clocks alone.
+function routeTime(s,t){
+  if(s.dashAt==null)return t;
+  const age=t-s.dashAt;
+  return t+dashBoost*(age<dashRamp?age*age/(2*dashRamp):age-dashRamp/2);
+}
+
+function crossing(f,m,s,range,play,toast){
+  if(s.dashAt==null&&!s.hits&&range<=NM&&f.time<=dashDeadline){
+    const p=s.two.pos;
+    const behind=(p.x-f.pos.x)*forward.x+(p.z-f.pos.z)*forward.z;
+    m.button='Dash';
+    m.ready=range<=.35*NM&&behind>.8*range&&facing(f,p)>.8;
+    const launch=m.ready&&s.dashReady&&m.action;
+    s.dashReady=m.ready;
+    if(!launch){
+      m.text=(m.ready?'Dash for a faster time':'Optional Dash · 0.35 NM behind')+
+        ' · '+Math.ceil(dashDeadline-f.time)+' s left';
+      return;
+    }
+    s.dashAt=f.time;
+    s.crossAt=exit-(exit-f.time-dashRamp/2)*dashBoost/(1+dashBoost);
+    m.button='';m.ready=false;
+    play('gate');
+    toast('Dash · Stay within 1 NM of Two',3);
+  }
+  const cue=range>NM?'Rejoin within 1 NM':s.dashAt!=null?'Dash · Match 480 kt':'Hold 0.5 NM behind';
+  m.text=cue+'  ·  Safe line '+clock(s.crossAt-f.time);
+}
+
 function tick(f,m,dt,play,toast,ground,s){
   const t=f.time,angle=rate*clamp(t-turn,0,straight-turn);
-  track(Math.min(exit,t),s.two.pos);
+  const travel=Math.min(exit,routeTime(s,t));
+  track(travel,s.two.pos);
   s.one.pos.copy(s.two.pos).add(position(540*Math.sin(angle)-320*Math.cos(angle),
     45,-540*Math.cos(angle)-320*Math.sin(angle)));
   s.one.hdg=s.two.hdg=angle;
   s.one.bank=s.two.bank=-.44*clamp(Math.min(t-turn,straight-t)/2);
   const range=f.pos.distanceTo(s.two.pos),close=range<=NM;
-  m.ratio=clamp(t/exit);
+  m.ratio=clamp(travel/exit);
   m.target=s.two.pos;s.label=s.two.label;
   const change=range-(s.lastRange??range);
   s.lastRange=range;
@@ -204,19 +238,21 @@ function tick(f,m,dt,play,toast,ground,s){
   }
   if(f.failure)return;
   if(s.clear){
+    crossing(f,m,s,range,play,toast);
     s.formation=close?(s.formation??0)+dt:0;
-    if(!s.runway&&t>=exit-6&&s.formation>=3&&t>=m.until){
+    if(!s.runway&&t>=s.crossAt-6&&s.formation>=3&&t>=m.until){
       s.runway=true;
       transmit(m,f,'Lantern Two · There’s the runway. Let’s get those lights back on.');
     }
   }
-  if(t>=exit){
+  if(t>=s.crossAt){
     if(s.kills<2)f.failure='A raider crossed the safe line. Shoot down both Moths.';
     else if(!close)f.failure='The bombers crossed alone. Rejoin within one mile of Two.';
     else{
       m.done=true;s.clean=s.hits===0;
       s.reward=(s.clean?'Both generators delivered.':'Lantern Two crossed on three engines.')+
         ' Bomber hits '+s.hits+' · Intercepts '+s.intercepts+' · Your damage '+Math.round(f.damage*100)+'%';
+      if(s.dashAt!=null)s.reward+=' · Dash saved '+(exit-s.crossAt).toFixed(1)+' s';
       m.text='Both crews safe';
       if(!s.runway)transmit(m,f,'Lantern Two · There’s the runway. Let’s get those lights back on.');
     }

@@ -13,14 +13,14 @@ const fetchBefore=globalThis.fetch;
 globalThis.fetch=async url=>new Response(await readFile(url));
 try{await createTerrain(new Scene()).ready}finally{globalThis.fetch=fetchBefore}
 const quiet=()=>{},dt=1/60;
-function fly({approach=320,ignore=false,miss=false}={}){
+function fly({approach=320,ignore=false,miss=false,pilot=false}={}){
   const f=new Flight(chapter.spec.start,ground,quiet);
-  const s={actors:[],flags:{}},m={id:29,storyFlight:s,difficulty:1,rockets:[],shots:0,
+  const s={actors:[],flags:{c03:pilot}},m={id:29,storyFlight:s,difficulty:1,rockets:[],shots:0,
     path:chapter.spec.route.map(p=>position(...p))};
   attach(f,m,{});
   chapter.prepare(m,s);
   const beats=new Set(),scan=[],health=new Set();
-  let sound;
+  let sound,opening,impact,preview=false;
   const play=cue=>sound=cue;
   const toast=text=>{if(/scan/i.test(text))scan.push([text,sound])};
   let climb=0,rejoin=false;
@@ -40,6 +40,10 @@ function fly({approach=320,ignore=false,miss=false}={}){
     f.step(dt,input,true,1);
     m.button='';m.aim=0;m.ready=false;m.warning='';
     chapter.tick(f,m,dt,play,toast,ground,s);
+    opening??=s.status;
+    if(s.rounds===3&&!s.shell.hidden)impact??=s.status;
+    if(s.phase==='survey'&&s.covered&&m.lead===m.path[2])preview=true;
+    if(s.phase==='return'||s.phase==='ack')assert.equal(m.lead,null);
     if(s.phase==='ambush')health.add(s.status.split(' · ')[0]);
     if(s.beat)beats.add(s.beat);
     if(i%30===0){
@@ -54,13 +58,16 @@ function fly({approach=320,ignore=false,miss=false}={}){
       if(!s.shell.hidden)assert.ok(s.shell.pos.y>ground(s.shell.pos.x,s.shell.pos.z));
     }
   }
-  return {f,m,s,beats,rejoin,scan,health};
+  return {f,m,s,beats,rejoin,scan,health,opening,impact,preview};
 }
 
 test('Paper Cargo · missile strike, airborne intercept and low road pass using assisted controls',t=>{
-  const {f,m,s,beats}=fly();
+  const {f,m,s,beats,opening,preview}=fly();
   assert.ok(m.done,f.failure);
   assert.ok(s.clean);
+  assert.match(opening,/Salvo 3 in 1:38/);
+  assert.ok(preview);
+  assert.match(s.reward,/180 m on each side/);
   assert.ok(s.block.dead);
   assert.deepEqual([...beats],[1,2]);
   assert.equal(s.battle.kills,2);
@@ -71,13 +78,26 @@ test('Paper Cargo · missile strike, airborne intercept and low road pass using 
 });
 
 test('Paper Cargo · late arrival costs the charts but the book survives',t=>{
-  const {f,m,s,health}=fly({approach:232});
+  const {f,m,s,health,impact}=fly({approach:232});
+  assert.match(impact,/Impact in 0:08/);
   assert.deepEqual([...health],['Book truck HP 2/3']);
   assert.ok(m.done,f.failure);
   assert.equal(s.hits,1);
   assert.equal(s.clean,false);
   assert.match(s.reward,/spoiled/);
+  assert.match(s.reward,/3\/3/);
   t.diagnostic('Damaged truck '+f.time.toFixed(1)+' s');
+});
+
+test('Paper Cargo · the pilot buys enough time to keep the charts dry on the same approach',()=>{
+  const approach=270;
+  const {f,m,s,opening,impact}=fly({approach,pilot:true});
+  assert.match(fly({approach}).impact,/Impact in 0:08/);
+  assert.match(opening,/Pilot \+12 s · Salvo 3 in 1:50/);
+  assert.equal(impact,undefined);
+  assert.ok(m.done,f.failure);
+  assert.equal(s.hits,0);
+  assert.ok(s.clean);
 });
 
 test('Paper Cargo · leaving the roadblock intact loses the truck to actual salvos',()=>{

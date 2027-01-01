@@ -34,24 +34,28 @@ export function roofBank(layer,P,b,key,hand,peak,slope){
   const solar=kind>2,n=solar?Math.min(4,Math.floor(b.w*.5)):kind;
   const width=solar?1.08:1.21,span=n*width;
   const u=hand*b.w*.46-span/2,v=-b.d*.51;
-  const a=v-(solar?.87:.68),c=2*v-a;
-  const point=(x,z,y=.135)=>P(x,peak+z*slope+y,z);
-  const frame=solar?0x434d56:0x9a9c97;
-  const A=point(u,a),B=point(u+span,a),C=point(u+span,c),D=point(u,c);
-  layer.face(frame,[point(u-.1,a-.1,0),point(u+span+.1,a-.1,0),B,A]);
-  layer.face(frame,[point(u-.1,c+.1,0),point(u+span+.1,c+.1,0),C,D]);
+  // Roof lights have a broad apron on the downhill side. Tilt the solar
+  // rack up at the ridge, keeping the top within the old frame height.
+  const heel=v-(solar?.97:.78),head=2*v-heel;
+  const a=heel+(solar?.1:.24),c=head-.1;
+  const point=(x,z,y)=>P(x,peak+z*slope+y,z);
+  const low=x=>point(x,a,solar?.055:.135),high=x=>point(x,c,.135);
+  const frame=solar?0x434d56:0x858f93;
+  const apron=solar?0x889398:(key&16)?0x73968a:0xb5b8b2;
+  layer.face(apron,[point(u-.1,heel,0),point(u+span+.1,heel,0),low(u+span),low(u)]);
+  layer.face(frame,[point(u-.1,head,0),point(u+span+.1,head,0),high(u+span),high(u)]);
   for(const x of [u,u+span]){
     const outer=x===u?x-.1:x+.1;
-    layer.face(frame,[point(outer,a-.1,0),point(outer,c+.1,0),point(x,c),point(x,a)]);
+    layer.face(frame,[point(outer,heel,0),point(outer,head,0),high(x),low(x)]);
   }
   for(let i=0;i<n;i++){
     const x=u+i*width;
     layer.face(solar?0x1c3549:0x557788,
-      [point(x,a),point(x+width,a),point(x+width,c),point(x,c)],solar?-5:-4);
+      [low(x),low(x+width),high(x+width),high(x)],solar?-5:-4);
   }
 }
 
-const water=[0x488591,0x568b85,0x407e92];
+const water=[0x2d9da9,0x46a69d,0x308da7];
 const sedum=[0x728051,0x7c884c,0x596c44,0x909958];
 const planks=[0xbd9570,0xb58c69,0xbb926e];
 
@@ -60,26 +64,51 @@ const planks=[0xbd9570,0xb58c69,0xbb926e];
 // Keep the rim and the field together as a single middle-distance feature.
 export function roofDeck(layer,P,u,y,v,width,depth,use,key){
   const model=layer.fittings??layer;
-  const x=u-width/2,z=v-depth/2,a=x+width,b=z+depth,top=y+.24;
-  const rim=use==='pool'?0xe9e1cf:use==='solar'?0x636a6a:0x9e8970;
-  const strip=(x1,x2,z1,z2,color,surface=0)=>model.face(color,
-    [P(x1,top,z1),P(x2,top,z1),P(x2,top,z2),P(x1,top,z2)],surface);
-  const border=use==='pool'?.31:.15;
-  for(const t of [z,b])
-    model.face(rim,[P(x,y,t),P(a,y,t),P(a,top,t),P(x,top,t)]);
-  for(const t of [x,a])
-    model.face(rim,[P(t,y,z),P(t,y,b),P(t,top,b),P(t,top,z)]);
-  strip(x,a,z,z+border,rim);
-  strip(x,a,b-border,b,rim);
-  strip(x,x+border,z+border,b-border,rim);
-  strip(a-border,a,z+border,b-border,rim);
-  const count=use==='pool'?1:use==='solar'?Math.min(8,Math.round(width/1.3)):4;
-  const step=(width-2*border)/count;
-  for(let i=0;i<count;i++){
-    const left=x+border+i*step;
-    const palette=use==='pool'?water:use==='garden'?sedum:planks;
-    const color=use==='solar'?0x213e58:palette[((key>>>4)+i)%palette.length];
-    strip(left,left+step,z+border,b-border,color,use==='solar'?-5:0);
+  const pool=use==='pool',solar=use==='solar',garden=use==='garden';
+  const rim=pool?0xe9e1cf:solar?0x919a9e:garden?0xb7ad99:0x917058;
+  const side=pool?0xa6bfbc:solar?0x465158:garden?0x897968:0x6c5446;
+  const border=pool?.31:.15,lip=y+.24,top=lip-(pool?.105:garden?.055:.015);
+  const w=width*.5-border,d=depth*.5-border;
+  // Mitred coping falls towards the pool or soil. Reuse its four faces
+  // for the reveal, leaving a single continuous surface below the lip.
+  const ring=(r,h)=>[P(u-w-r,h,v-d-r),P(u+w+r,h,v-d-r),
+    P(u+w+r,h,v+d+r),P(u-w-r,h,v+d+r)];
+  const foot=ring(border,y),edge=ring(border,lip),inner=ring(0,top);
+  for(let i=0;i<4;i++){
+    const j=(i+1)%4;
+    model.face(side,[foot[i],foot[j],edge[j],edge[i]]);
+    model.face(rim,[edge[i],edge[j],inner[j],inner[i]]);
+  }
+  const tile=(x1,x2,z1,z2,color,surface=0,turn=false)=>{
+    const a=P(u+x1,top,v+z1),b=P(u+x2,top,v+z1);
+    const c=P(u+x2,top,v+z2),e=P(u+x1,top,v+z2);
+    model.face(color,turn?[b,c,e,a]:[a,b,c,e],surface);
+  };
+  const seed=key>>>4;
+  if(pool){
+    model.face(water[seed%water.length],inner);
+  }else if(garden){
+    // A narrow gravel walk separates a continuous hedge from two beds.
+    const path=(key&8?1:-1)*w*.28;
+    const left=path-.38,right=path+.38;
+    tile(left,right,-d,d,0xd4c8ac);
+    const x1=path<0?right:-w,x2=path<0?w:left;
+    tile(path<0?-w:right,path<0?left:w,-d,d,0x4c6940);
+    tile(x1,x2,-d,0,sedum[seed%4]);
+    tile(x1,x2,0,d,sedum[(seed+1)%4]);
+  }else if(solar){
+    // On deep decks split long strings into two rows. Turn the cell grid
+    // with landscape modules, using no more panes than the old single row.
+    const count=Math.max(1,Math.min(8,Math.round(width/1.3)));
+    const rows=count>=4&&d*count>2.5*w?2:1,cols=Math.floor(count/rows);
+    const dx=2*w/cols,dz=2*d/rows;
+    for(let i=0;i<cols;i++)for(let j=0;j<rows;j++){
+      tile(i*dx-w,(i+1)*dx-w,j*dz-d,(j+1)*dz-d,j?0x1d364e:0x213e58,-5,dx>dz);
+    }
+  }else{
+    // Lay four ribbed deck panels with opposing grain at each joint.
+    for(let i=0;i<2;i++)for(let j=0;j<2;j++)
+      tile((i-1)*w,i*w,(j-1)*d,j*d,planks[(seed+i+j)%3],-6,i!==j);
   }
 }
 
@@ -90,14 +119,22 @@ export function shopSign(layer,P,u,y,v,style,paint,key){
   if(!tenant)return;
   if(tenant===1)paint=0x237363;
   const p=(x,h,z=0)=>P(u+z,y+h,v+x);
-  const bracket=0x373f43,letter=0xffefd2;
+  const bracket=0x373f43,letter=0xffefd2,brass=0xcaa261;
+  const taper=tenant===5?.15:0;
   layer.face(bracket,[p(0,.44),p(.43,.77),p(.23,.77),p(0,.59)]);
   layer.face(bracket,[p(0,.77),p(1.69,.77),p(1.69,.88),p(0,.88)]);
-  layer.face(paint,[p(.35,-.55),p(1.55,-.55),p(1.55,.77),p(.35,.77)]);
-  layer.face(bracket,[p(0,.88,-.054),p(1.69,.88,-.054),p(1.69,.88,.054),p(0,.88,.054)]);
+  layer.face(paint,[p(.35+taper,-.55),p(1.55-taper,-.55),p(1.55,.77),p(.35,.77)]);
+  layer.face(tenant>3?brass:bracket,[p(0,.88,-.054),p(1.69,.88,-.054),p(1.69,.88,.054),p(0,.88,.054)]);
   for(const z of [-.028,.028]){
     const icon=(...coords)=>layer.face(letter,coords.map(([x,h])=>p(x,h,z)));
-    icon([.45,-.43],[1.45,-.43],[1.45,-.35],[.45,-.35]);
+    if(tenant===4){
+      // An open book. The bookmark replaces the stripe under the crest.
+      icon([.48,-.07],[.91,-.21],[.91,.38],[.48,.52]);
+      icon([.99,-.21],[1.42,-.07],[1.42,.52],[.99,.38]);
+      icon([.82,-.23],[1.08,-.23],[.95,-.43]);
+      continue;
+    }
+    icon([.45+taper,-.43],[1.45-taper,-.43],[1.45-taper,-.35],[.45+taper,-.35]);
     if(tenant===1){
       icon([.52,-.03],[1.38,-.03],[1.38,.23],[.52,.23]);
       icon([.82,-.32],[1.08,-.32],[1.08,-.03],[.82,-.03]);

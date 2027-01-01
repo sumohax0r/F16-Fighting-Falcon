@@ -234,7 +234,9 @@ function sight(f,m,dt,action,play,toast){
   m.button=s.override?'Override':'Release';
   if(s.queued){
     m.text='Release queued  ·  Keep centered';
-    if(m.ready&&s.releaseIn<=.08){
+    // Reward holding the queue through the centre of the green window.
+    // Use the closest simulation tick instead of a fixed early offset.
+    if(m.ready&&s.releaseIn<=dt*.5){
       s.queued=false;
       release(f,m,play);
     }
@@ -259,7 +261,13 @@ function impact(f,m,b,play,ground){
     s.site.disabled=true;s.site.hitTime=f.time;
     s.hits++;s.precision=clamp(1-miss/s.radius);
     m.blast=b.pos.clone();m.groundBlast=true;m.blastAge=0;m.bombMiss=false;
-    m.code='HIT';m.text='Target disabled';m.ratio=.9;
+    m.code='HIT';m.ratio=.9;
+    // The review lasts four seconds. Show the measured skill while the
+    // sight is still on the impact so a replay has a concrete target.
+    const precision=Math.floor(s.precision*100)+'% precision';
+    m.text=m.id===9?'Pass '+s.passes+' · '+precision:
+      m.id===10?Math.floor(s.guidance*100)+'% guided · Goal 95%':
+      precision+' · '+(s.evidence>=1?'Film saved':(Math.floor(s.evidence*60)/10).toFixed(1)+'/6 s filmed');
     damageReporter(m)?.(s.plan.kind);
   }else{
     s.misses++;
@@ -279,6 +287,7 @@ function descent(f,m,dt,play,ground){
     return;
   }
   b.previous.copy(b.pos);
+  const priorImpactIn=s.impactIn;
   freeBomb(f,b,dt,seaLevel);
   s.impactIn=max(0,b.time-b.age);
   const fraction=clamp(b.age/b.time);
@@ -288,7 +297,7 @@ function descent(f,m,dt,play,ground){
       b.lost=clamp(b.lost+dt*(painted?-1.65:1),0,2.5);
       if(b.lost>=2.5)b.blind=true;
       if(painted&&!b.blind)b.tracked+=dt;
-      s.guidance=clamp(b.tracked/max(dt,b.age));
+      if(b.age>0)s.guidance=clamp(b.tracked/b.age);
       m.aim=b.blind?0:1-b.lost/2.5;
     }
     if(laser&&!b.blind&&b.lost<=.1){
@@ -301,12 +310,17 @@ function descent(f,m,dt,play,ground){
   }
   m.code=b.blind?'LOST':laser?'LASER':'AWAY';
   m.text=(b.blind?'Laser lost':laser?b.lost>.25?'Recenter the bridge':'Track the bridge':'Impact')+'  ·  '+s.impactIn.toFixed(1)+' s';
+  if(laser&&s.pilotView&&!b.blind)m.text='Return to sensor · '+(2.5-b.lost).toFixed(1)+' s';
   if(m.id===11&&s.impactIn<=10){
     // Verification is optional. Losing the picture after release cannot
     // change the recorded designation or redirect the penetrator.
     const before=s.evidence;
-    if(!s.pilotView&&s.offset<=s.tolerance)s.evidence=clamp(s.evidence+dt/6);
-    m.text=s.evidence===1?'Evidence recorded':'Film the hatch  ·  '+(6*s.evidence).toFixed(1)+' / 6 s';
+    if(!s.pilotView&&s.offset<=s.tolerance){
+      const credit=before+(min(10,priorImpactIn)-s.impactIn)/6;
+      s.evidence=credit>=1-1e-10?1:credit;
+    }
+    m.text=s.evidence===1?'Evidence recorded':s.pilotView?'Return to sensor to film':
+      'Film the hatch  ·  '+(Math.floor(60*s.evidence)/10).toFixed(1)+' / 6 s';
     if(before<1&&s.evidence===1)play('gate');
   }
   m.ratio=.6+.29*fraction;

@@ -18,6 +18,8 @@ const suit=0x626a4f,nylon=0x555e44,web=0x303629,knot=0x867f58,olive=0x48503c,
   brass=0xb29559,amber=0xe9a92f,red=0xb33725,black=0x14191a;
 const textile=[.86,.01],leather=[.59,.05],iron=[.34,.61],shell=[.33,.14],glass=[.115,.68];
 const pow=(x,k)=>Math.sign(x)*abs(x)**k;
+const padX=[.74,1,1,.74,-.74,-1,-1,-.74],padZ=[1,.74,-.74,-1,-1,-.74,.74,1];
+const padY=[-.5,-.37,.37,.5];
 function material(){
   const mat=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide});
   mat.userData.burn={value:0};
@@ -84,10 +86,11 @@ function tailor(){
   }
   function vertex(x,y,z,gain,mat){
     p.push(x,y,z);rgb.push(c.r*gain,c.g*gain,c.b*gain);
-    finish.push(...mat);
+    finish.push(mat[0],mat[1]);
     if(bones.length){
       joint.push(bone,mixed,0,0);
-      weights.push(1-blend,blend,0,0);
+      const w=Math.round(blend*65535);
+      weights.push(65535-w,w,0,0);
     }
   }
   function surface(color,mat,n,rows,point,wrap=true){
@@ -111,24 +114,31 @@ function tailor(){
     });
   }
   function pad(col,x,y,z,w,h,d,mat=textile){
-    const rows=[];
-    for(const [y1,f] of [[-1,.01],[-.98,.86],[-.74,1],[.75,1],[.98,.86],[1,.01]])
-      rows.push([y+h*y1*.5,w*f*.5,d*f*.5,z,x,.31]);
-    loft(col,rows,8,mat);
+    // Chamfered rectangular pads, with closed ends instead of pinched
+    // rings. Leave a narrow bevel along the broad faces to catch light.
+    const start=p.length/3;
+    surface(col,mat,8,4,(i,k)=>{
+      const edge=i===0||i===3,f=edge?.88:1;
+      vertex(x+w*.5*f*padX[k],y+h*padY[i],z+d*.5*f*padZ[k],edge?(i?1.06:.65):.95,mat);
+    });
+    for(let k=1;k<7;k++){
+      idx.push(start,start+k,start+k+1,start+24,start+25+k,start+24+k);
+    }
   }
   // Continuous sweeps around guide curves. Carry the local transverse
   // frame around each bend to avoid rolling a flat strap upside down.
   function tube(col,path,radius,mat=leather,n=7,axis,ratio=1){
     const points=path.map(a=>vec(...a)),dir=vec(),side=axis?vec(...axis):vec(1,0,0),cross=vec();
+    let r=radius;
     surface(col,mat,n,path.length,(i,k,u)=>{
       const a=u*tau,q=points[i];
       if(!k){
+        if(typeof radius==='function')r=radius(i);
         dir.subVectors(points[min(i+1,path.length-1)],points[max(0,i-1)]).normalize();
         if(abs(side.dot(dir))>.995)abs(dir.y)>.95?side.set(1,0,0):side.set(0,1,0);
         cross.crossVectors(dir,side).normalize();
         side.crossVectors(cross,dir).normalize();
       }
-      const r=typeof radius==='function'?radius(i):radius;
       const x=cos(a)*r,y=sin(a)*r*ratio;
       vertex(q.x+x*side.x+y*cross.x,q.y+x*side.y+y*cross.y,q.z+x*side.z+y*cross.z,
         ratio<.45?.74+.29*abs(sin(a)):1,mat);
@@ -146,8 +156,10 @@ function tailor(){
     g.setIndex(idx);g.computeVertexNormals();
     let result;
     if(bones.length){
-      g.setAttribute('skinIndex',new T.Uint16BufferAttribute(joint,4));
-      g.setAttribute('skinWeight',new T.Float32BufferAttribute(weights,4));
+      // This skeleton fits in one byte per index. Complementary integer
+      // weights still sum to one when the GPU expands them.
+      g.setAttribute('skinIndex',new T.Uint8BufferAttribute(joint,4));
+      g.setAttribute('skinWeight',new T.Uint16BufferAttribute(weights,4,true));
       result=new T.SkinnedMesh(g,material());
       result.add(...bones);
       result.bind(new T.Skeleton(bones));
@@ -187,6 +199,21 @@ function vest(g){
   pad(rubber,0,1.35,.299,.136,.05,.007);
   pad(white,0,1.354,.303,.096,.017,.004);
   pad(amber,0,1.336,.304,.062,.005,.003);
+  // Tensioned flaps on the lower pack converge at the closure pin.
+  // Pin, loop and cover share the torso bone through the freefall arch.
+  for(const s of sides){
+    strap(olive,[[.104*s,1.226,.284],[.066*s,1.21,.29],[.026*s,1.164,.292],
+      [.086*s,1.101,.285]],.036);
+    tube(knot,[[.1*s,1.219,.287],[.066*s,1.206,.294],[.026*s,1.162,.296],
+      [.082*s,1.105,.289]],.002,textile,4);
+  }
+  pad(web,0,1.165,.294,.076,.081,.012);
+  disc(steel,0,1.166,.3,.021,.006);
+  disc(black,0,1.166,.306,.012,.002,leather);
+  tube(knot,[[-.006,1.166,.308],[-.005,1.156,.319],[.004,1.157,.321],[.007,1.168,.307]],.003,textile,5);
+  tube(brass,[[-.045,1.142,.303],[-.022,1.151,.312],[0,1.164,.314],
+    [.021,1.188,.31],[.024,1.197,.309],[.016,1.2,.309],[.012,1.193,.31],[.021,1.188,.31]],.003,iron,6);
+  strap(web,[[.019,1.195,.305],[.024,1.217,.308],[.067,1.25,.299]],.014);
   for(const s of sides){
     const x=s*.122;
     strap(web,[[x,1.447,.23],[x,1.403,.292],[x,1.369,.30],[x,1.264,.302],
@@ -300,7 +327,21 @@ function helmet(g,chest){
     tube(black,[[.135*s,1.672,-.064],[.144*s,1.692,-.042],[.14*s,1.711,-.016]],.014,leather,9);
     tube(steel,[[.118*s,1.697,-.047],[.154*s,1.697,-.047],[.158*s,1.697,-.047]],
       i=>i===2?.001:.013,iron,10,[0,1,0]);
-    strap(white,Array.from({length:9},(_,k)=>crown(PI+s*(.365+.044*k),.197+.088*k,.003)),.024);
+    // Reflective tape follows the compound curvature of the shell.
+    // Carry it over the crown at constant width, with a bound edge.
+    surface(white,shell,5,10,(i,k,u)=>{
+      const t=.154+.079*i,a=.36+.036*i;
+      const da=(u-.5)*.199/max(.24,cos(t*1.565));
+      const [x,y,z]=crown(PI+s*(a+da),t,.0026);
+      vertex(x,y+.002*t,z,k===0||k===4?.37:1,shell);
+    },false);
+    // Stepped ear cup and the channel for the mask strap.
+    const ear=[.135,.143,.146,.147];
+    tube(slate,ear.map(x=>[s*x,1.639,-.006]),i=>[.036,.037,.032,.001][i],leather,12,[0,1,0],.92);
+    tube(black,[[s*.147,1.639,-.006],[s*.149,1.639,-.006],[s*.15,1.639,-.006]],
+      i=>i===2?.0001:.022,leather,10,[0,1,0]);
+    tube(steel,[[s*.148,1.639,-.006],[s*.152,1.639,-.006],[s*.153,1.639,-.006]],
+      i=>i===2?.0001:.01,iron,6,[0,1,0]);
     strap(olive,[[.14*s,1.61,.025],[.137*s,1.609,-.059],[.114*s,1.595,-.107],
       [.052*s,1.59,-.155]],.029,[0,1,0]);
     pad(steel,.109*s,1.593,-.119,.028,.034,.019,iron);
@@ -332,6 +373,13 @@ function helmet(g,chest){
   // The corrugated oxygen hose interpolates between the helmet and chest
   // bones, keeping the connection seated when the pilot looks into a turn.
   const start=vec(-.012,1.564,-.176),end=vec(-.143,1.185,-.168);
+  // A thinner comms lead drops from the ear cup to the shoulder.
+  const lead=[[.13,1.633,.022],[.148,1.622,.043],[.151,1.589,.058],[.158,1.542,.073],
+    [.178,1.517,.108],[.192,1.484,.135]];
+  tube(black,lead,i=>{
+    g.mix(chest,smooth(i/(lead.length-1)));
+    return i===0||i===lead.length-1?.009:.0045;
+  },leather,6);
   const path=new T.CatmullRomCurve3([start,vec(-.02,1.522,-.218),
     vec(-.047,1.392,-.25),vec(-.085,1.25,-.229),vec(-.134,1.18,-.199),end]).getPoints(56);
   tube(rubber,path.map(v=>v.toArray()),i=>{

@@ -13,19 +13,21 @@ const original=globalThis.fetch;
 globalThis.fetch=async url=>new Response(await readFile(url));
 try{await createTerrain(new Scene()).ready}finally{globalThis.fetch=original}
 
-function fly({fire=()=>true,hz=60,evade=false,leave=Infinity}={}){
+function fly({fire=()=>true,hz=60,evade=false,leave=Infinity,dash=false}={}){
   const quiet=()=>{},s={actors:[]},m=prepareOperation({id:20,difficulty:1,storyFlight:s});
   const f=new Flight(escort.spec.start,ground,quiet);
   attach(f,m,{});
   escort.prepare(m,s);
   const events=[],warnings=new Set();
-  let travel=0;
+  let travel=0,offered=false;
   for(let i=0;i<101*hz&&!m.done&&!f.failure;i++){
     const range=f.pos.distanceTo(s.two.pos);
-    const input=passPilot(f,{lead:s.engaged?s.two.pos:m.target,bend:320+(range-.5*NM)*.14});
+    const bend=dash&&s.clear?(s.dashAt!=null?480:450):320+(range-.5*NM)*.14;
+    const input=passPilot(f,{lead:s.engaged?s.two.pos:m.target,bend});
     if(evade&&f.time>40&&f.time<43)input.roll=1;
     if(f.time>leave)input.roll=-1;
-    m.action=m.ready&&fire(s,f);
+    if(m.button==='Dash')offered=true;
+    m.action=m.ready&&(m.button==='Dash'?dash===true:fire(s,f));
     m.button='';m.ready=false;m.aim=0;m.warning='';
     f.step(1/hz,input,true);
     escort.tick(f,m,1/hz,msg=>events.push(msg),msg=>events.push(msg),ground,s);
@@ -33,8 +35,29 @@ function fly({fire=()=>true,hz=60,evade=false,leave=Infinity}={}){
     if(m.rockets.length)travel=Math.max(travel,m.rockets[0].pos.distanceTo(m.rockets[0].origin));
     for(const a of [f,...s.actors])if(!a.hidden)assert.ok(a.pos.y-ground(a.pos.x,a.pos.z)>300);
   }
-  return {m,s,f,events,travel,warnings:[...warnings]};
+  return {m,s,f,events,travel,offered,warnings:[...warnings]};
 }
+
+test('Night Shift · an optional Dash beats the clock on the same route',()=>{
+  for(const hz of [30,60,120]){
+    const {m,s,f,events}=fly({hz,evade:true,dash:true});
+    assert.ok(m.done&&s.clean,f.failure);
+    assert.ok(s.dashAt>0&&f.time<83);
+    assert.ok(s.runway&&m.until<f.time);
+    assert.equal(m.shots,3);
+    assert.deepEqual(s.two.pos.toArray(),escort.spec.route.at(-1));
+    assert.match(s.reward,/Dash saved [34]\.\d s/);
+    assert.equal(events.filter(event=>event.startsWith('Dash')).length,1);
+  }
+});
+
+test('Night Shift · closing in without pressing Dash keeps the ordinary crossing',()=>{
+  const {m,s,f,offered}=fly({evade:true,dash:'decline'});
+  assert.ok(offered&&m.done&&s.clean,f.failure);
+  assert.equal(s.dashAt,null);
+  assert.ok(f.time>=86);
+  assert.doesNotMatch(s.reward,/Dash/);
+});
 
 test('Night Shift · two raiders and an inbound missile shot down over the coast',()=>{
   for(const hz of [30,60,120]){
@@ -91,11 +114,12 @@ test('Night Shift · following locks without firing loses the bomber',()=>{
 
 test('Night Shift · a late intercept spends a missile and costs the ribbon',()=>{
   for(const hz of [30,60,120]){
-    const {m,s,f,events}=fly({hz,fire:(s,f)=>s.label!=='Missile'||f.time>63});
+    const {m,s,f,events,offered}=fly({hz,fire:(s,f)=>s.label!=='Missile'||f.time>63});
     assert.ok(m.done,f.failure);
     assert.ok(events.includes('Missile missed'));
     assert.equal(m.shots,3);
     assert.equal(s.hits,1);
+    assert.equal(offered,false);
     assert.equal(s.clean,false);
     assert.match(s.reward,/three engines/);
   }

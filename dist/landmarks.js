@@ -58,24 +58,36 @@ export const farms=[
 ];
 const croftName=(x,z)=>x>3000?'East foothills':z>6800?'South headland':z>5000?'South crofts':
   z>0?'Vesterport heights':z< -6000?'North channel':'Alder Valley';
+// Keep distant silhouettes together. The eastern holdings are up to 7.5 km
+// apart, so their hedgerows, yards and trim need separate distance bounds.
+const croftDetail=(x,z)=>x>3000?(z< -4000?'East foothills north':z<0?'East foothills central':'East foothills south'):croftName(x,z);
 const frame=(x,y,z,c=1,s=0)=>(a,b,d)=>[x+a*c-d*s,y+b,z+a*s+d*c];
-function drum(g,P,x,y,z,r,h,tint,top=r,n=10,lid=true){
-  const pt=(i,v,radius)=>P(x+radius*cos(i*2*PI/n),v,z+radius*sin(i*2*PI/n));
-  for(let i=0;i<n;i++){
-    const a=pt(i,y,r),b=pt(i+1,y,r);
+function drum(g,P,x,y,z,r,h,tint,top=r,n=10,lid=true,wall=0,cap=0){
+  // Reuse the previous edge, including the exact first edge at the wrap.
+  // Each panel still has its own UVs and belongs to its original damage span.
+  const first=P(x+r,y,z),last=top>0?P(x+top,y+h,z):null;
+  const center=lid||!top?P(x,y+h,z):null;
+  let a=first,u=last;
+  for(let i=1;i<=n;i++){
+    const angle=i*2*PI/n,c=cos(angle),s=sin(angle);
+    const b=i===n?first:P(x+r*c,y,z+r*s);
     if(top>0){
-      const u=pt(i,y+h,top),v=pt(i+1,y+h,top);
-      g.face(tint,[a,b,v,u]);
-      if(lid)g.face(tint,[u,v,P(x,y+h,z)]);
-    }else g.face(tint,[a,b,P(x,y+h,z)]);
+      const v=i===n?last:P(x+top*c,y+h,z+top*s);
+      g.face(tint,[a,b,v,u],wall);
+      if(lid)g.face(tint,[u,v,center],cap,0);
+      u=v;
+    }else g.face(tint,[a,b,center],wall);
+    a=b;
   }
 }
 function gable(g,P,x,y,z,w,h,d,r,paint,roof,wall=1,base=0){
   g.solid(P,x,y,z,w,h,d,paint,wall,slate,base);
-  const u=w*.5+.55,v=d*.5+.6;
+  // Roof profiles use three metres per horizontal unit, two up the pitch.
+  // Include the eaves so the tile gauge stays constant on steep gables.
+  const u=w*.5+.55,v=d*.5+.6,pitch=hypot(v,r+.17);
   for(const k of sides){
     g.face(roof,[P(x-u,y+h-.17,z+v*k),P(x+u,y+h-.17,z+v*k),
-      P(x+u,y+h+r,z),P(x-u,y+h+r,z)],3,w/3,0,d/4);
+      P(x+u,y+h+r,z),P(x-u,y+h+r,z)],3,2*u/3,0,pitch/2);
     const i=x+k*w*.5;
     g.face(paint,[P(i,y+h,z-d/2),P(i,y+h,z+d/2),P(i,y+h+r,z)]);
   }
@@ -580,7 +592,7 @@ function cottageTrim(near,P,w,h,r,i){
 function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
   for(const [i,[x,z,r]] of farms.entries()){
     const c=cos(r),s=sin(r),y=ground(x,z)+.7,P=frame(x,y,z,c,s);
-    const [g,yard,near]=zone(croftName(x,z));
+    const [g]=zone(croftName(x,z)),[,yard,near]=zone(croftDetail(x,z));
     for(let u=-32;u<=32;u+=8)for(let v=-28;v<=28;v+=8){
       const [a,,b]=P(u,0,v);stamp(a,b,9.2,109);
     }
@@ -602,7 +614,7 @@ function crofts({ground,zone,register,gardenTrees,stamp,tracks,roadCurve}){
       const height=[16,11,14,12.6][i%4]+(row>0&&i!==0?2.1:0);
       const binLot=register(a,b,7.6,7.6,base+height+2.4,0,c,s);
       const silo=track(binLot,base-5,'silo',[g,yard,near]);
-      drum(g,bin,0,-5,0,3.72,height+5,i%2?0x9b9d95:0xb9b7b0,3.72,10,false);
+      drum(g,bin,0,-5,0,3.72,height+5,i%2?0x9b9d95:0xb9b7b0,3.72,10,false,7);
       drum(g,bin,0,height,0,3.85,2.4,slate,0);
       // Open hoops avoid rendering hidden discs through the grain bin.
       const band=(n,t,r=3.81)=>bin(r*cos(n*PI/5),t,r*sin(n*PI/5));
@@ -833,7 +845,7 @@ export function plantCrops(data,width,ground,trees,zone){
   }
   for(const [field,[x0,z0,x1,z1,c,s]] of parcels.entries()){
     const remote=field>1,cx=(x0+x1)*.5,cz=(z0+z1)*.5;
-    const yard=zone(croftName(cx,cz))[1],edges=new Map(),orchard=new Map();
+    const yard=zone(croftDetail(cx,cz))[1],edges=new Map(),orchard=new Map();
     const w=remote?117+field%3*23:193,depth=remote?99+field%4*17:157;
     for(let z=z0+2.5;z<z1;z+=5)for(let x=x0+2.5;x<x1;x+=5){
       const n=2*(floor((z+11800)*.2)*width+floor((x+4100)*.2));
@@ -982,8 +994,8 @@ function crossing({zone,poles}){
   function volume(x0,x1,y0,y1,z0,z1,slope=0){
     shapes.push({x0,x1,y0,y1,z0,z1,slope,extra:hypot(1,slope)-1});
   }
-  function beam(layer,x,z,w,y,d,h,tint){
-    layer.solid(P,x,y,z,w,h,d,tint);
+  function beam(layer,x,z,w,y,d,h,tint,finish=0,omit=0){
+    layer.solid(P,x,y,z,w,h,d,tint,finish,tint,0,finish,omit);
     volume(x-w/2,x+w/2,y,y+h,z-d/2,z+d/2);
   }
   // Use faces for the small steelwork so the sweep still visits only
@@ -1015,9 +1027,9 @@ function crossing({zone,poles}){
     for(const n of [0,151,286]){
       const x=point(n),a=deck(x),finish=begin(x,true);
       for(const k of sides){
-        beam(g,x,k*7,9,-13,5.8,a+5,stone);
-        beam(g,x,k*7,11,-10,7.1,18,steel);
-        beam(g,x,k*7,12,a-16,6.1,7,stone);
+        beam(g,x,k*7,9,-13,5.8,a+5,stone,13,16);
+        beam(g,x,k*7,11,-10,7.1,18,steel,13);
+        beam(g,x,k*7,12,a-16,6.1,7,stone,13,16);
         // Bearing plinth, rubber pad and sliding plate above each pier cap.
         beam(g,x,k*7,4,a-6.55,3,1.25,iron);
         local.solid(P,x,a-6.55,k*7,5,.56,4,0xaaa89d);
@@ -1031,6 +1043,15 @@ function crossing({zone,poles}){
               foot(5.25,a-11.8),foot(-5.25,a-11.8)],13,2);
             const edge=(w,y)=>P(x+dir*5.53,y,k*(7+w));
             rail.face(iron,[edge(-3.55,1.1),edge(3.55,1.1),edge(3.55,5),edge(-3.55,5)]);
+            // Mineral deposits at the waterline and tapered rust runs below
+            // the steel cap. Both follow the pier when its bay breaks away.
+            rail.face(0x545b51,[edge(-3.55,-.3),edge(3.55,-.3),edge(3.55,1.1),edge(-3.55,1.1)],13);
+            const shaft=(w,h)=>P(x+dir*4.53,h,k*(7+w));
+            for(const t of sides){
+              const w=2.17*t;
+              rail.face(0x7d6754,[shaft(w-.37,a-16),shaft(w+.37,a-16),
+                shaft(w+.08,a-24-t*2),shaft(w-.11,a-28+t*3)],13);
+            }
             for(const d of [-2,0,2]){
               const chevron=(w,y)=>P(x+dir*5.58,y,k*(7+w));
               rib(local,chevron,d-.84,1.37,d+.84,4.73,.63,0xe7ac40);
@@ -1049,17 +1070,17 @@ function crossing({zone,poles}){
           for(const d of [-.95,1.7,4.35])rib(local,cheek,d,-9,d,4.36,.16,steel);
         }
       }
-      if(n)beam(g,x,0,9,a*.47,15,3.58,stone);
-      beam(g,x,0,13,a-11.8,25,5.25,stone);
+      if(n)beam(g,x,0,9,a*.47,15,3.58,stone,13);
+      beam(g,x,0,13,a-11.8,25,5.25,stone,13);
       finish();
     }
     const finish=begin(u,true);
-    beam(g,u,0,26,-31,49,39,steel);
-    beam(g,u,0,22,7,45,4,stone);
+    beam(g,u,0,26,-31,49,39,steel,13);
+    beam(g,u,0,22,7,45,4,stone,13);
     for(const k of sides){
       const z=k*14.5;
-      beam(g,u,z,11,9,7.3,b+179,rust);
-      beam(g,u,z,13,9,10,b-10,stone);
+      beam(g,u,z,11,9,7.3,b+179,rust,7,16);
+      beam(g,u,z,13,9,10,b-10,stone,13);
       beam(g,u,z,12,b+186,8,4,cream);
       for(const i of sides){
         beam(rail,u+i*5.6,z,1.33,b,5,185,0x973824);
@@ -1098,7 +1119,7 @@ function crossing({zone,poles}){
         for(const d of [-5.9,0,5.9])local.solid(P,u+d,y+.32,z+k*5.4,.18,1.2,.18,iron);
         local.solid(P,u,y+1.5,z+k*5.4,12,.15,.18,cream);
       }
-      beam(rail,u,z,1.3,b+190,1.3,2,0xff3212);
+      beam(rail,u,z,1.3,b+190,1.3,2,0xff3212,9);
       poles.push(P(u,b+192,z));
     }
     // Keep the transfer beam below the box girder even at its downhill
@@ -1150,7 +1171,8 @@ function crossing({zone,poles}){
       // approaches. The shoulder line stays at 10.35 m across each joint.
       if(y===0)layer.face(tint,[a,e,d,b],6.38,2*w,u,v);
       else layer.face(tint,[a,b,d,e]);
-      layer.face(tint,[a,b,B,A]);layer.face(tint,[e,d,D,E]);
+      const finish=y>=0?13:0;
+      layer.face(tint,[a,b,B,A],finish);layer.face(tint,[e,d,D,E],finish);
       if(l>1)layer.face(iron,[A,B,D,E]);
     };
     band(g,0,0,12.45,5.3,0x535351);
@@ -1160,7 +1182,7 @@ function crossing({zone,poles}){
       const x=side<0?u+.025:v-.025,y=side<0?h:j;
       const end=(z,d)=>P(x,y-d,z);
       rail.face(steel,[end(-12.45,0),end(12.45,0),end(12.45,5.3),end(-12.45,5.3)]);
-      local.solid(P,x-side*.16,y-5.49,0,.36,.25,24.5,steel);
+      local.solid(P,x-side*.16,y-5.49,0,.36,.25,24.5,steel,0,steel,0,0,16);
       for(const z of [-9,-3,3,9]){
         const cell=(w,d)=>P(x+side*.012,y-d,z+w);
         local.face(iron,[cell(-2.65,.55),cell(2.65,.55),cell(2.65,4.86),cell(-2.65,4.86)]);
@@ -1375,11 +1397,11 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
     }
   }
   // Radial bands share a local facade plane with dials and gable windows.
-  const band=(layer,F,r,R,depth,col,n=24,back=depth)=>{
+  const band=(layer,F,r,R,depth,col,n=24,back=depth,finish=0)=>{
     const p=(j,s,d)=>F(s*cos(j*2*PI/n),s*sin(j*2*PI/n),d);
     for(let j=0;j<n;j++){
       const a=p(j,R,depth),b=p(j+1,R,depth);
-      layer.face(col,r?[a,b,p(j+1,r,back),p(j,r,back)]:[a,b,F(0,0,back)]);
+      layer.face(col,r?[a,b,p(j+1,r,back),p(j,r,back)]:[a,b,F(0,0,back)],finish);
     }
   };
   const drive=(a,v)=>{
@@ -1658,7 +1680,7 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
     near.solid(P,u,8.38,18,.19,.12,8.12,bronze);
     for(const k of sides){
       const pane=(r,v,t=0)=>P(u+k*1.315*r,8.43-.45*r+t,18+v);
-      detail.face(0x385666,[pane(0,-4),pane(1,-4),pane(1,4),pane(0,4)]);
+      detail.face(0x385666,[pane(1,-4),pane(1,4),pane(0,4),pane(0,-4)],8);
       for(const end of sides)
         detail.face(iron,[pane(0,end*4),pane(1,end*4),pane(0,end*4,-.45)]);
       near.solid(P,u+k*1.31,7.92,18,.14,.13,8.09,bronze);
@@ -1691,7 +1713,7 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
   }
   boiler();
   const stack=track(register(837,-1833.55,3.1,3.1,y+33.9),y,'commercial',layers);
-  drum(g,P,-13,0,11.45,1.55,33,0x8b4c39,1.04,8,false);
+  drum(g,P,-13,0,11.45,1.55,33,0x8b4c39,1.04,8,false,13);
   drum(g,P,-13,33,11.45,1.23,.84,0x60413a,1.23,8);
   drum(detail,P,-13,33.84,11.45,.87,.05,0x282723,.87,8);
   for(let h=9;h<33;h+=6)drum(near,P,-13,h,11.45,1.62-.015*h,.17,iron,1.62-.015*h,8);
@@ -1730,7 +1752,7 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
     band(detail,dial,2.58,2.86,.06,ashlar,32,.32);
     band(detail,dial,2.36,2.58,.32,bronze,32,.45);
     band(detail,dial,2.26,2.36,.45,brass,32,.39);
-    band(detail,dial,0,2.26,.39,0xffeac2,32);
+    band(detail,dial,0,2.26,.39,0xffeac2,32,.39,9);
     band(near,dial,1.53,1.59,.42,0xb99661,32);
     for(let n=0;n<60;n++){
       const a=n*PI/30,c=cos(a),s=sin(a);
@@ -1798,7 +1820,10 @@ function oldQuay({zone,register,ground,stamp,gardenTrees}){
     for(let m=1;m<skin.length;m++){
       const [h,r,col]=skin[m-1],[H,R]=skin[m];
       const a=oct(n,h,r),b=oct(n+1,h,r),c=oct(n+1,H,R),d=oct(n,H,R);
-      g.face(col,[a,b,c,d],col===bronze||col===brass?0:3);
+      // Preserve the width of each folded sheet as the spire tapers.
+      const finish=col===bronze||col===brass?7:col===0x263a39?8:3;
+      if(finish===3)g.face(col,[a,b,c,d],3,(r+R)*sin(PI/8)/3,0,hypot(H-h,R-r)/2);
+      else g.face(col,[a,b,c,d],finish);
       if(col===0x263a39){
         for(const t of [.2,.5,.8]){
           const u=n*PI/4,v=(n+1)*PI/4;
@@ -2356,7 +2381,7 @@ function marina({zone,ground,register,stamp,roadCurve}){
           const [u,r]=outline[a],[w,t]=outline[(a+1)%outline.length];
           const A=hull(u,h,r),B=hull(w,h,t);
           const C=hull(w*.93,.32,t*.94),D=hull(u*.93,.32,r*.94);
-          yard.face(col,[A,B,C,D]);
+          yard.face(col,[A,B,C,D],7);
           yard.face(iron,[D,C,hull(w*.8,-1,t*.88),hull(u*.8,-1,r*.88)]);
           yard.face(skiff?timber:snow,[A,B,mid]);
           // Return the gunwale inwards over the deck, with a dark rubbing
@@ -2377,7 +2402,7 @@ function marina({zone,ground,register,stamp,roadCurve}){
           near.face(cream,[hull(a,h+.23,-5.69),hull(a+.11,h+.23,-5.69),
             P(x+b+.11,-1,z+k*2.68),P(x+b,-1,z+k*2.68)]);
           // Paired navigation lamps reverse with the berth heading.
-          near.solid(hull,sign*2.13,h,2.68,.31,.29,.49,iron,0,sign*k>0?0xc54637:0x389e78);
+          near.solid(hull,sign*2.13,h,2.68,.31,.29,.49,iron,0,sign*k>0?0xc54637:0x389e78,0,9);
         }
         if(skiff){
           yard.solid(hull,0,h,-1.05,3.48,.13,8.35,iron);
@@ -2439,9 +2464,9 @@ function marina({zone,ground,register,stamp,roadCurve}){
   // Keep the navigation light and its gallery on the breakwater's damage
   // plane so debris lands on the stone cap above the water.
   const beacon=track(register(-1849,6757,5.3,5.3,3.54+11.9),3.54+2,'tower',[g,yard,near]);
-  drum(g,P,171,2,-103,2.83,7.3,snow,2,10,false);
+  drum(g,P,171,2,-103,2.83,7.3,snow,2,10,false,13);
   drum(g,P,171,9.3,-103,2.55,.54,0xdd4939);
-  drum(g,P,171,9.84,-103,1.55,1.41,glass,1.55,10,false);
+  drum(g,P,171,9.84,-103,1.55,1.41,glass,1.55,10,false,8);
   drum(g,P,171,11.25,-103,1.94,.65,0xdd4939,0);
   const radial=(i,r,y)=>P(171+r*cos(i*PI/5),y,-103+r*sin(i*PI/5));
   for(let i=0;i<10;i++){
@@ -2530,12 +2555,12 @@ function observatory({zone,ground,register}){
     const base=r*.97;
     const dome=structure(x,z,r*2,r*2,base+r*.67,r*.33+.91);
     drum(g,P,x,.04,z,r*1.12,.41,slate,r*1.12,20);
-    drum(g,P,x,.44,z,r*.94,base-.44,stone,r*.94,20,false);
+    drum(g,P,x,.44,z,r*.94,base-.44,stone,r*.94,20,false,13);
     for(let k=0;k<16;k++){
       const a=PI*k/8;
       d.solid(P,x+r*.93*cos(a),.24,z+r*.93*sin(a),.89,base-3,.89,0x73797b);
     }
-    drum(g,P,x,base-3.72,z,r*.98,3,glass,r*.98,20,false);
+    drum(g,P,x,base-3.72,z,r*.98,3,glass,r*.98,20,false,8);
     drum(g,P,x,base-.84,z,r+1.11,1.82,slate,r+1.11,20);
     const globe=(i,j,R=r)=>{
       const a=i*PI/12,b=j*PI/16;
@@ -2546,7 +2571,9 @@ function observatory({zone,ground,register}){
       // The final course closes on one vertex at the zenith.
       const skin=[globe(i,j),globe(i+1,j),globe(i+1,j+1)];
       if(j!==7)skin.push(globe(i,j+1));
-      g.face(aperture?0x26303c:i%3===0?0xc9d1d3:snow,skin);
+      // The bottom course collects runoff around the rotation track.
+      const enamel=j===0?0xb1bdc2:i%3===0?0xc9d1d3:snow;
+      g.face(aperture?0x26303c:enamel,skin,aperture?0:7);
       if(!aperture&&j%2){
         const seam=(a,b)=>globe(i+a,j+b,r+.053);
         near.face(0x87939b,[seam(0,0),seam(1,0),seam(1,.044),seam(0,.044)]);
@@ -2683,13 +2710,13 @@ function observatory({zone,ground,register}){
   drum(g,helipad,0,-.1,0,8.1,.1,iron,8.1,20,false);
   drum(g,helipad,0,0,0,9.6,.42,slate,9.6,20);
   drum(g,helipad,0,.42,0,8.16,.08,0xd5a346,8.16,20);
-  drum(g,helipad,0,.51,0,7.64,.08,slate,7.64,20);
+  drum(g,helipad,0,.51,0,7.64,.08,slate,7.64,20,true,0,13);
   for(const k of sides)g.solid(helipad,k*2.1,.59,0,1.19,.08,7.61,snow);
   g.solid(helipad,0,.59,0,3.16,.08,1.37,snow);
   for(let i=0;i<10;i++){
     const x=9*cos(i*PI/5),z=9*sin(i*PI/5);
     d.solid(helipad,x,.42,z,.53,.14,.53,iron);
-    d.solid(helipad,x,.56,z,.32,.17,.32,0x76d1a7);
+    d.solid(helipad,x,.56,z,.32,.17,.32,0x76d1a7,9,0x76d1a7,0,9);
     for(const side of sides){
       const pad=(u,r)=>helipad((r*x-u*z)/9,.47,(r*z+u*x)/9);
       const a=side*.57,b=side*1.76;

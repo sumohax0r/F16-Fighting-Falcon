@@ -58,10 +58,12 @@ function fly(mode){
 }
 
 test('One Engine · fly the storm, evade both missiles and guide Kite onto 36',()=>{
-  const {f,s,m,beats,margin}=fly();
+  const {f,s,m,beats,margin,messages}=fly();
   assert.match(margin,/s spare/);
   assert.ok(m.done,f.failure);
   assert.ok(s.clean);
+  assert.match(s.reward,/far fighter.*Chapter 13/);
+  assert.equal(messages.filter(text=>text.startsWith('Guidance complete')).length,1);
   assert.deepEqual([...beats],[1,2]);
   assert.ok(s.site.dead&&s.site.actor.hidden);
   assert.equal(s.battle.kills,1);
@@ -85,7 +87,7 @@ test('One Engine · destroying the launcher after it fires never clears the inbo
   const {f,s,beats,messages,margin}=fly('late');
   assert.match(margin,/Impact late/);
   assert.ok(s.site.dead);
-  assert.match(f.failure,/shot down/);
+  assert.match(f.failure,/shot down.*already in flight.*2 NM/);
   assert.ok(!beats.has(2));
   assert.ok(!messages.some(text=>text.startsWith('Follow the cue')));
 });
@@ -99,7 +101,43 @@ test('One Engine · an unopposed launcher shoots Kite down',()=>{
 
 test('One Engine · a high crossing cannot clear the approach',()=>{
   const {f,m}=fly('high');
-  assert.match(f.failure,/350–1,000 ft/);
+  assert.match(f.failure,/Too high.*350–1,000 ft/);
+  assert.ok(!m.done);
+});
+
+// Freeze distance credit for a frame so each cue can be checked at its
+// boundary, including the last metre on the approach.
+function approach({remaining=1800,tracked=16000,finalTrack=8500,hits=0,alt=180,ias=220}={}){
+  const quiet=()=>{},s={actors:[],flags:{}},m={id:33,storyFlight:s};
+  const f={pos:position(2000,alt,1600+remaining),alt,heading:0,bank:0,ias,speed:113};
+  const d=2700*Math.PI/2+6500-remaining;
+  flight.prepare(m,s);
+  Object.assign(s,{phase:'lead',beat:2,voiced:2,battle:{escortHits:hits},speed:113,
+    station:d-NM-113/60,furthest:d,tracked,finalTrack});
+  s.site.dead=true;
+  tickStoryFlight(f,m,1/60,quiet,quiet,ground);
+  return {f,m,s};
+}
+
+test('One Engine · guidance comes first and only achievable cover gets a cue',()=>{
+  assert.match(approach({finalTrack:4999}).s.status,/Guide 0\.1 km/);
+  assert.match(approach({finalTrack:7300}).s.status,/Cover · Guide 1\.2 km/);
+  assert.match(approach({tracked:14900}).s.status,/Cover · Guide 1\.1 km/);
+  assert.match(approach().s.status,/Cover <1\.5 NM/);
+  assert.doesNotMatch(approach({hits:1}).s.status,/Cover/);
+  assert.doesNotMatch(approach({finalTrack:5000}).s.status,/Cover/);
+  const {m,s}=approach({remaining:0,hits:1});
+  assert.ok(m.done);
+  assert.equal(s.flags.c08,false);
+  assert.match(s.reward,/Kite took a hit.*Chapter 13/);
+});
+
+test('One Engine · the approach names the correction and the missed distance',()=>{
+  assert.match(approach({alt:340}).m.text,/Descend/);
+  assert.match(approach({alt:90}).m.text,/Climb/);
+  assert.match(approach({ias:300}).m.text,/Slow down/);
+  const {f,m}=approach({remaining:-451,finalTrack:4250});
+  assert.match(f.failure,/0\.8 km more guidance from the turn.*220 kt/);
   assert.ok(!m.done);
 });
 

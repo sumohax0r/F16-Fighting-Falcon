@@ -14,12 +14,12 @@ function track(d,y,p=position()){
 const spec={
   name:'Open Frequency',call:'',order:'',mode:'Airlift defense',icon:'target',weather:1,duration:'5–8 min',
   brief:'Stop two raiders and guide 100 patients over the North Coast ridges.',
-  story:'Dawn. A hundred patients are crossing the sound in two planes. Captain June Vale has counted them twice. Now she has two more aircraft on her wing, and neither one has answered her call.',
-  lesson:'Turn right toward Mercy. Aim for 400 kt (350 kt minimum) and close to 1.5 NM in 90 seconds.',
-  detail:'Keep both raiders in sight. Press Space or tap Fire for each lock. The sight switches automatically. On a missile warning, bank and pull hard, then reacquire. Follow the cue above 12,000 ft, less than 3 NM ahead of Mercy. If the crews lose sight of you, they descend. For the next rescue, keep both transports unharmed and at least 350 m above terrain.',
+  story:'Lume’s clinics have a few hours of oxygen left. June Vale has a hundred patients aboard two transports and two strangers on her wing. Neither has answered her call.',
+  lesson:'Turn right toward Mercy. Aim for 400 kt and close to 1.5 NM in 90 seconds.',
+  detail:'The sight switches automatically after each shot. On a missile warning, bank and pull hard, then reacquire. The crews descend if they lose sight of you. Watch their lowest clearance in metres. Earn High road by keeping both transports unharmed and at least 350 m clear. The second crew cuts each rescue lift from 7 seconds to 4 in Chapter 6.',
   outcome:'Both crews make the crossing. Sato checks the plug on her headset.',
   facts:[['Patients','100'],['Missiles','6'],['Lead','3 NM']],
-  steps:['Join Mercy over the sound','Shoot down both raiders','Lead over both ridges · Hold visual contact for the final 4 seconds'],
+  steps:['Join Mercy within 1.5 NM before the clock runs out.','Press Space or tap Fire on each lock. Stop both raiders before they hit Mercy.','Fly above 12,000 ft and less than 3 NM ahead. Hold visual contact for the last 4 seconds.'],
   start:{pos:[-4100,2620,30700],hdg:24,speed:218,throttle:.61},
   route:[6400,16000,turn,29000,34000,39000,44000,49000,exit].map(d=>track(d,d<turn?2600:4000).toArray())
 };
@@ -28,7 +28,7 @@ function prepare(m,s){
   s.mercy=actor(s,'bomber','Mercy',track(0,2600));
   s.two=actor(s,'bomber','Mercy Two',track(-280,2660));
   s.two.pos.x+=210;
-  Object.assign(s,{phase:'join',d:0,speed:150,cue:position(),label:'Mercy',low:false,visual:0,late:0});
+  Object.assign(s,{phase:'join',d:0,speed:150,cue:position(),label:'Mercy',low:false,visual:0,late:0,minClearance:Infinity});
   m.target=s.mercy.pos;
 }
 
@@ -58,7 +58,12 @@ function lead(f,m,s,dt,ground,toast){
   m.index=2+Math.floor(clamp((s.d-turn)/5000,0,6));
   m.target=track(s.d+5900,4080,s.cue);
   s.label='Lead Mercy';
-  s.status=(linked?'Visual ':'Mercy ')+nm(range)+' · '+Math.round(p.y*FT/100)*100+' ft';
+  // Show the lower of the two clearances. The trailing transport crosses
+  // each crest later and can miss the margin even after Mercy clears it.
+  const q=s.two.pos;
+  const clearance=Math.min(p.y-ground(p.x,p.z),q.y-ground(q.x,q.z));
+  s.minClearance=Math.min(s.minClearance,Math.floor(clearance));
+  s.status=(linked?'Visual ':'Mercy ')+nm(range)+' · '+Math.floor(clearance)+' m clear';
   const speed=ahead<900?380:ahead>4100?250:290;
   m.text=!high?'Climb above 12,000 ft · '+(s.westClear&&ahead>2000?'250 kt':'Follow lead cue'):
     range>=3*NM||ahead<=0?'Get ahead of Mercy · Stay within 3 NM':
@@ -67,7 +72,9 @@ function lead(f,m,s,dt,ground,toast){
   if(!linked){
     m.warning=s.d>=exit?'Mercy level · Rejoin':s.visualSeen?'Visual lost · Mercy descending':'False clearance · Mercy descending';
     if(range>=3*NM&&ahead>0){
-      m.target=p;s.label='Mercy';m.text='Too far ahead · Circle back within 3 NM';
+      // Aiming at the descending transport would also pull the pilot
+      // below the altitude needed to reestablish visual contact.
+      m.target=s.cue.copy(p).setY(4080);s.label='Rejoin high';m.text='Circle back · 12,000 ft+ · Within 3 NM';
     }
   }else if(!s.visualSeen){
     s.visualSeen=true;
@@ -76,16 +83,16 @@ function lead(f,m,s,dt,ground,toast){
     s.westClear=true;
     toast('West ridge clear · Follow the turn');
   }
-  for(const plane of [s.mercy,s.two]){
-    const clearance=plane.pos.y-ground(plane.pos.x,plane.pos.z);
-    if(clearance<65){
-      f.failure='Mercy ran out of room over the ridge. Fly ahead within 3 NM above 12,000 ft to lead the climb.';
-      return;
-    }
-    if(clearance<350&&!s.low){
-      s.low=true;
-      if(!s.battle.escortHits)toast('Below 350 m · Crew needs inspection');
-    }
+  if(clearance<65){
+    f.failure='Mercy ran out of room over the ridge. Fly ahead within 3 NM above 12,000 ft to lead the climb.';
+    return;
+  }
+  if(clearance<350&&!s.low){
+    s.low=true;
+    if(!s.battle.escortHits)toast('Below 350 m · Inspection due · Keep leading');
+  }
+  if(clearance<650){
+    m.warning=linked?'LOW CLEARANCE · HOLD HIGH':'MERCY LOW · REJOIN HIGH';
   }
   // Beyond the crest, continue straight and level for a short rejoin.
   // Count uninterrupted visual time on approach as well as in the extension.
@@ -100,8 +107,10 @@ function lead(f,m,s,dt,ground,toast){
     }
     m.warning='';
     m.done=true;s.clean=!s.battle.escortHits&&!s.low;
-    s.reward=s.clean?'Both transports cleared the ridges untouched. Mercy can fly the next rescue.':
-      'All 100 safe. '+(s.battle.escortHits?'Mercy took a hit':'Mercy passed within 350 m of terrain')+' and needs an inspection.';
+    const reason=[s.battle.escortHits?'Mercy took a hit':'',s.low?'Clearance fell to '+s.minClearance+' m (350 m required)':''].filter(Boolean);
+    s.reward='All 100 patients safe. '+(s.clean?
+      'Both transports came through untouched with '+s.minClearance+' m to spare. June can send a second crew for 4-second lifts in Chapter 6.':
+      reason.join('. ')+'. Inspection holds one crew back. Each lift takes 7 seconds in Chapter 6.');
     m.text='Airlift clear · 100 safe';
   }
 }

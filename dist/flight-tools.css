@@ -48,6 +48,31 @@ body:has(#flightTools[aria-expanded=true]) #telemetry{visibility:hidden}
   #flight #flightActions button+button{border:0;border-top:1px solid #e1edfa30}
 }
 @media(prefers-reduced-motion:reduce){#flightActions{transition:none}}
+
+/* Open below the compass. The six actions use the space otherwise
+   occupied by the fuel shortcut, which returns on dismissal. */
+@media (max-height:600px), (max-width:700px) {
+  .touchDevice #flight #flightActions {
+    top:calc(100% + var(--gap));right:0;flex-direction:row;
+    border:1px solid #d1e6fe42;border-radius:4px;
+  }
+  .touchDevice #flight #flightActions button {
+    height:var(--size);border-radius:0;
+  }
+  .touchDevice #flight #flightActions button+button {
+    border-top:0;border-left:1px solid #e1edfa30;
+  }
+  .touchDevice #flight:has(#flightTools[aria-expanded=true]) #fuelReadout {visibility:hidden}
+}
+@media(max-height:600px) and (orientation:landscape) {
+  .touchDevice #flight:has(#flightTools[aria-expanded=true]) #notice {visibility:hidden}
+}
+@media (orientation:portrait) and (min-height:510px) and (max-width:540px) {
+  .touchDevice #flight #flightActions {
+    display:grid;grid-template-columns:repeat(2,var(--tool));
+  }
+  .touchDevice #flight #flightActions button:nth-child(n+3){border-top:1px solid #e1edfa30}
+}
 #freeHelp kbd{
   display:inline-block;padding:.15em .4em;font:600 .85em/1.1 Mono,monospace;
   border:1px solid #e8f6ff57;border-bottom-width:2px;color:#f7fbff;background:#172737d6;border-radius:3px;

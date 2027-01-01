@@ -20,6 +20,17 @@ export function retract(model){
   });
 }
 
+// The two opaque draws contain everything from tire rubber to polished
+// titanium. Keep the original material response in two bytes per vertex.
+function finish(shader){
+  const varying='varying vec2 vFormationFinish;\n';
+  shader.vertexShader='attribute vec2 formationFinish;\n'+varying+shader.vertexShader
+    .replace('#include <begin_vertex>','#include <begin_vertex>\nvFormationFinish=formationFinish;');
+  shader.fragmentShader=varying+shader.fragmentShader
+    .replace('#include <roughnessmap_fragment>','float roughnessFactor=vFormationFinish.x;')
+    .replace('#include <metalnessmap_fragment>','float metalnessFactor=vFormationFinish.y;');
+}
+
 // Preserve the original split normals on fasteners, inlet edges, nozzle
 // petals and gear links. Only the flaperons change angle. The two poses
 // share every vertex buffer and choose their own set of triangles.
@@ -34,13 +45,21 @@ function merge(parts,painted){
   const position=new T.BufferAttribute(new Float32Array(3*vertices),3);
   const normal=new T.BufferAttribute(new Float32Array(3*vertices),3);
   const color=new T.BufferAttribute(new Float32Array(3*vertices),3);
-  const uv=painted&&new T.BufferAttribute(new Float32Array(2*vertices),2);
+  const response=new T.BufferAttribute(new Uint8Array(2*vertices),2,true);
+  // A 16-bit UV step is 1/32 pixel on this atlas.
+  const uv=painted&&new T.BufferAttribute(new Uint16Array(2*vertices),2,true);
   const Index=vertices>=65535?Uint32Array:Uint16Array;
   const retracted=new Index(upCount),extended=new Index(downCount);
   const identity=new T.Matrix4(),white=new T.Color(),transform=new T.Matrix3();
   let base=0,a=0,b=0;
   for(const {mesh,matrix,up,down} of parts){
     const {attributes:g,index}=mesh.geometry,tint=mesh.material.color;
+    const rough=Math.round(255*(mesh.material.roughness??.5));
+    const metal=Math.round(255*(mesh.material.metalness??0));
+    for(let i=2*base,end=i+2*g.position.count;i<end;i+=2){
+      response.array[i]=rough;
+      response.array[i+1]=metal;
+    }
     // Most batches are already in airframe coordinates. Transform only
     // the moving parts, in place on their segment of the new arrays.
     const start=3*base,end=start+3*g.position.count;
@@ -73,6 +92,7 @@ function merge(parts,painted){
     g.setAttribute('position',position);
     g.setAttribute('normal',normal);
     g.setAttribute('color',color);
+    g.setAttribute('formationFinish',response);
     if(uv){
       g.setAttribute('uv',uv);
       g.userData.keepPaint=true;
@@ -112,6 +132,15 @@ export function formationJet(jet){
       extended.set(o,o.matrixWorld.clone());
       if(tiles.has(name)&&map&&ctx&&!copied.has(name)){
         const [x,y,w,h]=tiles.get(name);
+        // Extend the edge texels through each gutter so mipmaps don't
+        // pick up a black halo at the nose, wing roots or nozzle seams.
+        const image=map.image,W=image.width,H=image.height;
+        for(const [sx,sw,dx,dw] of [[0,1,x,4],[0,W,x+4,w-8],[W-1,1,x+w-4,4]]){
+          ctx.drawImage(image,sx,0,sw,1,dx,y,dw,4);
+          ctx.drawImage(image,sx,H-1,sw,1,dx,y+h-4,dw,4);
+        }
+        ctx.drawImage(image,0,0,1,H,x,y+4,4,h-8);
+        ctx.drawImage(image,W-1,0,1,H,x+w-4,y+4,4,h-8);
         ctx.drawImage(map.image,x+4,y+4,w-8,h-8);
         if(name==='fin'){
           ctx.fillStyle='#24465c';ctx.fillRect(x+4,y+29,w-8,8);
@@ -140,13 +169,15 @@ export function formationJet(jet){
     if(fixed)extended.delete(o);
   });
   for(const [o,matrix] of extended)add(o,matrix,false,true);
-  const metal=new T.MeshStandardMaterial({vertexColors:true,roughness:.46,metalness:.34,side:T.DoubleSide});
+  // The simplified crew contributes cloth, gloves and mask fittings.
+  const metal=new T.MeshStandardMaterial({vertexColors:true,roughness:.74,metalness:.04,side:T.DoubleSide});
   add(new T.Mesh(crew,metal),new T.Matrix4(),true,true);
   const map=ctx?new T.CanvasTexture(canvas):null;
   if(map){map.colorSpace=T.SRGBColorSpace;map.anisotropy=4}
   const paint=new T.MeshStandardMaterial({
     map,bumpMap:map,bumpScale:.0018,vertexColors:true,roughness:.49,metalness:.27,side:T.DoubleSide
   });
+  metal.onBeforeCompile=paint.onBeforeCompile=finish;
   const kit=[
     {name:'hardware',geometry:merge(hardware,false),material:metal},
     {name:'skin',geometry:merge(skin,true),material:paint},

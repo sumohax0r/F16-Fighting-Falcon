@@ -14,6 +14,48 @@ const lighting=[
   [1280,1/90,640,1/10]
 ];
 
+// One repeating RG tile for dry acrylic. The two channels let the pilot
+// switch off polishing marks and dust independently. Keep it in the cabin
+// frame so flecks move with the jet during a head turn or a replay.
+let finish;
+function acrylic(){
+  if(finish)return finish;
+  const size=512,data=new Uint8Array(size*size*2);
+  let seed=7681;
+  const random=()=>(seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296;
+  function stamp(x,y,channel,strength){
+    const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j;
+    for(let b=0;b<2;b++)for(let a=0;a<2;a++){
+      const offset=2*(((j+b)&511)*size+((i+a)&511))+channel;
+      data[offset]=Math.max(data[offset],strength*(a?u:1-u)*(b?v:1-v));
+    }
+  }
+  // Each wipe leaves broken hairlines on neighbouring arcs. Taper them
+  // at both ends, then filter the subpixel lines with the tile's mip chain.
+  for(let i=0;i<74;i++){
+    const x=random()*size,y=random()*size,angle=random()*Math.PI*2;
+    const dx=Math.cos(angle),dy=Math.sin(angle),bend=17*random()-8.5;
+    for(let j=0;j<4;j++){
+      const span=8+random()*33,offset=random()*7,shift=random()*23;
+      const power=42+random()*147;
+      for(let k=0;k<span;k++){
+        const t=k/span*2-1,u=k+shift,v=offset+bend*t*t;
+        stamp(x+dx*u-dy*v,y+dy*u+dx*v,0,power*(1-t*t)*random());
+      }
+    }
+  }
+  for(let i=0;i<1150;i++){
+    const x=random()*size,y=random()*size,power=52+198*random()**3;
+    stamp(x,y,1,power);
+    if(power>190)stamp(x+.38,y+.91,1,power*.48);
+  }
+  finish=new T.DataTexture(data,size,size,T.RGFormat);
+  finish.wrapS=finish.wrapT=T.RepeatWrapping;
+  finish.generateMipmaps=true;finish.minFilter=T.LinearMipmapLinearFilter;
+  finish.magFilter=T.LinearFilter;finish.needsUpdate=true;
+  return finish;
+}
+
 // The near camera lives at the pilot's design eye, in metres. A second,
 // wider lens captures the live instrument lighting reflected in the bubble.
 export function flightDeck(renderer,compact=false){
@@ -47,16 +89,20 @@ export function flightDeck(renderer,compact=false){
     aim:{value:new T.Matrix4().multiplyMatrices(probe.projectionMatrix,probe.matrixWorldInverse)},
     up:{value:sky.position},skyLight:{value:new T.Color()},floorLight:{value:sky.groundColor},
     ridgeMap:{value:null},ridgeStrength:{value:0},worldToCabin:{value:new T.Matrix4()},
-    solar:{value:new T.Color()},
+    solar:{value:new T.Color()},finishMap:{value:null},finishGain:{value:new T.Vector2()},
     sunDir:{value:new T.Vector3()},origin:{value:eye.position}};
   const glass=new T.Mesh(new T.PlaneGeometry(2,2),new T.ShaderMaterial({
     transparent:true,blending:T.AdditiveBlending,depthWrite:false,depthTest:false,uniforms:u,
-    vertexShader:`varying vec2 p;
-    void main(){ p=position.xy; gl_Position=vec4(p,0.,1.); }`,
-    fragmentShader:`varying vec2 p;
-    uniform mat4 ray,aim,worldToCabin;
-    uniform sampler2D panel,ridgeMap,panelDepth;
-    uniform vec2 probeRange;
+    vertexShader:`varying vec3 sight;
+    uniform mat4 ray;
+    void main(){
+      sight=(ray*vec4(position.xy,1.,1.)).xyz;
+      gl_Position=vec4(position.xy,0.,1.);
+    }`,
+    fragmentShader:`varying vec3 sight;
+    uniform mat4 aim,worldToCabin;
+    uniform sampler2D panel,ridgeMap,panelDepth,finishMap;
+    uniform vec2 probeRange,finishGain;
     uniform vec3 sunDir,origin,up,skyLight,floorLight,solar;
     uniform float day,ridgeStrength;
     float panelDistance(vec2 uv){
@@ -64,7 +110,7 @@ export function flightDeck(renderer,compact=false){
       return probeRange.x*probeRange.y/mix(probeRange.y,probeRange.x,depth);
     }
     void main(){
-      vec3 d=normalize((ray*vec4(p,1.,1.)).xyz);
+      vec3 d=normalize(sight);
       // Intersect the eye ray with an ellipsoid, then reflect it back
       // across the glazing to a virtual plane through the instrument stack.
       vec3 axis=vec3(.58,.695,1.53);
@@ -72,9 +118,21 @@ export function flightDeck(renderer,compact=false){
       vec3 b=d/axis;
       float B=dot(a,b),C=dot(a,a)-1.,A=dot(b,b);
       float t=(-B+sqrt(max(0.,B*B-A*C)))/A;
-      vec3 n=normalize((a+t*b)/axis);
-      vec3 r=reflect(d,n);
       vec3 point=origin+d*t;
+      // The rail climbs towards the rear. Rays below the seal need no
+      // panel reprojection or terrain lookup, even when looking straight down.
+      float rail=point.y+.28-.08*point.z;
+      vec3 shell=a+t*b;
+      vec2 wear=vec2(0.);
+      if(finishGain.x+finishGain.y>0.){
+        // Unwrap from beneath the bubble. The pole lies below the seal,
+        // leaving the crown and both shoulders free of texture seams.
+        vec2 st=(point.xz+vec2(0.,.294))*(2.25/max(.32,1.+shell.y));
+        wear=texture2D(finishMap,st).rg*finishGain;
+      }
+      if(rail<-.06){gl_FragColor=vec4(0.);return;}
+      vec3 n=normalize(shell/axis);
+      vec3 r=reflect(d,n);
       float travel=clamp((.49+point.y)/max(.045,-r.y),.1,1.2);
       vec4 q=aim*vec4(point+r*travel,1.);
       vec2 uv=.5+.5*q.xy/max(.01,q.w);
@@ -99,22 +157,33 @@ export function flightDeck(renderer,compact=false){
       float elevation=dot(r,up);
       vec3 environment=mix(floorLight,skyLight,smoothstep(-.32,.48,elevation));
       float side=smoothstep(.08,.83,abs(d.x));
+      float horizon=elevation;
       // Reuse the exterior's azimuth probe. Its channels represent
       // horizon elevation, urban walls, sea cover and snow cover.
       if(ridgeStrength>0.&&side>.001&&abs(elevation)<.995){
         vec3 world=r*mat3(worldToCabin);
         vec4 local=textureLod(ridgeMap,vec2(.5+atan(world.x,world.z)/6.2831853,.5),0.);
         float crest=local.r*2.-1.;
+        horizon-=crest*side*ridgeStrength;
         float clear=smoothstep(crest-.045,crest+.045,elevation);
         vec3 surface=floorLight*mix(vec3(1.),vec3(.65,.93,1.28),local.b);
         surface=mix(surface,skyLight*.68,.63*local.a)*(1.-.56*local.g);
         environment=mix(environment,mix(surface,skyLight,clear),side*ridgeStrength);
       }
-      vec3 c=environment*(.009+.032*side+.092*f*f)*(1.-mask);
+      // Cool overhead reflection, warm conductive coating at oblique
+      // angles. Haze follows the reflected ridgeline during a bank.
+      float rim=smoothstep(.06,.68,f);
+      vec3 coat=mix(vec3(.91,.98,1.08),vec3(1.32,1.,.63),rim);
+      float haze=1.-smoothstep(.0,.137,abs(horizon));
+      environment+=side*haze*(.34*skyLight+.28*solar*day*max(0.,dot(r,sunDir)));
+      vec3 c=coat*environment*(.009+.032*side+.092*f*f)*(1.-mask);
       float sun=clamp(dot(sunDir,d),0.,1.);
-      c+=solar*day*(.024*pow(sun,12.)+.039*pow(sun,88.));
-      if(mask>.001)c+=sqrt(textureLod(panel,uv,0.).rgb)*mask*(.092+.14*f);
-      gl_FragColor=vec4(c,1.);
+      float scatter=pow(sun,12.),core=pow(sun,88.);
+      c+=solar*day*(.024*scatter+.039*core);
+      float glints=wear.x*(.053*scatter+.12*core)+wear.y*(.014*side+.13*scatter);
+      c+=solar*glints*smoothstep(.008,.058,dot(d.xy,d.xy));
+      if(mask>.001)c+=coat*sqrt(textureLod(panel,uv,0.).rgb)*mask*(.092+.14*f);
+      gl_FragColor=vec4(c*smoothstep(-.06,.053,rail),1.);
     }`
   }));
   glass.frustumCulled=false;
@@ -205,6 +274,8 @@ export function flightDeck(renderer,compact=false){
       u.skyLight.value.copy(sky.color).lerp(w.haze,.33);
       u.solar.value.copy(w.sunlight).multiplyScalar(.66);
       u.day.value=day*direct*(1-w.storm);
+      u.finishGain.value.set((effects?.wear??tier>=1)?u.day.value:0,(effects?.grime??tier>=2)?u.day.value:0);
+      if(u.finishGain.value.lengthSq())u.finishMap.value=acrylic();
       renderer.render(glass,ortho);
     }else last=-1;
     renderer.render(cabin,eye);

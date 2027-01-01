@@ -13,6 +13,7 @@ export function groveSeason(y,up,zone,patch,stand,grove,leaf,weight){
   const low=1-smooth(17,122,y);
   const broadleaf=weight*(leaf-.44);
   const pool=.49*patch+.33*stand+.18*grove+.066*low+.105*broadleaf;
+  if(pool<=.49)return 0;
   // Maples and riparian alder flush first. High spruce shoulders and
   // stands mapped as dense conifers retain cool, dark needles.
   const strength=.65+.21*low+.25*broadleaf-.06*zone.forest;
@@ -22,6 +23,7 @@ export function groveSeason(y,up,zone,patch,stand,grove,leaf,weight){
 export const forestPaletteGLSL=`
 float groveSeason(float y,float up,vec4 zone,float patches,float stand,float grove,float leaf,float weight){
   float temperate=1.-max(zone.r,max(zone.g,zone.b));
+  if(y>=690.||up<=.47||temperate==0.)return 0.;
   float low=1.-smoothstep(17.,122.,y);
   float broadleaf=weight*(leaf-.44);
   float pool=.49*patches+.33*stand+.18*grove+.066*low+.105*broadleaf;

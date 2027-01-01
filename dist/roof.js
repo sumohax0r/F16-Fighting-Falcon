@@ -1,15 +1,15 @@
 import {clamp,NM} from './flight.js';
 import {transmit,visible} from './operations.js';
-import {actor,facing,nm} from './story-tools.js';
+import {actor,clock,facing,nm} from './story-tools.js';
 
 const roof=[175,79,-21375],ridge=[-5800,2640,-22100],haven=[-3100,135,-17200];
-const secondTransit=60;
+const firstTransit=78,secondTransit=60,boarding=18,liftLimit=355;
 const spec={
   name:'Twelve on the Roof',call:'',icon:'eye',duration:'6–9 min',mode:'Rescue escort',weather:3,
   brief:'Mark Bell Station and escort two helicopter lifts.',
   story:'The keeper counts twelve on the roof. Mercy Six has six seats. Dispatch says the station is empty.',
   order:'Follow the inlet north. Find the keeper’s lamp.',
-  detail:'Point at the roof inside 2.7 NM and mark it. Climb west through the ridge marker to draw the patrol away. Stay within 3 NM of the helicopter. After the last six board, lead the crew home over the inlet at 10,000 ft or higher. After a wave-off, hold the lamp in view for four seconds.',
+  detail:'Point at the roof inside 2.7 NM and mark it. Climb west through the ridge marker to draw the patrol away. Stay within 3 NM of the helicopter. After the last six board, lead the crew home over the inlet at 10,000 ft or higher. After a wave-off, hold the lamp in view for four seconds. Two relief crews are available.',
   outcome:'Twelve people are safe. The keeper has a second manifest.',
   facts:[['Call sign','Mercy Six'],['Seats','6 per lift'],['Cover','3 NM']],
   lesson:'Aim at the lamp and tap Mark or press Space.',
@@ -26,7 +26,7 @@ function prepare(m,s){
     actor(s,'fighter','Patrol '+(i+1),[-6800,2780,-19800],true));
   s.sites=[[-5100,1258,-21000],[1700,923,-20300]].slice(0,[0,1,1,2][m.difficulty])
     .map(p=>actor(s,'launcher','SAM',p,true));
-  Object.assign(s,{saved:0,phase:'mark',hold:0,board:0,diversions:0,radar:0,leg:0,away:0,wait:0,cleared:false});
+  Object.assign(s,{saved:0,phase:'mark',hold:0,board:0,diversions:0,radar:0,leg:0,away:0,wait:0,limit:liftLimit,cleared:false});
   s.jets.forEach(j=>j.hidden=true);
 }
 
@@ -62,10 +62,14 @@ function patrol(f,m,s,dt){
   return close;
 }
 
+function liftStatus(s){
+  return s.saved+' / 12 safe'+(s.saved===12?'':' · Squall '+clock(s.limit-s.wait));
+}
+
 function tick(f,m,dt,play,toast,ground,s){
   if(m.done||f.failure)return;
   const second=s.saved===6,h=s.heli,offset=second?3:0;
-  s.status=s.saved+' / 12 safe';
+  const transit=second?secondTransit:firstTransit;
   m.warning='';
   if(!s.placed){
     for(const a of [s.station,...s.sites])a.pos.y=ground(a.pos.x,a.pos.z);
@@ -75,7 +79,8 @@ function tick(f,m,dt,play,toast,ground,s){
   const evading=patrol(f,m,s,dt);
   if(evading)dt=0;
   s.wait+=dt;
-  if(s.wait>355){
+  s.status=liftStatus(s);
+  if(s.wait>s.limit){
     f.failure='The squall closed the inlet. '+s.saved+' of twelve reached shelter.';
     return;
   }
@@ -87,7 +92,8 @@ function tick(f,m,dt,play,toast,ground,s){
     s.label=recovery?'Keeper’s lamp':'Bell Station';
     s.hold=clamp(s.hold+dt*(sight?(recovery?.25:1):-1));
     m.aim=s.hold;
-    m.text=(recovery?'Hold lamp in view 4 s':'Mark roof inside 2.7 NM')+' · '+nm(d);
+    m.text=(recovery?(sight?'Hold lamp · '+(Math.ceil((1-s.hold)*40)/10).toFixed(1)+' s':
+      'Find lamp inside 2.7 NM'):'Mark roof inside 2.7 NM')+' · '+nm(d);
     if(!recovery){m.button='Mark';m.ready=sight&&s.hold===1&&!evading;}
     if(!evading&&(recovery?s.hold===1:m.ready&&m.action)){
       s.phase=!recovery&&(!second||s.jets.length>1)?'draw':'in';
@@ -114,9 +120,16 @@ function tick(f,m,dt,play,toast,ground,s){
         f.failure='Relief crew lost contact. Stay within 3 NM of the helicopter.';
         return;
       }
-      s.diversions++;s.phase='lamp';s.hold=s.away=s.leg=0;
+      s.diversions++;s.phase='lamp';s.hold=s.away=s.leg=s.board=0;
+      // A late wave-off can leave less time than the automatic flight alone.
+      // Reserve a round trip plus 90 seconds to find the lamp and clear the inlet.
+      s.limit=Math.max(s.limit,s.wait+2*transit+boarding+90);
+      s.status=liftStatus(s);
       transmit(m,f,h.label+' · Waving off. Hold the lamp in sight. '+s.saved+' safe.',6);
-      h.label=s.label='Relief';fly(s);
+      h.label='Relief';fly(s);
+      m.index=offset;m.target=m.path[offset];s.label='Keeper’s lamp';
+      m.text='Find lamp inside 2.7 NM · '+nm(f.pos.distanceTo(m.target));
+      m.ratio=s.saved/12;
       return;
     }
     m.text=outside?'Rejoin within 3 NM · '+Math.ceil(grace-s.away)+' s · '+nm(d):
@@ -125,7 +138,7 @@ function tick(f,m,dt,play,toast,ground,s){
       const previous=s.board;
       s.board+=dt;
       if(previous<7&&s.board>=7)transmit(m,f,second?'Keeper · Eleven. One more. Raise your hand, lad.':'Dispatch · Bell Station is empty. Cancel rescue.');
-      if(s.board>=18){
+      if(s.board>=boarding){
         s.phase='out';
         transmit(m,f,h.label+(second?' · Last six aboard. Lead us over the inlet above ten thousand.':
           ' · I count six aboard and six still waving.'),6);
@@ -145,23 +158,24 @@ function tick(f,m,dt,play,toast,ground,s){
       }
       // On the faster return run the crew holds over water until the inlet is clear.
       const floor=leading&&!s.cleared?.38:0;
-      s.leg=Math.max(floor,clamp(s.leg+dt*(s.phase==='in'?1:-1)/(second?secondTransit:78)));
+      s.leg=Math.max(floor,clamp(s.leg+dt*(s.phase==='in'?1:-1)/transit));
       fly(s);
       if(s.leg===1){s.phase='board';s.board=0;}
       if(s.leg===0&&s.phase==='out'){
-        s.saved+=6;s.status=s.saved+' / 12 safe';
+        s.saved+=6;
         if(second){
           m.done=true;s.clean=s.flags.mercy=!s.diversions;
           s.reward=s.clean?'Both lifts came straight home. Mercy can assist later.':'The relief crew brought everyone home.';
           transmit(m,f,'Keeper · All twelve accounted for. Now look at this ferry list.');
         }else{
-          s.phase='mark';s.wait=s.away=0;
+          s.phase='mark';s.wait=s.away=0;s.limit=liftLimit;
           transmit(m,f,'Keeper · Six safe. I’m flashing the lamp again. Mark us.');
         }
+        s.status=liftStatus(s);
       }
     }
   }
-  const part={mark:0,lamp:0,draw:.08,in:.16+.36*s.leg,board:.52+.12*s.board/18,out:1-.36*s.leg};
+  const part={mark:0,lamp:0,draw:.08,in:.16+.36*s.leg,board:.52+.12*s.board/boarding,out:1-.36*s.leg};
   m.ratio=m.done?1:s.saved/12+part[s.phase]/2;
 }
 export default {spec,prepare,tick};

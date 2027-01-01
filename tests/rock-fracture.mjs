@@ -4,6 +4,33 @@ import {Box3,Quaternion,Scene,Vector3} from '../dist/three.module.js';
 import {connectForestDamage,damageTrees,resetTrees} from '../dist/blowdown.js';
 import {traceScenery} from '../dist/ruins.js';
 import {beginSweep,solidHit,sweepJet} from '../dist/solids.js';
+import {fractureTalus} from '../dist/rock-fracture.js';
+import {clearStoneRoots} from '../dist/scree.js';
+
+test('separate fractures retain the ordered survivors and older debris without moving the source',()=>{
+  const slab=x=>[x,2,0,6,4,3,0,4096,0,0];
+  const records=[0,2,4,6,8,10,12].map(slab);
+  const tile={rocks:new Float32Array(records.flat()),intactEnd:60,
+    box:new Box3(new Vector3(-30,-30,-30),new Vector3(30,30,30))};
+  const strike=()=>fractureTalus(tile,new Vector3(4,2,0),10,()=>2,
+    (a,b,r,src,n)=>n===10||n===20||n===40?0:Infinity);
+  const result=strike();
+  assert.equal(result.intactEnd,30);
+  assert.deepEqual([...result.rocks.subarray(0,40)],[0,6,10,12].flatMap(slab));
+  assert.equal(result.rocks.length,40+3*60);
+  assert.equal(result.rocks[64],Math.fround(.19*4),'retain the crown chip collision height');
+  assert.equal(result.rocks[74],result.rocks[64]);
+  assert.deepEqual(result.rocks,strike().rocks);
+  assert.deepEqual([...tile.rocks],records.flat());
+});
+
+test('rock clearances compact runs of roots across successive overlaps in planting order',()=>{
+  const tree=x=>[x,0,0,8,4,1,0,0,0,0];
+  const tile={data:new Float32Array([0,2,3,4,6,10,11,12,14,16].flatMap(tree))};
+  const near={rocks:new Float32Array([3,11,16].flatMap(x=>[x,0,0,1,1,1,0,4096,0,0]))};
+  clearStoneRoots(tile,{near,box:new Box3(new Vector3(),new Vector3(18,1,1))},0,0,144);
+  assert.deepEqual([...tile.data],[0,6,14].flatMap(tree));
+});
 
 test('a river blast splits the bed and scatters crown chips once, with reversible collisions',()=>{
   const p=new Vector3(10300,12,-18300),span=144;

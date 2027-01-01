@@ -491,12 +491,36 @@ function material(uniforms,common){
 // One indexed mesh per neighbourhood and detail level. Points in a lot are
 // defined by frontage (u), height above the floor and setback from the road.
 function batch(city=false){
-  const xyz=[],tint=[],surface=[],indices=[];
+  // A full survey emits millions of vertices. Write in the final precision
+  // from the start and grow all three attributes together, once per face.
+  let capacity=256,vertices=0,count=0;
+  let xyz=new Float32Array(3*capacity),tint=new Float32Array(3*capacity);
+  let surface=new Float32Array(3*capacity),indices=new Uint32Array(2*capacity);
+  function grow(buffer,size){
+    const next=new buffer.constructor(size);
+    next.set(buffer);return next;
+  }
+  function reserve(n){
+    if(vertices+n<=capacity)return;
+    capacity=max(capacity*2,vertices+n);
+    xyz=grow(xyz,3*capacity);tint=grow(tint,3*capacity);
+    surface=grow(surface,3*capacity);
+  }
+  function vertex(x,y,z,r,g,b,u,v,type){
+    const i=3*vertices++;
+    xyz[i]=x;xyz[i+1]=y;xyz[i+2]=z;
+    tint[i]=r;tint[i+1]=g;tint[i+2]=b;
+    surface[i]=u;surface[i+1]=v;surface[i+2]=type;
+  }
+  function triangle(a,b,c){
+    if(count+3>indices.length)indices=grow(indices,indices.length*2);
+    indices[count++]=a;indices[count++]=b;indices[count++]=c;
+  }
   const parts=[],interiors=[];
   // A probe may be created inside a wall volume (replay seek, camera
   // change). Store its floor and first wall index for a containment test.
   function interior(q,top){
-    interiors.push({q,top,start:indices.length});
+    interiors.push({q,top,start:count});
   }
   const palette=new Map();
   function color(c){
@@ -517,15 +541,15 @@ function batch(city=false){
       u=max(1,round(hypot(b[0]-a[0],b[2]-a[2])/2.8));
       offset=u*.5;
     }
-    const start=xyz.length/3;
+    const start=vertices;
+    reserve(points.length);
     for(let i=0;i<points.length;i++){
       const point=points[i];
-      xyz.push(point[0],point[1],point[2]);
-      tint.push(col.r,col.g,col.b);
-      surface.push((i===0||i===3?-.5:.5)*u+offset,i<2?low:high,type);
+      vertex(point[0],point[1],point[2],col.r,col.g,col.b,
+        (i===0||i===3?-.5:.5)*u+offset,i<2?low:high,type);
     }
-    indices.push(start,start+1,start+2);
-    if(points.length===4)indices.push(start,start+2,start+3);
+    triangle(start,start+1,start+2);
+    if(points.length===4)triangle(start,start+2,start+3);
   }
   function solid(P,x,y,z,w,h,d,col,wall=0,top=col,base=0,lid=0,omit=0){
     if(omit===31)return;
@@ -537,22 +561,23 @@ function batch(city=false){
     // space. Reuse each corner across its two walls and, where the finish
     // matches, its top. Keep separate UVs for individually mapped panels.
     if(city&&wall>=-3){
-      const start=xyz.length/3,paint=color(col);
+      const start=vertices,paint=color(col);
+      reserve(8);
       // Integral bay counts keep the sash away from the corners of a
       // rotated cottage. The two axes share the four corner vertices.
       const bays=max(1,round(w/2.8)),ends=max(1,round(d/2.8));
       for(const row of [q,r])for(let i=0;i<4;i++){
         const p=row[i];
-        xyz.push(p[0],p[1],p[2]);
-        tint.push(paint.r,paint.g,paint.b);
-        surface.push((i===1||i===2?bays:0)+(i>=2?ends:0),0,wall);
+        vertex(p[0],p[1],p[2],paint.r,paint.g,paint.b,(i===1||i===2?bays:0)+(i>=2?ends:0),0,wall);
       }
       for(let i=0;i<4;i++)if(!(omit&(1<<i))){
         const j=start+(i+1)%4,k=start+i;
-        indices.push(k,j,j+4,k,j+4,k+4);
+        triangle(k,j,j+4);triangle(k,j+4,k+4);
       }
       if(!(omit&16)){
-        if(top===col&&wall===lid)indices.push(start+4,start+5,start+6,start+4,start+6,start+7);
+        if(top===col&&wall===lid){
+          triangle(start+4,start+5,start+6);triangle(start+4,start+6,start+7);
+        }
         else face(top,r,lid);
       }
       return;
@@ -600,7 +625,7 @@ function batch(city=false){
     // The same cut point belongs to both neighbouring terrain triangles.
     // Project it once. Never merge across a curb, driveway or paint change.
     const projected=polys.length>1?new Map():null;
-    function vertex(point){
+    function project(point){
         const cached=projected?.get(point);
         if(cached!==undefined)return cached;
         const [x,z,u,v]=point;
@@ -614,46 +639,57 @@ function batch(city=false){
           const {x:a,z:b,dx,dz}=approach;
           if(abs((x-a)*dx+(z-b)*dz)<.001)y=approachHeight(approach,(z-b)*dx-(x-a)*dz,ground);
         }
-        const id=xyz.length/3;
-        xyz.push(x,y,z);
-        tint.push(.086,.086,.082);surface.push(u,v,type);
+        const id=vertices;
+        reserve(1);
+        vertex(x,y,z,.086,.086,.082,u,v,type);
         projected?.set(point,id);
         return id;
     }
     for(const poly of polys){
       const a=poly[0],x=Math.fround(a[0]),z=Math.fround(a[1]);
-      const start=vertex(a);
-      let last=vertex(poly[1]);
+      const start=project(a);
+      let last=project(poly[1]);
       for(let i=2;i<poly.length;i++){
-        const b=poly[i-1],c=poly[i],next=vertex(c);
+        const b=poly[i-1],c=poly[i],next=project(c);
         const area=(Math.fround(b[0])-x)*(Math.fround(c[1])-z)-
           (Math.fround(b[1])-z)*(Math.fround(c[0])-x);
-        if(area!==0)indices.push(start,last,next);
+        if(area!==0)triangle(start,last,next);
         last=next;
       }
     }
   }
   function geometry(){
-    if(!xyz.length)return null;
+    if(!vertices)return null;
     const g=new T.BufferGeometry();
-    g.setIndex(indices);
+    const Index=vertices>65535?T.Uint32BufferAttribute:T.Uint16BufferAttribute;
+    g.setIndex(new Index(indices.subarray(0,count),1));
     g.interiors=interiors;
-    g.setAttribute('position',new T.Float32BufferAttribute(xyz,3));
+    g.setAttribute('position',new T.Float32BufferAttribute(xyz.subarray(0,vertices*3),3));
     for(const part of parts){
       part.index=g.index;part.geometry=g;
       if(part.span)part.position=g.attributes.position;
     }
-    g.setAttribute('color',new T.Float32BufferAttribute(tint,3));
-    g.setAttribute('surface',new T.Float32BufferAttribute(surface,3));
-    g.computeBoundingSphere();g.computeBoundingBox();return g;
+    g.setAttribute('color',new T.Float32BufferAttribute(tint.subarray(0,vertices*3),3));
+    g.setAttribute('surface',new T.Float32BufferAttribute(surface.subarray(0,vertices*3),3));
+    // Reuse the exact box centre for the sphere to avoid a third scan.
+    g.computeBoundingBox();
+    const sphere=g.boundingSphere=new T.Sphere();
+    const {x,y,z}=g.boundingBox.getCenter(sphere.center);
+    let radius2=0;
+    for(let i=0;i<vertices*3;i+=3){
+      const dx=xyz[i]-x,dy=xyz[i+1]-y,dz=xyz[i+2]-z;
+      radius2=max(radius2,dx*dx+dy*dy+dz*dz);
+    }
+    sphere.radius=Math.sqrt(radius2);
+    return g;
   }
   function mark(b,start){
-    if(start===indices.length)return;
-    const part={start,count:indices.length-start};
+    if(start===count)return;
+    const part={start,count:count-start};
     b.parts.push(part);
     parts.push(part);
   }
-  return {face,solid,interior,pavement,geometry,mark,get cursor(){return indices.length},get vertexCount(){return xyz.length/3}};
+  return {face,solid,interior,pavement,geometry,mark,get cursor(){return count},get vertexCount(){return vertices}};
 }
 
 // Place each building inside its surveyed lot. A local seed decouples
@@ -1380,6 +1416,8 @@ export function settlements(scene,ground,uniforms,common,roads,registerPort){
     if(level<3&&name!=='Skala Bridge')townSolids.add(g);
     const mesh=new T.Mesh(g,mat);
     mesh.name=name+' · '+['houses','yards','street detail','house trim'][level];
+    // Damage edits the geometry. Keep local placement fixed and let the parent move.
+    mesh.matrixAutoUpdate=false;
     mesh.visible=false;settlements.add(mesh);
     zones.push({mesh,level,bounds:g.boundingBox});
   }
@@ -1417,9 +1455,12 @@ export function settlements(scene,ground,uniforms,common,roads,registerPort){
     const yardRange=q===0?935:q===1?2030:2290;
     const streetRange=q===0?430:q===1?960:1100;
     const trimRange=q===0?230:q===1?420:590;
+    const {x,y,z}=camera.position;
     for(const {mesh,level,bounds} of zones){
       const range=level===0?districtRange:level===1?yardRange:level===2?streetRange:trimRange;
-      mesh.visible=bounds.distanceToPoint(camera.position)<range;
+      const {min:lo,max:hi}=bounds;
+      const dx=max(0,lo.x-x,x-hi.x),dz=max(0,lo.z-z,z-hi.z),dy=max(0,lo.y-y,y-hi.y);
+      mesh.visible=dx*dx+dy*dy+dz*dz<range*range;
     }
   };
 }

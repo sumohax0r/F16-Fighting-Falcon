@@ -30,13 +30,13 @@ function reference(tab,invert){
     ['Touch steering','Drag the stick '+down+' to climb. For motion controls, hold your phone sideways and tap Phone tilt. Tip the top toward you to climb or lower an edge to bank.',
       ['Use the stick','Joystick'],['Steer by tilting','Phone tilt'],['Recalibrate tilt','Center'],['Look around · Drag','Eye']],
     ['Flight controls','',
-      ['Throttle up / down','+','−'],['Afterburner · Hold','A/B'],['Brakes · Hold','Brake'],
+      ['Throttle · Slide up or down','%'],['Afterburner · Hold','A/B'],['Brakes · Hold','Brake'],
       ['Landing gear','Gear'],[lineUp,'Brake'],['Level out · Hold','Level']],
     ['Weapons and stores','Use the action button when the cue appears. Hold it to follow a weapon.',
       ['Mission action','Arm','Fire','Record'],['Cycle weapons / strike camera','Weapon'],['Switch target','Target'],
       [reload,'Reload'],['Jettison fuel','Drop tanks'],['Tanker / base / clear','Fuel']],
     ['Ejection and recovery','Release before the hold ends to cancel.',
-      [eject,'Eject'],['Steer','Drag'],['Slow in freefall','Spread out'],['Slow under canopy','Airbrake'],[cut,'Skip / Cut']]
+      [eject,'Flight menu','Eject'],['Steer','Drag'],['Slow in freefall','Spread out'],['Slow under canopy','Airbrake'],[cut,'Skip / Cut']]
   ];
   return [
     ['Flying','Bank to turn. Add a little pitch up to tighten the turn.',

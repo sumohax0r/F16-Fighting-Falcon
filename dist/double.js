@@ -12,11 +12,11 @@ const spec={
   brief:'Down all four stolen trainers before they reach the shipping lanes. Finch has one shot. She’ll take Gold if you down Red on the first pass. Otherwise she’ll use it on Red.',
   story:'Customs sent two jets to escort the thieves back to the field. Then a missile went through Finch’s left engine. The trainers flew a weapons test this morning. Nobody unloaded them.',
   order:'Finch · Left engine’s gone. Take their lead before he passes and I can reach the far pair.',
-  detail:'Press Space or tap Fire on lock. Stay within 2 NM of Finch to draw Gold’s fire. Break for Grey before Finch shoots and you leave her exposed. Bring her home for a clean sweep. Bank hard on missile warnings, even after the last kill. A second hit ends your flight.',
+  detail:'Press Space or tap Fire on lock. Stay within 2 NM of Finch until she shoots at Gold. Keep her flying for a clean sweep. Bank hard on warnings or use Switch target (T) to intercept an incoming missile on lock. Each intercept costs a shot. A second hit ends your flight.',
   outcome:'The shipping lanes are clear.',
-  lesson:'Take Red on the first pass so Finch can save her missile for Gold.',
+  lesson:'Down Red early and Finch takes Gold. If Red gets through, Finch covers your tail instead.',
   facts:[['Hostiles','4 trainers'],['Lock','2 NM'],['Stores','6 AIM-9s']],
-  steps:['Center Red inside 2 NM','Fire on Blue at first lock','Down the rest and evade incoming missiles'],
+  steps:['Choose who takes Red inside 2 NM','Fire on Blue at first lock','Down the rest and evade incoming missiles'],
   start:{pos:start,hdg:0,speed:245,throttle:.52},
   route:[start,[-23000,2850,24000],[-21500,3000,18000],[-21000,3000,500],[-4000,2900,-16500]]
 };
@@ -33,7 +33,7 @@ function prepare(m,s){
   // One live rail on the good wing. Finch can cover a missed pass or
   // take the far lead, never finish the intercept for an idle player.
   finch.rounds=1;
-  Object.assign(s,{finch,jets,flights:[],hits:0,kills:0,lock:0,focus:jets[0],label:'Red'});
+  Object.assign(s,{finch,jets,flights:[],hits:0,kills:0,intercepts:0,lock:0,focus:jets[0],label:'Red'});
   m.target=s.focus.pos;
 }
 
@@ -115,7 +115,7 @@ function missiles(f,m,s,dt,ground,play,toast){
         s.lostTo=flight.source;
         transmit(m,f,'Finch · Both engines out. I’m getting out. They’re all coming for you.');
         toast('Finch ejected  ·  Clean sweep lost',3);
-      }else{play('splashDrone');toast('Finch downed '+victim.label)}
+      }else{s.finchKill=victim.label;play('splashDrone');toast('Finch downed '+victim.label)}
     }
   }
 }
@@ -155,14 +155,23 @@ function formation(f,m,s,dt,ground,play){
 }
 
 const sight={cone:.98,minimum:320,reach:2*NM,seconds:.95};
+const interceptAssist={response:.1,turn:158,boost:.45};
 function weapons(f,m,s,alive,dt,ground,play){
   const [red,,gold]=s.jets;
   const assigned=s.finch.hidden?null:s.role==='attack'?gold:s.role==='cover'?red:null;
   const covered=assigned&&(s.finch.rounds||s.flights.some(a=>a.victim===assigned));
-  const eligible=covered?alive.filter(j=>j!==assigned):alive;
+  const eligible=alive.filter(j=>!covered||j!==assigned);
+  // Keep defense opt-in. The first switch picks the incoming shot, but
+  // neither an automatic handoff nor a held trigger can spend a spare.
+  const inbound=s.flights.find(a=>a.victim===f&&a.missile.pos.distanceTo(f.pos)<=sight.reach)?.missile;
+  if(inbound&&eligible.length&&m.loadout.missiles)eligible.push(inbound);
   const tracks=scanSortie(f,m,eligible,dt,ground,sight);
   const current=tracks.find(t=>t.target===s.focus),cycle=m.switchTarget;
+  const threat=inbound&&tracks.find(t=>t.target===inbound);
+  const offer=threat?.valid&&current!==threat;
+  if(cycle&&offer){s.manualTrack=threat;m.switchTarget=false}
   const manual=cycleSortie(m,s,tracks);
+  if(threat&&manual!==threat)threat.valid=false;
   const t=manual||(current?.valid?current:nextTrack(tracks)||current||tracks[0]);
   if(!t){
     s.lock=0;s.tracking=null;s.lockReady=false;
@@ -172,31 +181,37 @@ function weapons(f,m,s,alive,dt,ground,play){
   }
   const jet=s.focus=t.target;
   const fire=designate(f,m,s,t,play);
-  const order=!s.role&&jet===red?'Split Red':jet===s.jets[1]&&s.role==='attack'&&!s.finch.hidden?'Save Finch':'Hunt '+jet.label;
+  const order=!s.role&&jet===red?(m.order?.code==='rear'?'Leave Red for Finch':'Split Red'):jet===s.jets[1]&&s.role==='attack'&&!s.finch.hidden?'Save Finch':'Hunt '+jet.label;
   m.text=order+'  ·  '+(m.ready?'Fire on '+jet.label:t.range<=sight.minimum?'Extend and turn back':
     !t.centered?'Center '+jet.label:!t.clear?'Close to 2 NM':t.lock===1?'Next shot':'Hold for lock');
+  if(t===threat)m.text=m.ready?'Fire  ·  Intercept':t.valid?'Hold for intercept':'Break away  ·  Bank hard';
   if(fire&&!cycle){
-    const next=releaseTrack(f,m,s,t,play);
+    const next=releaseTrack(f,m,s,t,play,t===threat?interceptAssist:undefined);
     if(next){s.focus=next.target;m.text='Next  ·  '+next.id}
   }
   if(t.away&&t.selected)m.text='Missile away  ·  '+jet.label;
+  if(offer&&!m.ready&&t!==threat)m.text='Switch target  ·  Intercept';
 }
 
 function playerMissiles(f,m,s,dt,ground,play,toast){
   stepSalvo(f,m,dt,ground,(shot,result)=>{
     const jet=shot.track;
     if(result==='hit'){
-      jet.hidden=true;s.kills++;burst(m,f,jet.pos);
+      jet.hidden=true;burst(m,f,jet.pos);
       const index=m.airTracks.findIndex(t=>t.target===jet);
       if(index>=0)m.airTracks.splice(index,1);
       m.impacts.at(-1).serial=shot.serial;
-      play('splashDrone');toast(jet.label+' down');
+      if(jet.kind==='missile'){
+        s.flights=s.flights.filter(a=>a.missile!==jet);
+        if(!s.flights.some(a=>a.victim===f))m.warning='';
+        s.intercepts++;play('airBurst');toast('Intercept  ·  '+m.loadout.missiles+' shots left');
+      }else{s.kills++;play('splashDrone');toast(jet.label+' down')}
     }else if(result==='miss'){play('airBurst');toast('Miss  ·  Reacquire '+jet.label)}
   });
 }
 
 function tick(f,m,dt,play,toast,ground,s){
-  if(!s.called&&f.time>16){
+  if(!s.called&&f.time>16&&m.order?.code!=='rear'){
     s.called=true;
     transmit(m,f,'Finch · Those stolen trainers are carrying live rounds. Drop Red before we cross.');
   }
@@ -244,6 +259,7 @@ function tick(f,m,dt,play,toast,ground,s){
     m.done=true;
     s.clean=!s.finch.hidden;
     s.reward=s.clean?'All four down. Finch made it home on one engine.':s.lostTo+' hit Finch. Rescue has her beacon.';
+    s.reward+=' Intercepts '+s.intercepts+' · Hits taken '+s.hits+' · Shots left '+m.loadout.missiles;
     m.text='Shipping lanes clear';
     if(s.clean)transmit(m,f,'Finch · I can see the ferries again. Fly my left side on the way home.');
   }else if(!m.loadout.missiles&&!m.rockets.length&&!(left===1&&s.flights.some(a=>!a.missile.hostile))){

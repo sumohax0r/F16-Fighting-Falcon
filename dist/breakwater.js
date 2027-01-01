@@ -6,13 +6,14 @@ import {actor,clock,nm} from './story-tools.js';
 import {createBattery,tickBatteries} from './batteries.js';
 
 const launchTime=145,limit=270;
+const channelRadius=.35*NM,shortcut=.4*NM;
 const spec={
   name:'Breakwater',call:'',mode:'Bombing run',icon:'target',weather:5,duration:'2–4 min',
   brief:'Disable the missile tender and its supply ship so the tug can tow the tanker clear.',
   story:'A hijacked missile tender is tied up at the closed fuel pier. A tug has the last tanker under tow. The skipper asks for five minutes. The launch crew gives him less than half that.',
   order:'Tug · Give me five minutes. I’ve got a full tanker on a short line.',
   lesson:'Stay below 550 ft until the climb call. Press Space or tap Arm.',
-  detail:'On cue, climb to 900–1,500 ft. On green, press Space or tap Release. Keep each ship ahead until impact. Circle back after a miss. Break left after the first hit and re-arm. Bank hard and pull to dodge the shore missile. Attack the supply ship on heading 175°–275° at 1,800–2,400 ft. Fly straight to the exit or pass the channel buoy below 1,200 ft first.',
+  detail:'On cue, climb to 900–1,500 ft. On green, press Space or tap Release. Keep each ship ahead until impact. Circle back after a miss. Break left after the first hit and re-arm. Turn through two SAM scans for the tug to jam the radar. If it fires, bank hard and pull. Approach the supply ship on 175°–275° at 1,800–2,400 ft. After the hit, switch between Direct and Via buoy. Pass within 0.35 NM below 1,200 ft to open the exit 0.4 NM sooner.',
   outcome:'Both ships are out of action. The tanker is clear.',
   facts:[['Load','4 × T-47'],['Launch','2:25'],['Exit','4:30']],
   steps:['Hit the tender before launch at 2:25','Turn left and strike the supply ship','Reach open sea before 4:30'],
@@ -46,23 +47,45 @@ function afterLaunch(f,m,remaining){
 }
 
 function egress(f,m,s,play,toast){
-  const distance=Math.hypot(f.pos.x-m.target.x,f.pos.z-m.target.z);
+  const exit=m.path[2],distance=Math.hypot(f.pos.x-exit.x,f.pos.z-exit.z);
   const buoy=s.channel.pos,range=Math.hypot(f.pos.x-buoy.x,f.pos.z-buoy.z);
-  if(!s.pass&&range<.35*NM&&f.agl*FT<1200){
+  const inside=range<channelRadius;
+  s.viaBuoy??=m.order?.code==='channel';
+  if(!s.pass&&inside&&f.agl*FT<1200){
     s.pass=true;
-    play('gate');toast('Channel checked  ·  Head for the exit');
+    play('gate');toast('Channel clear  ·  Exit 0.4 NM closer');
+  }else if(!s.pass&&s.overBuoy&&!inside){
+    s.viaBuoy=false;
+    toast('Passed too high  ·  Direct to exit');
   }
+  s.overBuoy=inside;
   if(!s.reported&&s.tanker.pos.z>s.buoy.pos.z&&f.time>=m.until&&(s.pass||distance<2*NM)){
     s.reported=true;
     transmit(m,f,'Tug · Past the sea buoy now. I’ll take the long way home.');
   }
-  m.text='Exit '+nm(distance)+(!s.pass&&distance>NM&&range<distance?'  ·  Optional buoy pass below 1,200 ft':'');
-  m.ratio=.84+.16*clamp(1-distance/5500);
-  if(distance<NM&&!m.incoming){
+  // The action changes navigation only. Either route can earn the pass,
+  // and the direct exit always works, even with a channel order.
+  const choice=!s.pass&&range<distance&&distance>NM;
+  if(choice&&m.action){
+    s.viaBuoy=!s.viaBuoy;
+    play('select');
+  }
+  const diverted=choice&&s.viaBuoy;
+  m.ready=choice;
+  m.button=choice?(diverted?'Direct':'Via buoy'):'';
+  m.target=diverted?buoy:exit;
+  s.label=diverted?'Channel buoy':'Exit';
+  const left=distance-NM-(s.pass?shortcut:0);
+  m.text=diverted?'Buoy '+nm(range)+(f.agl*FT>=1200?' · Descend below 1,200 ft':' · Hold below 1,200 ft'):
+    (s.pass?'Shortcut':'Direct')+' · '+nm(Math.max(0,left))+' to exit'+(choice?' · Low buoy −0.4 NM':'');
+  m.ratio=.84+.16*clamp(1-left/5500);
+  if(left<0){
+    if(m.incoming){m.text='At exit  ·  Evade missile';return}
     m.done=true;m.text='Tanker clear';
     s.clean=m.shots===2&&!f.damage;
     s.reward=s.clean?'Two drops, two deck hits. The tow is safe.':'The tanker and tug escaped together.';
-    if(s.pass)s.reward+=' You checked the channel on your way out.';
+    const split=(f.time-m.ships[1].hitTime).toFixed(1);
+    s.reward+=(s.pass?' Low channel shortcut':' Direct exit')+' in '+split+' s from the second hit.';
   }
 }
 
@@ -88,8 +111,10 @@ function approach(f,m,dt,play,alt){
 
 function guide(f,m,s,dt,ground,play){
   const bomb=m.bomb;
+  const lost=bomb.lost;
   const result=flyBomb(f,m,dt,ground);
-  m.text=bomb.blind?'Guidance lost':bomb.lost>.3?'Turn back to the ship':
+  m.text=bomb.blind?'Guidance lost':bomb.lost>.3&&bomb.lost>lost?
+    'Turn back to the ship  ·  '+(2-bomb.lost).toFixed(1)+' s':
     'Keep ship ahead  ·  '+Math.max(0,bomb.time-bomb.age).toFixed(1)+' s';
   m.ratio=.42*m.index+.25+.17*clamp(bomb.age/bomb.time);
   if(!result)return;
@@ -134,7 +159,17 @@ function tick(f,m,dt,play,toast,ground,s){
     return;
   }
   s.status=(m.index?'Exit ':'Launch ')+clock(remaining);
+  // Two broken acquisitions give the tug enough samples to jam this
+  // battery. Losing line of sight or simply leaving range isn't a break.
+  const scan=m.batteryState?.scan;
   tickBatteries(f,m,s,s.batteries,dt,play,toast,ground);
+  if(scan&&!scan.gun&&!m.batteryState.scan&&m.batteryState.next>f.time&&scan.site.ammo){
+    s.breaks=(s.breaks||0)+1;
+    if(s.breaks===2){
+      scan.site.active=false;
+      toast('Tug jamming shore radar · Battery silent',3);
+    }else toast('Lock broken · Break one more to jam radar',2.5);
+  }
   if(f.failure)return;
   if(m.index===2)return egress(f,m,s,play,toast);
   if(m.bomb)return guide(f,m,s,dt,ground,play);

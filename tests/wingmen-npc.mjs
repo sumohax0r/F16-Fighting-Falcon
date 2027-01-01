@@ -86,6 +86,8 @@ test('only the closest visible formation member gets the shared cockpit and pain
       const mesh=batch('Interceptor'+suffix+(part.name==='hardware'?'':' · '+part.name));
       assert.equal(mesh.geometry,part.geometry);
       assert.equal(mesh.count,1);
+      assert.equal(mesh.instanceMatrix.count,1);
+      assert.equal(mesh.instanceColor.count,1);
       mesh.getMatrixAt(0,pose);
       assert.equal(pose.elements[14],-35);
       for(const attr of Object.values(mesh.geometry.attributes))assert.ok(attr.array.every(Number.isFinite));

@@ -52,11 +52,17 @@ export function alderFrontage(layer,b,lot,city){
   if(house){
     const pitch=b.rise=Math.min(4.6,d*(.47+.075*design));
     const ridge=h+pitch,course=cover===2?-7:-9;
+    const joinery=pick(awnings,7),copper=cover===0?0x59847b:lead;
+    const fretwork=design===0||design===3;
     for(const s of [-1,1]){
       const a=w+.4,v=s*(d+.4),edge=h-.4*pitch/d;
       layer.face(roof,[P(-a,edge,v),P(a,edge,v),P(a,ridge,0),P(-a,ridge,0)],course);
       layer.face(paint,[P(s*w,h,-d),P(s*w,h,d),P(s*w,ridge,0)],-1);
-      panel(0,edge-.24,v,2*a,.25,trim);
+      // The gutter folds under the overhang. A single sloping face
+      // catches light on the lip without a second strip over the fascia.
+      const lip=v+s*.03,heel=edge-.23;
+      face(copper,P(-a,heel,v),P(a,heel,v),P(a,edge,lip),P(-a,edge,lip));
+      face(iron,P(-a,heel,v),P(a,heel,v),P(a,heel,s*d),P(-a,heel,s*d));
       for(const end of [-a,a]){
         face(trim,P(end,edge,v),P(end,ridge,0),P(end,ridge-.2,0),P(end,edge-.2,v));
       }
@@ -67,7 +73,7 @@ export function alderFrontage(layer,b,lot,city){
     const door=design===0?0:sign*w*.37;
     box(door,.04,d+1,porch,.41,2.05,stone);
     panel(door,.45,d+.07,1.66,2.56,trim);
-    panel(door,.45,d+.12,1.35,2.4,pick(awnings,7));
+    panel(door,.45,d+.12,1.35,2.4,joinery);
     panel(door,1.72,d+.16,.87,.83,iron,-4);
     panel(door,.68,d+.16,1.01,.76,iron,-1);
     // Brass letter slot, latch and the two exposed faces of the doorstep.
@@ -88,16 +94,12 @@ export function alderFrontage(layer,b,lot,city){
         if((seed&4)&&rail>1.1){
           const end=post-s*rail;
           // Open cross-braced balustrade between the porch and newel.
-          panel(end,.45,d+1.76,.16,.99,trim);
+          panel(end,.45,d+1.76,.16,.99,joinery);
           for(const [a,b] of [[post,end],[end,post]])
             face(trim,P(a,.49,d+1.76),P(a,.64,d+1.76),P(b,1.4,d+1.76),P(b,1.25,d+1.76));
-        }else panel(post-s*rail/2,.57,d+1.76,rail,.73,paint,-1);
+        }else panel(post-s*rail/2,.57,d+1.76,rail,.73,fretwork?joinery:paint,fretwork?-2:-1);
         panel(post-s*rail/2,1.3,d+1.76,rail,.14,trim);
       }
-      // Eave gutters with a folded return towards the wall.
-      const v=s*(d+.4),y=h-.4*pitch/d-.23;
-      panel(0,y,v+s*.03,2*w+.8,.15,lead);
-      face(iron,P(-w-.4,y,v),P(w+.4,y,v),P(w+.4,y,s*d),P(-w-.4,y,s*d));
     }
     box(door,3.12,d+1.07,porch+.52,.24,2.28,trim,0,roof);
     if(h>4)box(0,3.73,0,2*w+.27,.16,2*d+.27,trim);
@@ -114,17 +116,28 @@ export function alderFrontage(layer,b,lot,city){
       panel(u,y+.06,v+.09,.12,e-y-.12,trim);
       panel(u,(y+e)/2,v+.09,a*1.39,.09,trim);
       panel(u,y,v+.1,a*1.56,.13,stone);
-      panel(u,e+.04,v+.04,a*.58,(top-e)*.52,iron,-1);
-      face(paint,P(u-a,e,v),P(u+a,e,v),P(u,top,v));
+      const g=top-e;
+      face(fretwork?joinery:paint,P(u-a,e,v),P(u+a,e,v),P(u,top,v));
+      if(fretwork){
+        // A lozenge of glass between two pierced bargeboard brackets.
+        layer.face(0x528293,[P(u,e+.04*g,v+.04),P(u+a*.27,e+.37*g,v+.04),
+          P(u,e+.73*g,v+.04),P(u-a*.27,e+.37*g,v+.04)],-4);
+      }else panel(u,e+.04,v+.04,a*.58,g*.52,iron,-1);
       for(const side of [-1,1]){
         const end=u+side*a;
         face(paint,P(end,y,v),P(end,e,v),P(end,e,0));
         layer.face(roof,[P(end,e,v+.24),P(end,e,0),P(u,top,0),P(u,top,v+.24)],course);
         face(trim,P(end,e,v+.24),P(u,top,v+.24),P(u,top-.14,v+.24),P(end,e-.14,v+.24));
+        if(fretwork)face(trim,P(u+side*a*.32,e+.04*g,v+.05),
+          P(u+side*a*.88,e+.04*g,v+.05),P(u+side*a*.41,e+.46*g,v+.05));
       }
       crown(u,y,d*.58,2*a,e-y,d*.36);
     }
     const flue=sign*w*.61;
+    // Metal apron follows the back pitch beneath the brick stack.
+    const flash=(u,v)=>P(flue+u,ridge+v*pitch/d+.045,v);
+    const rear=-d*.42-.8,front=-d*.42+.8;
+    face(copper,flash(-.69,rear),flash(.69,rear),flash(.69,front),flash(-.69,front));
     box(flue,h+pitch*.43,-d*.42,.91,pitch*.57+.56,1.14,0x884738);
     box(flue,ridge+.56,-d*.42,1.15,.2,1.36,stone,0,iron);
     face(0x17191c,...[[-.31,-.4],[.31,-.4],[.31,.4],[-.31,.4]].map(
@@ -158,18 +171,28 @@ export function alderFrontage(layer,b,lot,city){
     }
     for(let i=0;i<bays;i++){
       const u=(i+.5-bays/2)*span;
+      const timber=west&&(i===0||design===1);
       panel(u,0,d+.08,span-.9,3.36,iron);
-      panel(u,.33,d+.14,span-1.24,2.84,i===0?0x675748:lead,-1);
+      panel(u,.33,d+.14,span-1.24,2.84,timber?0x875038:lead,timber?-2:-1);
       panel(u,1.68,d+.18,span-1.58,.66,iron,-4);
-      panel(u,1.68,d+.21,.12,.66,lead);
-      panel(u,.77,d+.19,.67,.14,iron);
+      // Barn doors at the wharves keep their diagonal timber braces.
+      // Steel shutters inland have split lights and a pull handle.
+      if(timber){
+        for(const s of [-1,1]){
+          const edge=u+s*(span/2-.65);
+          face(stone,P(u,.42,d+.19),P(u,.63,d+.19),P(edge,1.64,d+.19),P(edge,1.43,d+.19));
+        }
+      }else{
+        panel(u,1.68,d+.21,.12,.66,lead);
+        panel(u,.77,d+.19,.67,.14,iron);
+      }
       panel(u,.26,d+.18,span-1.17,.15,iron);
       for(const s of [-1,1]){
         panel(u+s*(span/2-.52),.05,d+.22,.19,1.18,0xe1ae47);
         const post=u+s*(span/2-.52);
         for(const y of [.31,.81])
-          face(iron,P(post-.095,y,d+.25),P(post+.095,y+.14,d+.25),
-            P(post+.095,y+.32,d+.25),P(post-.095,y+.18,d+.25));
+          face(iron,P(post-s*.095,y,d+.25),P(post+s*.095,y+.14,d+.25),
+            P(post+s*.095,y+.32,d+.25),P(post-s*.095,y+.18,d+.25));
         const edge=u+s*(span/2-.39);
         face(iron,P(edge,2.28,d+.28),P(edge,2.55,d+.28),
           P(edge,3.39,d+1.82),P(edge,3.39,d+2.1));
@@ -196,6 +219,18 @@ export function alderFrontage(layer,b,lot,city){
     for(const s of [-1,1])panel(u+s*(span-.8)*.23,.51,d+.13,.12,1.8,trim);
     const a=(span-.68)/2;
     const fabric=i%2&&design===1?cream:accent;
+    if(i!==entry&&(design===1||design===3)){
+      // Pitched market stalls. The folded canvas meets over a triangular
+      // valance, with a contrasting panel facing along the shopping row.
+      const peak=P(u,3.2,d+1.84),back=P(u,3.47,d);
+      for(const s of [-1,1]){
+        const edge=u+s*a,toe=P(edge,2.76,d+1.84),heel=P(edge,3.03,d);
+        face(s===sign?accent:cream,heel,toe,peak,back);
+        face(fabric,heel,toe,P(edge,2.76,d));
+      }
+      face(fabric,P(u-a,2.76,d+1.84),P(u+a,2.76,d+1.84),peak);
+      continue;
+    }
     face(fabric,P(u-a,3.43,d),P(u+a,3.43,d),P(u+a,2.98,d+1.84),P(u-a,2.98,d+1.84));
     panel(u,2.73,d+1.84,2*a,.26,fabric);
     panel(u,2.73,d+1.86,2*a,.07,cream);

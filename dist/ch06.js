@@ -6,11 +6,11 @@ import {startBattle,tickBattle} from './story-battle.js';
 const x=33175,z=-37550;
 const spec={
   name:'Under the Ice',call:'',order:'',mode:'Radio search',icon:'eye',weather:2,duration:'5–8 min',
-  brief:'Find and overfly the crew before the beacon freezes. Cover Rescue Six during the lift.',
-  story:'A transmitter crew on Frost Crown went off watch one minute late. Their last battery is freezing. Someone is still keying the microphone under the snow.',
-  lesson:'Fly toward Frost Crown. Inside 8 NM, level your wings for six seconds. Fly 70–110° around either side of the peak and repeat.',
-  detail:'Keep bank under 25° for each bearing. Climb above 15,000 ft if a ridge blocks the signal. Make the pass at 12,000–16,000 ft. Intercept both fighters before they hit Rescue Six to earn jamming support later. Once all three are aboard, keep the cutter in sight and within 4 NM, including altitude.',
-  outcome:'The crew’s watch log fills a minute missing from the official copy.',
+  brief:'Three people are under the snow. Find them and fly overhead before their six-minute battery freezes.',
+  story:'The last shift at Frost Crown ran one minute over. Under the collapsed hut, someone keeps tapping the microphone. Rescue Six needs a position before the battery freezes.',
+  lesson:'Inside 8 NM of Frost Crown, hold bank under 25° for six seconds. Listen for a steady pulse. Fly 70–110° around either side of the peak and repeat.',
+  detail:'Climb above 15,000 ft in ridge shadow. Fly within 1 NM of the crew at 12,000–16,000 ft to guide the winch. Watch Raider 2 during the lift. Keep Rescue Six unhurt to delay gunboat reloads by 24 seconds in Chapter 10. Once all three are aboard, keep the cutter in sight within 4 NM, including altitude, for six seconds.',
+  outcome:'The crew’s watch log reveals a one-minute gap in the official copy.',
   facts:[['Battery','6 min'],['Crossing','70–110°'],['Lift','3 crew']],
   steps:['Take two bearings and pass within 1 NM before freeze','Defend Rescue Six against two fighters','Relay the log within 4 NM of the cutter for 6 s'],
   start:{pos:[9300,4900,-13000],hdg:44,speed:198,throttle:.51},
@@ -29,12 +29,21 @@ function prepare(m,s){
     callOrder:[1,0],pulse:0});
 }
 
+function markCrossing(m,s,side){
+  s.side=side;
+  const target=s.first+side*97*RAD;
+  m.path[1].set(x+13400*Math.sin(target),4900,z+13400*Math.cos(target));
+}
+
 function listen(f,m,s,dt,ground,toast,play){
   const dx=f.pos.x-x,dz=f.pos.z-z,d=Math.hypot(dx,dz);
   const cross=s.phase==='cross';
   // Reciprocal bearings are just as ambiguous as identical bearings.
   const angle=Math.atan2(dx,dz);
-  const spread=Math.acos(Math.abs(Math.cos(angle-(s.first??angle))))/RAD;
+  const delta=angle-(s.first??angle);
+  const spread=Math.acos(Math.abs(Math.cos(delta)))/RAD;
+  // Follow either arc, with a dead zone near the first bearing and its reciprocal.
+  if(cross&&d>1200&&Math.sin(delta)*s.side<-.2)markCrossing(m,s,-s.side);
   const baseline=!cross||spread>=70;
   const range=f.pos.distanceTo(s.radio)<=8*NM;
   const clear=range&&visible(f.pos,s.radio,ground,90);
@@ -52,23 +61,25 @@ function listen(f,m,s,dt,ground,toast,play){
   s.status='Battery '+clock(s.charge)+' · '+(cross?'1':'0')+'/2';
   m.aim=s.hold/6;
   m.ratio=.26*(+cross+m.aim);
-  m.text=!baseline?'Fly across · '+Math.floor(spread)+'° / 70°':
-    !range?'Close to 8 NM · '+nm(f.pos.distanceTo(s.radio)):
+  m.text=!range?'Close to 8 NM · '+nm(f.pos.distanceTo(s.radio)):
+    d<=1200?'Move 1 NM off summit':
+    !baseline?'Circle peak · '+Math.floor(spread)+'° / 70°':
     !clear?'Ridge shadow · Climb above 15,000 ft':
-    d<=1200?'Move 1 NM off summit':!level?'Bank under 25°':
+    !level?'Bank under 25°':
     'Receiving · Wings level '+Math.ceil(6-s.hold)+' s';
   if(s.hold<6)return;
   s.hold=0;
   if(!cross){
     s.first=angle;s.phase='cross';
-    m.path[1].set(x+13400*Math.sin(angle+97*RAD),4900,z+13400*Math.cos(angle+97*RAD));
-    toast('Bearing saved · Turn across the signal');
+    markCrossing(m,s,1);
+    toast('Bearing saved · Circle either way to 70°');
   }else{
     s.phase='pass';s.beacon.hidden=false;s.heli.hidden=false;
     toast('Three survivors · Fly overhead to guide the winch');
   }
 }
 
+const liftTime=s=>s.flags.c01?4:7;
 // Rescue Six stages east of the peak until the low-power homing pass.
 function lift(s,dt){
   const h=s.heli;
@@ -78,7 +89,7 @@ function lift(s,dt){
     if(!s.offset){
       s.beat=2;
       s.winch+=dt;
-      s.aboard=Math.min(3,Math.floor(s.winch/(s.flags.c01?4:7)));
+      s.aboard=Math.min(3,Math.floor(s.winch/liftTime(s)));
     }
   }else{
     h.hdg=Math.PI/2;
@@ -95,13 +106,18 @@ function tick(f,m,dt,play,toast,ground,s){
   }
   if(!s.inbound){
     s.charge-=dt;
-    if(s.charge<=0){f.failure='Beacon frozen. Complete the overhead pass before the battery dies.';return}
+    if(s.charge<=0){
+      f.failure=s.phase==='listen'?'Beacon frozen. Level your wings inside 8 NM for six seconds.':
+        s.phase==='cross'?'Beacon frozen. Circle 70–110° around the peak and level out for six seconds.':
+        'Beacon frozen. After the second bearing, fly within 1 NM at 12,000–16,000 ft.';
+      return;
+    }
     if(s.phase!=='pass'){listen(f,m,s,dt,ground,toast,play);return}
     lift(s,dt);
     m.index=2;m.target=m.path[2];s.label='Winch fix';
     const d=Math.hypot(f.pos.x-x,f.pos.z-z);
     const alt=f.pos.y*FT;
-    s.status='Battery '+clock(s.charge)+(s.flags.c01?' · Mercy assist':'');
+    s.status='Battery '+clock(s.charge)+' · '+(s.flags.c01?'Mercy ':'')+liftTime(s)+' s/lift';
     m.text=(alt<12000?'Climb to 14,000 ft':alt>16000?'Descend to 14,000 ft':'Overfly within 1 NM')+' · '+nm(d);
     m.ratio=.52+.1*clamp(1-d/13000);
     if(d>NM||alt<12000||alt>16000||!visible(f.pos,s.radio,ground))return;
@@ -132,7 +148,9 @@ function tick(f,m,dt,play,toast,ground,s){
   const d=f.pos.distanceTo(s.ship.pos);
   const inside=d<4*NM,link=inside&&visible(f.pos,s.radio,ground);
   const horizontal=Math.hypot(f.pos.x-s.ship.pos.x,f.pos.z-s.ship.pos.z);
-  s.status=s.aboard<3?'Winch '+s.aboard+'/3':'3/3 aboard · Watch log';
+  s.status=s.aboard===3?'3/3 aboard · '+(s.battle.escortHits?'Repairs due':'Ice lift'):
+    s.offset?'Winch down in '+Math.ceil(s.offset/58)+' s':
+    'Aboard '+s.aboard+'/3 · Next lift '+Math.ceil((s.aboard+1)*liftTime(s)-s.winch)+' s';
   s.hold=clamp(s.hold+dt*(link&&s.aboard===3?1:-1),0,6);
   m.text=!inside?(horizontal<4*NM?'Descend for cutter link · 4 NM limit':'Close to cutter · Under 4 NM · '+nm(d)):
     !link?'Terrain masking cutter · Clear the ridge':
@@ -140,7 +158,8 @@ function tick(f,m,dt,play,toast,ground,s){
   m.aim=s.hold/6;m.ratio=.78+.12*clamp(1-d/20000)+.1*m.aim;
   if(s.hold===6){
     m.done=true;m.ratio=1;s.clean=!s.battle.escortHits;
-    s.reward=s.clean?'Three rescued. The ice crew can help jam Palisade in the islands.':'Three rescued. Helicopter repairs keep the ice crew inland.';
+    s.reward=s.clean?'Three rescued. The cutter has the watch log. The ice crew delays gunboat reloads by 24 seconds in Chapter 10.':
+      'Three rescued. The log survived, but repairs keep the crew inland. Protect Rescue Six from every hit to earn jamming support.';
   }
 }
 export default {spec,prepare,tick};

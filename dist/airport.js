@@ -603,6 +603,23 @@ void main(){
   vec2 edge=abs(fract(u+.5)-.5);
   float grime=(1.-smoothstep(.0,.11,min(edge.x,edge.y)))/(1.+w.x*14.);
   diffuse*=1.-grime*(.036+.15*a.g)-.091*joins;
+  // Flush centreline fittings. Use the lamp survey directly, including
+  // the gap where the primary strip cuts the oblique row. A machined ring
+  // catches light around the two opposed windows without raised geometry.
+  if(surfaceTier>1.5&&apron<.5&&abs(point.x)<.42&&footprint<.16){
+    float station=round(point.y/30.)*30.;
+    vec2 q=abs(point-vec2(0.,station));
+    if(q.y<.42&&abs(station)<=mix(1560.,1110.,crossRunway)
+        &&(crossRunway<.5||abs(station*${cw.cos})>39.)){
+      float r=length(q),aa=max(.003,.48*footprint);
+      float cover=(1.-smoothstep(.22-aa,.22+aa,r))*(1.-smoothstep(.055,.16,footprint));
+      float rim=1.-smoothstep(.009,.017+aa,abs(r-.164));
+      float port=1.-smoothstep(.0,aa,max(q.x-.076,abs(q.y-.079)-.031));
+      vec3 metal=vec3(.042+.22*rim+.071*(1.-smoothstep(.12,.15,r)));
+      diffuse=mix(diffuse,mix(metal,vec3(.38,.33,.21),port),cover);
+      rough*=1.-.86*cover;
+    }
+  }
   float tracks=1.-smoothstep(.12,.84,abs(abs(abs(point.x)-116.)-2.2));
   diffuse*=1.-.148*tracks*apron*(.66+.67*c.r);
   float rubber=tireMark(field),pool=0.;
@@ -611,19 +628,25 @@ void main(){
     // and in the wheel ruts. Stay in field space across the intersection.
     float traffic=mix(1.-smoothstep(.3,2.4,abs(abs(point.x)-2.22)),tracks,apron);
     float polish=traffic*(.43+.57*c.r);
-    float joint=min(edge.x,edge.y);
-    float trough=(1.-smoothstep(.006,.071,joint))*smoothstep(.0,.013,joint);
-    float basin=.62*b.r+.17*a.r+.23*polish+.14*trough;
+    // A dry surface still has wheel polish and runway grooves. Only
+    // standing water needs the drainage map and depression profile.
+    if(surfaceWet>0.){
+      float joint=min(edge.x,edge.y);
+      float trough=(1.-smoothstep(.006,.071,joint))*smoothstep(.0,.013,joint);
+      float basin=.62*b.r+.17*a.r+.23*polish+.14*trough;
+      if(surfaceTier>2.5){
+        vec4 low=texture2D(grit,mat2(.8,-.6,.6,.8)*field/169.);
+        basin+=.43*(low.r-.5);
+      }
+      pool=surfaceWet*smoothstep(.57,.85,basin+.25*surfaceWet)*(1.-.56*joins);
+      wet=mix(wet,.96,pool);
+    }
     if(surfaceTier>2.5){
-      vec4 low=texture2D(grit,mat2(.8,-.6,.6,.8)*field/169.);
-      basin+=.43*(low.r-.5);
       // A lead-in groove catches rubber between the large slab cuts.
       float groove=point.y*23.8+.085*b.r;
       float cut=(1.-smoothstep(.08,.41,abs(fract(groove)-.5)))*(1.-smoothstep(.009,.048,footprint));
       diffuse*=1.-cut*.092*(1.-apron)*(1.-painted);
     }
-    pool=surfaceWet*smoothstep(.57,.85,basin+.25*surfaceWet)*(1.-.56*joins);
-    wet=mix(wet,.96,pool);
     rough*=1.-.72*pool-.14*polish;
     if(surfaceGloss&&surfaceTier>3.5&&surfaceRain>.015&&pool>.01&&footprint<.046)
       rough+=rainTilt(field,footprint)*surfaceRain*pool;
@@ -2660,30 +2683,48 @@ function station(group, points, uniforms, damage, parts) {
   instance('Building shells',base,body,material);
   instance('Fuel tanks',cylinder,drums,material);
   instance('Weather dome',new T.SphereGeometry(1,24,14),globes,material);
-  const medium=instance('Siding',box(),detail,material);
-  // Keep long members and runway lamps visible across the field. Split
+  // A distant flyby needs the roof and door panels but not their battens.
+  // Keep the broad pieces at the start of the same draw. The source index
+  // still drives damage, so crossing a range boundary never moves debris.
+  const siding=[],battens=[];
+  for(const [i,item] of detail.entries()){
+    item[4]=i;
+    const e=item[0].elements;
+    const w=Math.hypot(e[0],e[1],e[2]),h=Math.hypot(e[4],e[5],e[6]),d=Math.hypot(e[8],e[9],e[10]);
+    const area=Math.max(w*h,w*d,h*d);
+    (area>=16||item[2]===10||item[2]>=14?siding:battens).push(item);
+  }
+  const medium=instance('Siding',box(),siding.concat(battens),material);
+  const sidingCount=siding.length,detailCount=detail.length;
+  // Keep long members and runway lamp heads visible across the field. Split
   // sub-metre hardware by apron and northing, keeping a whole vehicle or
   // building together even if its footprint straddles a cell boundary.
   const cells=new Map(),local=[];
   function cell(item){
     const [x,z]=item[3].shapes[0];
     const key=Math.round(z/190)*3+(x<0?0:x<240?1:2);
-    if(!cells.has(key))cells.set(key,{boxes:[],tubes:[],relief:[]});
+    if(!cells.has(key))cells.set(key,{boxes:[],tubes:[],lamps:[],relief:[]});
     return cells.get(key);
   }
-  const equipment=[],pipes=[];
+  const equipment=[],heads=[],pipes=[];
   for(const [i,item] of fine.entries()){
     item[4]=i;
-    if(i>=solidFineCount||!item[3]||item[2]===10||item[3].kind==='sign'){equipment.push(item);continue}
+    if(i>=solidFineCount){
+      // The solid-coloured head is visible behind the long-range beam.
+      // Cull the feet, bezels and glass with the nearby apron fittings.
+      (item[2]===6?heads:cell(item).lamps).push(item);
+      continue;
+    }
+    if(!item[3]||item[2]===10||item[3].kind==='sign'){equipment.push(item);continue}
     const e=item[0].elements;
     const a=Math.hypot(e[0],e[1],e[2]),b=Math.hypot(e[4],e[5],e[6]),c=Math.hypot(e[8],e[9],e[10]);
-    const small=Math.max(a,b,c)<4&&((a>.75)+(b>.75)+(c>.75)<2);
+    const small=Math.max(a,b,c)<4&&Math.max(a*b,b*c,a*c)<2.55;
     (small?cell(item).boxes:equipment).push(item);
   }
   for(const [i,item] of beams.entries()){
     item[4]=i;
     const e=item[0].elements;
-    const small=item[3]&&Math.hypot(e[0],e[1],e[2])<.37&&Math.hypot(e[4],e[5],e[6])<1.43;
+    const small=item[3]&&Math.hypot(e[0],e[1],e[2])<.47&&Math.hypot(e[4],e[5],e[6])<2.5;
     (small?cell(item).tubes:pipes).push(item);
   }
   for(const [i,item] of fittings.entries()){
@@ -2697,20 +2738,21 @@ function station(group, points, uniforms, damage, parts) {
     tubes.length=0;
   }
   const pipeGeometry=()=>new T.CylinderGeometry(1,1,1,12);
-  const close=instance('Service equipment',box(),equipment,material,equipment.length-(fine.length-solidFineCount));
+  const close=instance('Service equipment',box(),equipment.concat(heads),material,equipment.length);
   const tubes=instance('Pipes and vehicles',pipeGeometry(),pipes,material);
-  for(const {boxes,tubes,relief} of cells.values()){
+  for(const {boxes,tubes,lamps,relief} of cells.values()){
     // The closest detail is a suffix. Adjust the draw count without
     // rewriting buffers or losing hidden parts during a replay seek.
-    function district(name,geometry,items,count){
-      const mesh=instance(name,geometry,items,material,count);
+    function district(name,geometry,items,count,solid=count){
+      const mesh=instance(name,geometry,items,material,solid);
       mesh.computeBoundingBox();
       mesh.boundingBox.expandByScalar(8);
       mesh.boundingBox.min.y=0;
       mesh.boundingBox.getBoundingSphere(mesh.boundingSphere);
       local.push({mesh,count,full:items.length});
     }
-    if(boxes.length||relief.length)district('Apron fittings',box(),boxes.concat(relief),boxes.length);
+    if(boxes.length||lamps.length||relief.length)
+      district('Apron fittings',box(),boxes.concat(lamps,relief),boxes.length+lamps.length,boxes.length);
     if(tubes.length)district('Apron couplings',pipeGeometry(),tubes,tubes.length);
   }
   const cones=instance('Cones',new T.CylinderGeometry(.123,1,1,8),tapered,material);
@@ -2723,12 +2765,13 @@ function station(group, points, uniforms, damage, parts) {
     close.visible=cones.visible=d<2490*range;
     tubes.visible=d<3280*range;
     medium.visible=d<6300*range;
+    medium.count=d<3080*range?detailCount:sidingCount;
     shadowA.visible=shadowB.visible=d<7600*range;
     eye.subVectors(camera.position,group.position);
     for(const {mesh,count,full} of local){
       const distance=mesh.boundingBox.distanceToPoint(eye);
       mesh.count=distance<reliefReach[tier]?full:count;
-      mesh.visible=mesh.count>0&&distance<310*range;
+      mesh.visible=mesh.count>0&&distance<420*range;
     }
   };
 }

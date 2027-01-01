@@ -7,7 +7,7 @@ import {sortieRoute} from './chart-sorties.js';
 import {drawChartRoads} from './chart-roads.js';
 import {chartPlaces} from './chart-places.js';
 import {chartLabels,labelLeader} from './chart-labels.js';
-import {cities,cityPlan} from './skyline-plan.js';
+import {cities,cityPlan,districtRadius} from './skyline-plan.js';
 import {crosswind,crossPoint} from './field.js';
 import {landmarks} from './landmarks.js';
 import {clamp,headingText,NM,FT} from './flight.js';
@@ -151,6 +151,25 @@ const brg=(a,b)=>headingText(Math.atan2(b.x-a.x,a.z-b.z))+'°';
 const altitude=p=>Math.round(p.y*FT).toLocaleString('en-US')+' FT';
 const inCanyon=m=>m.id===8||m.id===25||m.id===5||m.id===18;
 
+// The compass rotates with the aircraft. Only resizing changes the ticks.
+let compassTicks,compassRadius;
+function drawTicks(c,r){
+  c.strokeStyle='#9fffb4b0';c.lineWidth=1;
+  if(compassTicks&&compassRadius===r){c.stroke(compassTicks);return}
+  const path=typeof Path2D==='function'?new Path2D():c;
+  if(path===c)c.beginPath();
+  for(let i=0;i<36;i++){
+    const a=i*tau/36,dx=Math.sin(a),dy=Math.cos(a),b=r-(i%3?4:8);
+    path.moveTo(r*dx,r*dy);path.lineTo(b*dx,b*dy);
+  }
+  if(path===c)c.stroke();
+  else{compassRadius=r;compassTicks=path;c.stroke(path)}
+}
+function radarStroke(c,border,width,color,inner){
+  c.strokeStyle=border;c.lineWidth=width;c.stroke();
+  c.strokeStyle=color;c.lineWidth=inner;c.stroke();
+}
+
 export function miniMap(c,f,m,x,y,r){
   warmChart();
   const canyon=inCanyon(m);
@@ -165,39 +184,37 @@ export function miniMap(c,f,m,x,y,r){
   c.globalAlpha=1;
   const green='#9fffb4';
   for(const k of [1/3,2/3])circle(c,0,0,r*k,null,'#9fffb495',.95);
-  c.strokeStyle='#9fffb4b0';c.lineWidth=1;c.beginPath();
-  for(let i=0;i<36;i++){
-    const a=i*tau/36,dx=Math.sin(a),dy=Math.cos(a),b=r-(i%3?4:8);
-    c.moveTo(r*dx,r*dy);c.lineTo(b*dx,b*dy);
-  }
-  c.stroke();
+  drawTicks(c,r);
   for(const site of landmarks){
     const x=(site.x-f.pos.x)*scale,y=(site.z-f.pos.z)*scale;
     if(x*x+y*y<r*r)circle(c,x,y,2,null,'#a5ffe8b0',1);
   }
+  // Reject only districts whose entire street grid (plus the stroke or
+  // small-scale marker) is beyond the clip, even at a diagonal heading.
+  const reach=r+districtRadius*scale+4;
   for(const city of cities){
     const x=(city.x-f.pos.x)*scale,y=(city.z-f.pos.z)*scale;
-    drawDistrict(c,city,x,y,scale,ice);
+    if(Math.abs(x)<reach&&Math.abs(y)<reach)drawDistrict(c,city,x,y,scale,ice);
   }
   if(canyon){
     const j=Math.floor((m.station||0)/40);
-    const bends=[];
+    c.beginPath();
     for(let i=Math.max(0,j-100);i<Math.min(passLine.length,j+111);i+=3){
       const [x,z]=passLine[i];
-      bends.push([(x-f.pos.x)*scale,(z-f.pos.z)*scale]);
+      c.lineTo((x-f.pos.x)*scale,(z-f.pos.z)*scale);
     }
-    line(c,'#0c211f',7,...bends);
-    line(c,'#9dffbc',2,...bends);
+    radarStroke(c,'#0c211f',7,'#9dffbc',2);
   }
   const point=p=>[(p.x-f.pos.x)*scale,(p.z-f.pos.z)*scale];
   const [ax,ay]=point(field);
   const [bx,by]=point(carrier);
   const deck=m.battle?'#ff998f':ice,runway=m.battle?'#85dcff':ice;
-  line(c,ink,6,[bx,by+5],[bx,by-5]);line(c,deck,3,[bx,by+5],[bx,by-5]);
-  const cross=runwayEnds.map(point);
-  line(c,ink,4,...cross);line(c,runway,2,...cross);
-  line(c,ink,4,[ax,ay-1600*scale],[ax,ay+1600*scale]);
-  line(c,runway,2,[ax,ay-1600*scale],[ax,ay+1600*scale]);
+  c.beginPath();c.moveTo(bx,by+5);c.lineTo(bx,by-5);radarStroke(c,ink,6,deck,3);
+  c.beginPath();
+  for(const p of runwayEnds)c.lineTo((p.x-f.pos.x)*scale,(p.z-f.pos.z)*scale);
+  radarStroke(c,ink,4,runway,2);
+  c.beginPath();c.moveTo(ax,ay-1600*scale);c.lineTo(ax,ay+1600*scale);
+  radarStroke(c,ink,4,runway,2);
   if(m.battle){
     // A home mark at the edge keeps the return course visible in a fight.
     const red=m.team==='red',x=red?bx:ax,y=red?by:ay,d=Math.hypot(x,y);
@@ -213,7 +230,11 @@ export function miniMap(c,f,m,x,y,r){
   const path=m.path?.length&&(!m.storyFlight||m.path[index]===mark)?
     m.path.slice(index).map(point):mark?[point(mark)]:[];
   if(path.length){
-    if(!canyon){line(c,ink,3.6,[0,0],...path);line(c,amber,1.8,[0,0],...path)}
+    if(!canyon){
+      c.beginPath();c.moveTo(0,0);
+      for(const [x,y] of path)c.lineTo(x,y);
+      radarStroke(c,ink,3.6,amber,1.8);
+    }
     for(const [px,py] of path)circle(c,px,py,3,amber,ink,1);
     const [dx,dz]=path[0],d=Math.hypot(dx,dz);
     const factor=Math.min(1,(r-6)/Math.max(1,d));
@@ -979,19 +1000,30 @@ export function drawMap(canvas,f,m,weather='',initialDevice){
   return dispose;
 }
 
+// Cache in district metres so the same vectors stay sharp at every HUD
+// size. The detailed view also includes narrow streets.
+const districtPaths=new WeakMap();
 function drawDistrict(c,city,x,y,scale,color){
   c.save();c.strokeStyle=color;c.lineWidth=1.15;
   if(720*scale<5){
     c.beginPath();c.arc(x,y,2.45,0,Math.PI*2);c.stroke();
   }else{
-    c.globalAlpha*=.69;
-    c.beginPath();
-    for(const {line,width} of cityPlan(city).roads){
-      if(width<8&&scale<.035)continue;
-      c.moveTo(x+line[0][0]*scale,y+line[0][1]*scale);
-      for(const [u,v] of line)c.lineTo(x+u*scale,y+v*scale);
+    c.globalAlpha*=.69;c.translate(x,y);c.scale(scale,scale);c.lineWidth=1.15/scale;
+    const detailed=scale>=.035;
+    let paths=districtPaths.get(city);
+    if(!paths){paths={};districtPaths.set(city,paths)}
+    let path=paths[detailed];
+    if(!path){
+      path=typeof Path2D==='function'?new Path2D():c;
+      if(path===c)c.beginPath();
+      for(const {line,width} of cityPlan(city).roads){
+        if(width<8&&!detailed)continue;
+        path.moveTo(line[0][0],line[0][1]);
+        for(let i=1;i<line.length;i++)path.lineTo(line[i][0],line[i][1]);
+      }
+      if(path!==c)paths[detailed]=path;
     }
-    c.stroke();
+    if(path===c)c.stroke();else c.stroke(path);
   }
   c.restore();
 }

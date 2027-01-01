@@ -120,13 +120,22 @@ function airplane(root){
     fragmentShader:'void main(){gl_FragColor=vec4(0.);}'
   }));
   proxy.frustumCulled=false;
+  // Traverse only the hinges used by the exterior. The root itself may
+  // be hidden in cockpit view, but a detached or hidden hinge casts nothing.
+  function hinge(node){
+    if(node===root)return true;
+    if(!node?.visible||!hinge(node.parent))return false;
+    node.updateWorldMatrix(false,false);
+    return true;
+  }
   function position(clip){
+    root.updateWorldMatrix(true,false);
+    let parent=root,attached=true;
     for(let i=0;i<pieces.length;i++){
       const mesh=pieces[i];
-      let node=mesh;
-      while(node&&node!==root&&node.visible)node=node.parent;
-      if(node!==root){pose[i].makeScale(0,0,0);continue}
-      mesh.updateWorldMatrix(true,false);
+      if(parent!==mesh.parent){parent=mesh.parent;attached=hinge(parent)}
+      if(!attached||!mesh.visible){pose[i].makeScale(0,0,0);continue}
+      mesh.updateWorldMatrix(false,false);
       pose[i].multiplyMatrices(clip,mesh.matrixWorld);
     }
   }
@@ -145,7 +154,10 @@ function structure(root,mesh){
 }
 
 function buildings(){
-  const scene=new T.Scene(),items=[];
+  const scene=new T.Scene(),items=[],active=[];
+  // prepare() supplies world transforms and select() does both culling tests.
+  // Don't have the renderer repeat these for every cascade.
+  scene.matrixWorldAutoUpdate=false;
   let roots=[];
   const material=new T.MeshBasicMaterial({side:T.DoubleSide,colorWrite:false,
     polygonOffset:true,polygonOffsetFactor:1.65,polygonOffsetUnits:2});
@@ -159,7 +171,7 @@ function buildings(){
       g.name==='Carrier 72'||g.name.startsWith('Glacier Pass ')));
     if(next.length===roots.length&&next.every((root,i)=>roots[i]===root))return;
     roots=next;
-    scene.clear();items.length=0;
+    scene.clear();items.length=active.length=0;
     for(const group of roots){
       for(const mesh of group.children){
         if(!structure(group.name,mesh))continue;
@@ -171,9 +183,10 @@ function buildings(){
           proxy.count=mesh.count;
           proxy.boundingSphere=mesh.boundingSphere;
         }else proxy=new T.Mesh(g,material);
-        proxy.matrixAutoUpdate=false;
+        proxy.matrixAutoUpdate=proxy.matrixWorldAutoUpdate=proxy.frustumCulled=false;
         scene.add(proxy);
-        items.push({mesh,group,proxy,vertices:g.attributes.position.data||g.attributes.position});
+        items.push({mesh,group,proxy,vertices:g.attributes.position.data||g.attributes.position,
+          version:-1,count:-1,local:null,world:null});
       }
     }
     changes++;
@@ -187,24 +200,43 @@ function buildings(){
     }
     return changes;
   }
-  const frustum=new T.Frustum(),box=new T.Box3();
+  // Prepare only on a cache miss. Cuts, damage and replay seeks may
+  // refresh three cascades, all with the same source transforms.
+  function prepare(){
+    active.length=0;
+    let previous;
+    for(const item of items){
+      const {mesh,group,proxy}=item;
+      proxy.visible=false;
+      if(!group.visible||!mesh.visible)continue;
+      if(group!==previous){group.updateWorldMatrix(true,false);previous=group}
+      mesh.updateWorldMatrix(false,false);
+      const bounds=!mesh.isInstancedMesh&&mesh.geometry.boundingBox;
+      if(bounds){
+        if(!item.local){
+          item.local=new T.Box3();
+          item.world=new T.Box3();
+        }
+        if(!item.local.equals(bounds)||!proxy.matrixWorld.equals(mesh.matrixWorld)){
+          item.local.copy(bounds);
+          item.world.copy(bounds).applyMatrix4(mesh.matrixWorld);
+        }
+      }else item.local=item.world=null;
+      proxy.matrixWorld.copy(mesh.matrixWorld);
+      active.push(item);
+    }
+  }
+  const frustum=new T.Frustum();
   function select(clip){
     frustum.setFromProjectionMatrix(clip);
     let count=0;
-    for(const {mesh,group,proxy} of items){
-      proxy.visible=false;
-      if(!group.visible||!mesh.visible)continue;
-      mesh.updateWorldMatrix(true,false);
-      proxy.matrix.copy(mesh.matrixWorld);
-      const bounds=mesh.geometry.boundingBox;
-      if(bounds&&!mesh.isInstancedMesh&&!frustum.intersectsBox(box.copy(bounds).applyMatrix4(proxy.matrix)))continue;
-      proxy.matrixWorld.copy(proxy.matrix);
-      if(!frustum.intersectsObject(proxy))continue;
-      proxy.visible=true;count++;
+    for(const {proxy,world} of active){
+      proxy.visible=(!world||frustum.intersectsBox(world))&&frustum.intersectsObject(proxy);
+      if(proxy.visible)count++;
     }
     return count;
   }
-  return {scene,collect,select,revision,dispose(){material.dispose()}};
+  return {scene,collect,prepare,select,revision,dispose(){material.dispose()}};
 }
 
 export function worldShadows(renderer){
@@ -278,7 +310,7 @@ export function worldShadows(renderer){
         }
         const revision=casters.revision();
         cam.getWorldDirection(forward);
-        let painted=false;
+        let prepared=false,painted=false;
         for(let i=0;i<radii.length;i++){
           const tile=cache[i],radius=radii[i];
           uniforms.sunTileRadii.value.setComponent(i,radius);
@@ -291,6 +323,7 @@ export function worldShadows(renderer){
             drift>(painted?.28:.205)**2){
             tile.origin.copy(center);tile.sun.copy(light);tile.revision=revision;
             project(i,radius,2*radius+2300);
+            if(!prepared){casters.prepare();prepared=true}
             tile.filled=casters.select(tiles[i])>0;
             if(tile.filled){paint(i,casters.scene);painted=true}
           }

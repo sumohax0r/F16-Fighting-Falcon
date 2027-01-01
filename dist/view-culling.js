@@ -1,4 +1,4 @@
-import {Box3,Frustum,Matrix4} from './three.module.js';
+import {Frustum,Matrix4} from './three.module.js';
 
 // The terrain and sea use shader-generated positions, so a mesh sphere
 // cannot tell us when the whole view is above them. Find the lowest corner
@@ -10,10 +10,22 @@ export function lowestViewHeight(camera){
   return b[13]+Math.min(0,down)*camera.far;
 }
 
+// Same support corner as Frustum.intersectsBox, with the translation and
+// roof sink allowance applied directly instead of rewriting a scratch Box3.
+function inView(planes,{min,max},position){
+  const lx=min.x+position.x,ly=min.y+position.y-80,lz=min.z+position.z;
+  const hx=max.x+position.x,hy=max.y+position.y+8,hz=max.z+position.z;
+  for(let i=0;i<6;i++){
+    const plane=planes[i],{x,y,z}=plane.normal;
+    if(x*(x>0?hx:lx)+y*(y>0?hy:ly)+z*(z>0?hz:lz)+plane.constant<0)return false;
+  }
+  return true;
+}
+
 // Apply only during the main pass. The targeting pod and shadow cameras
 // have their own view, and paused/replay frames reuse these same meshes.
 export function mainViewMask(scene){
-  const planes=new Frustum(),clip=new Matrix4(),box=new Box3(),hidden=[];
+  const frustum=new Frustum(),clip=new Matrix4(),hidden=[];
   let land,sea,towns;
   function hide(o){
     if(o?.visible){o.visible=false;hidden.push(o)}
@@ -30,14 +42,15 @@ export function mainViewMask(scene){
     // street batches more tightly than their default circumscribed spheres.
     clip.copy(camera.projectionMatrix);
     clip.elements[0]*=.99;clip.elements[5]*=.99;
-    planes.setFromProjectionMatrix(clip.multiply(camera.matrixWorldInverse));
-    for(const o of towns.children){
+    frustum.setFromProjectionMatrix(clip.multiply(camera.matrixWorldInverse));
+    const children=towns.children;
+    for(let i=0;i<children.length;i++){
+      const o=children[i];
+      if(!o.visible||!o.frustumCulled)continue;
       const g=o.geometry;
-      if(!o.visible||!o.frustumCulled||!g?.boundingBox||o.isInstancedMesh||g.isInstancedBufferGeometry||
+      if(!g?.boundingBox||o.isInstancedMesh||g.isInstancedBufferGeometry||
          o.quaternion.w!==1||o.scale.x!==1||o.scale.y!==1||o.scale.z!==1)continue;
-      box.copy(g.boundingBox).translate(o.position);
-      box.min.y-=80;box.max.y+=8;
-      if(!planes.intersectsBox(box))hide(o);
+      if(!inView(frustum.planes,g.boundingBox,o.position))hide(o);
     }
   }
   function end(){while(hidden.length)hidden.pop().visible=true}

@@ -296,12 +296,18 @@ function specimens(){
       // A second, broader shadow under overhanging limbs gives each
       // whorl a lit upper rim and a pocket of shade even at low mips.
       const overhang=row>ceiling-12?0:clamp(.18+(depth[i+12*w]-z)*.058);
-      const relief=1.21-.38*shade+.13*(b-t)-.17*overhang;
+      // Light entering from the sides separates the outer tufts from
+      // the deep interior. Long samples retain whole branch masses as
+      // the needle detail averages away, including in the grove strips.
+      const west=col<11?0:clamp(.34+(depth[i-11]-z)*.038);
+      const east=col>116?0:clamp(.34+(depth[i+11]-z)*.038);
+      const sky=1.-.5*(west+east);
+      const relief=1.21-.38*shade+.13*(b-t)-.17*overhang+.32*(sky-.64);
       data[u]=min(a,data[u]*relief);
-      data[u+1]=min(a,max(0,.82*data[u+1]+(.09+.31*(l-r))*a));
+      data[u+1]=min(a,max(0,.82*data[u+1]+(.09+.28*(l-r)+.13*(west-east))*a));
       // The lower part of the blue channel is available on leaves.
       // Branches and the trunk stay at the upper end of the range.
-      data[u+2]+=(a-data[u+2])*.44*openings;
+      data[u+2]+=(a-data[u+2])*(.34*openings+.10*sky);
     }
   }
   const atlas=new T.DataTexture(data,w,h);
@@ -520,21 +526,31 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
         }else if(river.data[k]>4)continue;
       }
     }
-    if(stonesOnly||nearRoute(x,z,distant?grovePad:6)||atPort(x,z,distant?grovePad:7)||onLevee(x,z,distant?grovePad:8)||cityEdge&&inCity(x,z,distant?grovePad:12))continue;
+    if(stonesOnly)continue;
     const fieldEdge=airfieldEdge(x,z);
     const fieldFade=smooth(0,210,fieldEdge);
     if(!fieldFade)continue;
+    // Each root resets its own seed. Draw the density roll once, after
+    // the independent river scatter. Every remaining multiplier is at
+    // most one, including the survey blend. Leave slack for rounding.
+    const chance=rand(),shore=smooth(5,29,y);
+    if(chance>shore*fieldFade*stocking+1e-9)continue;
     const nx=x+410*(noise(x,z,24318)-.5),nz=z+410*(noise(x,z,24318,1)-.5);
-    const region=noise(nx,nz,3540),stand=noise(x,z,311),grove=noise(x,z,109);
-    const up=1/sqrt(1+grade),line=1-smooth(620,1140,y+region*335-lift);
+    const region=noise(nx,nz,3540),line=1-smooth(620,1140,y+region*335-lift);
+    const regionCover=smooth(.061,.385,region);
+    if(chance>shore*line*fieldFade*regionCover*stocking+1e-9)continue;
+    const stand=noise(x,z,311),grove=noise(x,z,109);
+    const up=1/sqrt(1+grade);
     // On the face of the gorge only sheltered clefts support groves.
     // Cluster them along the grain of the hillside, with bare rock in
     // between. The same field drives the distant stand silhouettes.
     const cleft=gorge?smooth(.39,1.45,grade)*(.71*(stand-.45)+.27*(grove-.44)):0;
     const outcrop=smooth(.373,.712,up+.53*(grove-.47)+cleft);
-    const cover=outcrop*smooth(5,29,y)*line*fieldFade*smooth(.061,.385,region);
-    const patch=noise(nx,nz,3540,1);
-    const thicket=gorge?smooth(.16,.61,.46*stand+.29*grove+.25*patch):smooth(.20,.54,.45*stand+.55*grove);
+    const cover=outcrop*shore*line*fieldFade*regionCover;
+    if(survey&&chance>cover*stocking+1e-9)continue;
+    // Only gorge thickets need the second channel before acceptance.
+    const riverPatch=gorge?noise(nx,nz,3540,1):0;
+    const thicket=gorge?smooth(.16,.61,.46*stand+.29*grove+.25*riverPatch):smooth(.20,.54,.45*stand+.55*grove);
     // Taper the crowns around openings. The same stand, grove and
     // elevation-shifted grain set the evergreen tint on the terrain.
     if(survey){
@@ -543,7 +559,9 @@ function plantTile(u,i,j,gardens,ground,distant=false,stonesOnly=false){
     }
     const weight=survey?survey.weight:0;
     const density=cover*(weight?surveyedCover(thicket,survey):thicket)*stocking;
-    if(rand()>=density)continue;
+    if(chance>=density)continue;
+    if(nearRoute(x,z,distant?grovePad:6)||atPort(x,z,distant?grovePad:7)||onLevee(x,z,distant?grovePad:8)||cityEdge&&inCity(x,z,distant?grovePad:12))continue;
+    const patch=gorge?riverPatch:noise(nx,nz,3540,1);
     const grain=noise(x+.32*y+62*(region-.5),z-.43*y+62*(patch-.5),367);
     // Use the crest-to-hollow variation on both sides of the impostor
     // transition. Avoid uniform mid-green canopies on broad plateaux.
@@ -996,7 +1014,9 @@ void main(){
     float through=sunlightLevel*porous*(.57+.54*ao);
     c+=light*(vec3(1.38,1.,.34)*through+vec3(.07,.13,.155)*porous*side);
   }else c+=light*sunlightLevel*vec3(.39,.29,.13)*(1.-bark);
-  c=mix(c,c*vec3(1.15,.64,.65),bark);
+  // Keep woody stems neutral under autumn leaves and dark evergreens.
+  vec3 timber=vec3(1.04,.76,.57)*dot(c,vec3(.29,.57,.14));
+  c=mix(c,timber,bark);
   gl_FragColor=vec4(c+mist,1.);
 #endif
   #include <colorspace_fragment>
@@ -1095,6 +1115,13 @@ void main(){
     float frost=max(region.b,smoothstep(1360.,2280.,height));
     float drift=smoothstep(.55,.95,n.y+.54*seam+.4*(grains.r-.5));
     stone=mix(stone,vec3(.67,.74,.81)*(.75+.43*grains.g),frost*drift*dry);
+  }else{
+    // A cool band of algae collects below the high water line. Broken
+    // pale deposits pick out ledges above the darker damp stone.
+    float wash=height+1.45*seam+.64*(grains.g-.5);
+    float algae=1.-smoothstep(.13,1.24,wash);
+    float film=(1.-smoothstep(.05,.54,abs(wash-1.57)))*grains.r;
+    stone*=1.+vec3(-.21,.21,-.09)*algae+vec3(.48,.41,.26)*film;
   }
   // Resolve fine edges only on approach. Use the existing stone samples
   // for variation so no extra texture lookups are needed along the river.
@@ -1289,6 +1316,46 @@ export function createForest(scene,uniforms,common,ground){
   for(let i=-stoneRadius;i<=stoneRadius;i++)for(let j=-stoneRadius;j<=stoneRadius;j++)order.push([i,j,Math.hypot(i,j)*span]);
   order.sort((a,b)=>a[2]-b[2]);
   const frustum=new T.Frustum(),matrix=new T.Matrix4(),box=new T.Box3();
+  // Cache only a conservative shortlist. Keep the exact box, distance,
+  // damage and capacity tests below live on every frame. The plane
+  // displacement bound covers the entire search disk and relief column,
+  // so even a quick bank or zoom cannot uncover an omitted tile.
+  function shortlist(side,margin){
+    const saved=new T.Frustum(),list=[];
+    let x,z,reach;
+    return (cx,cz,range)=>{
+      const ox=cx*side,oz=cz*side,extent=range+3*side+128;
+      if(cx===x&&cz===z&&reach===range){
+        let valid=true;
+        for(let k=0;k<6;k++){
+          const a=saved.planes[k],b=frustum.planes[k];
+          const dx=b.normal.x-a.normal.x,dz=b.normal.z-a.normal.z;
+          const rise=abs(b.normal.y-a.normal.y)*4300;
+          if(b.constant-a.constant+dx*ox+dz*oz+extent*(abs(dx)+abs(dz))+rise>128){
+            valid=false;break;
+          }
+        }
+        if(valid)return list;
+      }
+      x=cx;z=cz;reach=range;
+      saved.copy(frustum);
+      list.length=0;
+      // Include leaning crowns, rock fans and chips across tile edges.
+      // Planes are normalized, so 128 m of slack applies in every axis.
+      for(const plane of saved.planes)plane.constant+=128;
+      for(const entry of order){
+        if(entry[2]*side/span>range+side*margin)break;
+        const left=(cx+entry[0])*side,top=(cz+entry[1])*side;
+        box.min.set(left-96,-200,top-96);
+        box.max.set(left+side+96,4300,top+side+96);
+        if(saved.intersectsBox(box))list.push(entry);
+      }
+      for(const plane of saved.planes)plane.constant-=128;
+      return list;
+    };
+  }
+  const nearList=shortlist(span,1.45),farList=shortlist(span*3,1.45);
+  const rockList=shortlist(span,1.75);
   function prepare(){
     banks??=stoneBanks(u.runoff?.value?.image);
     // The cascades are constructed after terrain loading. A camera can
@@ -1368,8 +1435,7 @@ export function createForest(scene,uniforms,common,ground){
       const side=distant?span*3:span,cx=floor(pos.x/side),cz=floor(pos.z/side);
       const changes=distant?damage.far:damage.near;
       visible.length=0;
-      for(const [dx,dz,dist] of order){
-        if(dist*(distant?3:1)>range+side*1.45)break;
+      for(const [dx,dz,dist] of (distant?farList:nearList)(cx,cz,range)){
         const i=cx+dx,j=cz+dz,id=i*65536+j;
         let tile=(changes.size&&changes.get(id))||pool.get(id);
         if(!tile){
@@ -1408,8 +1474,7 @@ export function createForest(scene,uniforms,common,ground){
     }
     visible.length=0;
     const cx=floor(pos.x/span),cz=floor(pos.z/span);
-    for(const [dx,dz,dist] of order){
-      if(dist>reach+span*1.75)break;
+    for(const [dx,dz] of rockList(cx,cz,reach)){
       const i=cx+dx,j=cz+dz,id=i*65536+j;
       let bands=deposits.get(id);
       if(bands===undefined){

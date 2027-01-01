@@ -3,7 +3,7 @@
 import * as T from './three.module.js';
 import {registerSolids,boxHit} from './solids.js';
 let detachTrack;
-const sides=[-1,1],x=1003,grade=3.82,spacing=13.8;
+const sides=[-1,1],x=1003,grade=3.82,spacing=13.8,tieStart=1085,tiePitch=1.05;
 const P=(...p)=>p;
 
 function track(batch){
@@ -16,7 +16,7 @@ function track(batch){
   const start=g.vertexCount;
   // The spring clips sit below the rail head. Two bent faces and a
   // raised fixing catch the light on close passes over the siding.
-  for(let z=1085;z<1435;z+=1.05)for(const s of sides)for(const k of sides){
+  for(let z=tieStart;z<1435;z+=tiePitch)for(const s of sides)for(const k of sides){
     const p=(u,h,d)=>rail(.74*s+u*k,h,z+d);
     const strip=(a,h,b,v,col)=>g.face(col,[p(a,h,-.056),p(b,v,-.056),p(b,v,.056),p(a,h,.056)]);
     strip(.045,-.108,.093,-.074,0x947259);
@@ -25,8 +25,10 @@ function track(batch){
     g.face(0xb4a398,[p(.105,-.079,-.03),p(.159,-.079,-.03),p(.159,-.079,.03),p(.105,-.079,.03)]);
   }
   const sleepers=g.cursor;
-  for(let z=1085;z<1435;z+=1.05){
-    member(0,-.25,z,2.54,.11,.23,0x463e36,0,Math.sin(z*13)>.4?0x514539:0x463e36);
+  const timber=[0x534639,0x463e36,0x413932,0x6b5946,0x574c41];
+  for(let z=tieStart;z<1435;z+=tiePitch){
+    const wear=Math.floor((1+Math.sin(z*13))*2.49);
+    member(0,-.25,z,2.54,.11,.23,0x3b342d,0,timber[wear]);
     // Flush bearing plates are painted onto the sleepers, so they don't
     // add hundreds of extra collision tests along the quay.
     for(const s of sides){
@@ -35,16 +37,20 @@ function track(batch){
         rail(u+.2,-.135,z+.1),rail(u-.2,-.135,z+.1)]);
     }
   }
-  const end=g.vertexCount;
+  const end=g.vertexCount,tieCount=trackBoxes.length;
   // Keep the continuous bed, rails and stops at the end of the index
   // buffer. Drop the individual sleepers when they become subpixel.
   const bed=g.cursor;
-  member(0,-.68,1260,3.62,.45,351,0x554f49);
+  // Use the quay's textured aggregate for the ballast, with a darker
+  // oil-stained strip running between the rails under the bogies.
+  member(0,-.68,1260,3.62,.45,351,0x504c48,0,0x665e57,0,13);
+  g.face(0x413d39,[rail(-.51,-.226,1084.5),rail(.51,-.226,1084.5),
+    rail(.51,-.226,1435.5),rail(-.51,-.226,1435.5)],13);
   for(const side of sides){
     const u=side*.74;
     member(u,-.14,1260,.17,.03,351,0x57392b);
     member(u,-.11,1260,.042,.07,351,0x744b36);
-    member(u,-.04,1260,.088,.04,351,0x654433,0,0xadaca0);
+    member(u,-.04,1260,.088,.04,351,0x654433,0,0xadaca0,0,7);
     const z=1260+side*174;
     member(0,-.13,z,2.81,.86,.74,0x423e3b);
     member(0,.73,z,3.08,.25,.93,0xd79639);
@@ -62,7 +68,12 @@ function track(batch){
   detachTrack=registerSolids('railway',(a,b,r)=>{
     if(boxHit(a,b,r,x-2,grade-1,1084,x+2,grade+1,1436)===Infinity)return Infinity;
     let first=Infinity;
-    for(const box of trackBoxes)first=Math.min(first,boxHit(a,b,r,...box));
+    // Ties are ordered along Z. Include a full tie on either side for
+    // end caps, grazing hits and accumulated floating point error.
+    const from=Math.max(0,Math.floor((Math.min(a.z,b.z)-r-tieStart)/tiePitch)-1);
+    const to=Math.min(tieCount,Math.ceil((Math.max(a.z,b.z)+r-tieStart)/tiePitch)+2);
+    for(let i=from;i<to;i++)first=Math.min(first,boxHit(a,b,r,...trackBoxes[i]));
+    for(let i=tieCount;i<trackBoxes.length;i++)first=Math.min(first,boxHit(a,b,r,...trackBoxes[i]));
     return first;
   });
   const geometry=g.geometry(),{color,position}=geometry.attributes;
@@ -90,7 +101,7 @@ function track(batch){
 // Profiles run from the outside in, with an optional cap at radius zero.
 function turn(g,point,segments,profile){
   let last;
-  for(const [radius,depth,paint] of profile){
+  for(const [radius,depth,paint,finish] of profile){
     const ring=[];
     for(let i=0;i<segments;i++){
       const a=i*2*Math.PI/segments;
@@ -98,7 +109,7 @@ function turn(g,point,segments,profile){
     }
     if(last)for(let i=0;i<segments;i++){
       const j=(i+1)%segments;
-      g.face(paint,radius?[last[i],last[j],ring[j],ring[i]]:[last[i],last[j],ring[i]]);
+      g.face(paint,radius?[last[i],last[j],ring[j],ring[i]]:[last[i],last[j],ring[i]],finish);
     }
     last=ring;
   }
@@ -138,6 +149,13 @@ function runningGear(g){
 
 function locomotive(g){
   const cream=0xe0dbbf,steel=0x969793,iron=0x3f4042,black=0x1e2325;
+  // Paired rolled exhaust lips, heat-blued inside and oxidised outside.
+  for(const s of sides){
+    turn(g,(u,v,h)=>[u,h,1.25+s*.258+v],12,[
+      [.216,3.702],[.207,3.814,0x695044],[.188,3.823,steel,7],
+      [.164,3.813,0x544844],[.153,3.72,0x242729],[0,3.72,0x0e1012]
+    ]);
+  }
   // Two fan wells with pitched vanes under steel guards. The fan decks
   // sit above the ventilation bars which remain in the middle LOD.
   for(const z of [3.39,4.96]){
@@ -175,8 +193,15 @@ function locomotive(g){
     // Split hood access doors and shaded louvres over the radiator bank.
     for(let j=0;j<8;j++){
       const z=2+j*.44;
-      for(let k=0;k<5;k++)
-        g.solid(P,s*1.371,1.686+k*.143,z,.063,.052,.269,iron,0,steel);
+      // Two exposed folds per louvre. The radiator backs the open side.
+      for(let k=0;k<5;k++){
+        const h=1.686+k*.143;
+        const vane=(x,y,d)=>[s*x,h+y,z+d];
+        g.face(iron,[vane(1.403,0,-.134),vane(1.403,0,.134),
+          vane(1.403,.03,.134),vane(1.403,.03,-.134)]);
+        g.face(steel,[vane(1.403,.03,-.134),vane(1.403,.03,.134),
+          vane(1.364,.076,.134),vane(1.364,.076,-.134)],7);
+      }
       g.solid(P,s*1.344,1.372,z,.038,.063,.26,black);
     }
     for(let j=0;j<4;j++){
@@ -200,7 +225,7 @@ function locomotive(g){
     for(const k of sides){
       g.solid(P,s*.967,1.296,k*6.336,.386,.272,.136,iron);
       turn(g,(u,v,d)=>[s*.967+u,1.432+v,k*(6.404+d)],12,
-        [[.118,0],[.118,.035,black],[.087,.035,steel],[0,.035,k<0?0xffdf87:0xb33323]]);
+        [[.118,0],[.118,.035,black],[.087,.035,steel],[0,.035,k<0?0xffdf87:0xb33323,10]]);
     }
   }
 }
@@ -216,12 +241,18 @@ function container(g){
         [1.055,3.733,z+s*.132],[-1.055,3.733,z+s*.132]],7);
       g.face(0xb4ac9f,[[s*.96,3.732,z+.14],[s*1.094,3.732,z+.098],
         [s*1.094,3.732,z+.456],[s*(.82+.11*Math.sin(i*47)),3.732,z+.387]],7);
-      for(const k of sides){
-        const x=s*1.265;
-        g.face(k>0?0xccc9bd:0x878679,[[x,1.22,z+k*.047],[x,3.63,z+k*.047],
-          [s*1.231,3.63,z+k*.108],[s*1.231,1.22,z+k*.108]],7);
+      // Tapered rust blooms follow selected welds down the valley between
+      // ribs. Keep bare oxide independent of the container's paint colour.
+      const rust=Math.sin(13*i+2*s);
+      if(rust>.45){
+        const stain=(u,h)=>[s*1.233,h,z+u];
+        g.face(0x89563c,[stain(.128,3.65),stain(.205,3.65),
+          stain(.157,3.45-.71*rust)]);
+        g.face(0xba8057,[stain(.211,3.65),stain(.244,3.65),
+          stain(.217,3.59-.38*rust)]);
       }
-      for(const h of [1.186,3.636])g.solid(P,s*1.257,h,z,.046,.07,.121,0xe4e1d8,7,0xe4e1d8,0,7);
+      for(const h of [1.186,3.636])
+        g.solid(P,s*1.257,h,z,.046,.07,.121,0xe4e1d8,7,0xe4e1d8,0,7,s>0?13:7);
     }
     for(const h of [1.13,3.64])g.solid(P,s*1.24,h,0,.074,.077,11.86,0xaba59c,7,0xe2ddd0,0,7);
     // Painted chevrons on the raised waybill panel, inspection label and
@@ -271,22 +302,25 @@ function chassis(g,engine,close){
   for(const s of sides){
     g.solid(P,0,.24,s*4.47,2.58,.53,2.73,grey);
     g.solid(P,0,.64,s*6.61,.54,.24,.61,iron);
+    // At distance the wheels, springs and journals read as one shadow.
+    if(!close){
+      g.solid(P,0,0,s*4.47,1.93,.24,2.28,iron);
+      continue;
+    }
     for(const k of sides)for(const axle of [-1,1]){
       const z=s*4.47+axle*.83;
-      if(close){
-        // Wheel tread and recessed outer disc sit under the side frame.
-        const rim=i=>[.33+.33*Math.cos(i*Math.PI/4),z+.33*Math.sin(i*Math.PI/4)];
-        for(let i=0;i<8;i++){
-          const a=rim(i),b=rim(i+1);
-          g.face(0x646365,[[k*.65,...a],[k*.86,...a],[k*.86,...b],[k*.65,...b]]);
-          g.face(iron,[[k*.86,...a],[k*.86,...b],[k*.86,.33,z]]);
-        }
-        g.solid(P,k*1.37,.36,z,.12,.2,.21,0x99958b);
-        for(const edge of sides)g.solid(P,k*1.31,.27,z+.24*edge,.12,.37,.064,0x403f3d);
-      }else g.solid(P,k*.78,0,z,.31,.65,.65,iron);
+      // Wheel tread and recessed outer disc sit under the side frame.
+      const rim=i=>[.33+.33*Math.cos(i*Math.PI/4),z+.33*Math.sin(i*Math.PI/4)];
+      for(let i=0;i<8;i++){
+        const a=rim(i),b=rim(i+1);
+        g.face(0x646365,[[k*.65,...a],[k*.86,...a],[k*.86,...b],[k*.65,...b]]);
+        g.face(iron,[[k*.86,...a],[k*.86,...b],[k*.86,.33,z]]);
+      }
+      g.solid(P,k*1.37,.36,z,.12,.2,.21,0x99958b);
+      for(const edge of sides)g.solid(P,k*1.31,.27,z+.24*edge,.12,.37,.064,0x403f3d);
       g.solid(P,k*1.26,.32,z,.19,.31,.39,iron);
     }
-    if(close)for(const k of sides){
+    for(const k of sides){
       for(let i=0;i<3;i++)g.solid(P,k*1.31,.31+i*.09,s*4.47,.14,.055,.92-i*.16,iron);
       g.solid(P,k*1.36,.26,s*4.47,.09,.36,.15,grey);
       for(const edge of sides)g.solid(P,k*1.33,.75,s*4.47+edge*1.26,.21,.27,.15,0x666461);
@@ -295,7 +329,7 @@ function chassis(g,engine,close){
     }
   }
   if(engine){
-    g.solid(P,0,1.12,0,2.66,1.59,12.63,orange,0,grey);
+    g.solid(P,0,1.12,0,2.66,1.59,12.63,orange,7,grey);
     g.solid(P,0,2.71,-3.84,2.79,1.31,3.17,0x26353f);
     g.solid(P,0,4.02,-3.84,2.93,close?.1:.18,3.32,cream);
     g.solid(P,0,2.71,1.25,.73,.94,1.22,iron);
@@ -322,14 +356,19 @@ function chassis(g,engine,close){
       g.solid(P,0,1.72,s*6.34,2.65,.37,.12,cream);
       g.solid(P,s*1.34,1.13,0,.13,.19,12.59,cream);
       g.solid(P,s*1.15,2.09,-6.34,.31,.24,.13,cream,10);
+      if(!close)continue;
       for(let j=0;j<8;j++)g.solid(P,s*1.33,1.62,2+j*.44,.07,.79,.26,grey);
       for(const z of [-5.33,-3.91,-2.37])g.solid(P,s*1.4,2.68,z,.11,1.4,.14,orange);
     }
   }else{
-    g.solid(P,0,1.12,0,2.46,2.61,12.18,0xffffff,7,0xffffff,0,7);
+    g.solid(P,0,1.12,0,2.46,2.61,12.18,close?0xffffff:0xe8e5db,7,0xf2eee5,0,7);
+    if(!close)return g.cursor;
     if(close){
       // Pressed roof, paired locking bars, hinge straps and cast corners.
-      for(let i=-10;i<=10;i++)g.solid(P,0,3.73,i*.55,2.11,.048,.14,0xc8c5ba,7,0xf4f0e7,0,7);
+      for(let i=-10;i<=10;i++){
+        const cap=Math.sin(i*19)>.49?0xd8d4c8:0xf4f0e7;
+        g.solid(P,0,3.73,i*.55,2.11,.048,.14,0xc8c5ba,7,cap,0,7);
+      }
       for(const s of sides){
         g.solid(P,0,1.16,s*6.1,.051,2.52,.06,iron);
         for(const k of sides){
@@ -347,7 +386,16 @@ function chassis(g,engine,close){
       }
     }
     for(const s of sides){
-      for(let j=-10;j<=10;j++)g.solid(P,s*1.23,1.22,j*.55,.07,2.41,.094,0xb4afa1,7);
+      // Pressed corrugation is one continuous folded sheet, with no
+      // concealed box faces behind the raised flutes.
+      for(let j=-10;j<=10;j++){
+        const rib=(u,h,d)=>[s*u,h,j*.55+d];
+        g.face(0xd5d1c5,[rib(1.265,1.22,-.047),rib(1.265,1.22,.047),
+          rib(1.265,3.63,.047),rib(1.265,3.63,-.047)],7);
+        for(const k of sides)
+          g.face(k>0?0xccc9bd:0x878679,[rib(1.265,1.22,k*.047),rib(1.265,3.63,k*.047),
+            rib(1.23,3.63,k*.108),rib(1.23,1.22,k*.108)],7);
+      }
       g.solid(P,s*1.14,3.73,0,.08,.053,12.14,0xc8c5ba,7,0xc8c5ba,0,7);
       for(const k of sides)g.solid(P,k*.74,1.23,s*6.1,.086,2.42,.074,grey);
     }

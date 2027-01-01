@@ -427,11 +427,17 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
     c.translate(mid,H/2);c.rotate(roll);
     // Centre the open gap on the projected flight path as the offset
     // camera banks. The horizon itself remains fixed to the world.
-    c.translate((axisX-mid)*cos(roll)+(fy-H/2)*sin(roll),0);
+    const cr=cos(roll),sr=sin(roll);
+    c.translate((axisX-mid)*cr+(fy-H/2)*sr,0);
+    // Project the clip rectangle onto the rolled ladder's vertical axis.
+    // Leave three em plus eight pixels for labels, hooks and stroke edges.
+    const clipY=(fy-H/2)*cr-(axisX-mid)*sr;
+    const clipReach=abs(cr)*pitchBox+abs(sr)*span+3*max(11,S(13))+8;
     for(let degree=-90;degree<=90;degree+=5){
       const diff=elevation-RAD*degree;
       if(abs(diff)>.44)continue;
       const y=fov*tan(diff);
+      if(abs(y-clipY)>clipReach)continue;
       c.globalAlpha=clamp(1-1.7*orbit)*(degree===0?.88:.69);
       for(const sign of [-1,1]){
         const x1=sign*span*(degree===0?.22:.28),x2=sign*span*(degree===0?.94:.58);

@@ -1,6 +1,7 @@
 import {storyScript,sceneLines} from './story-script.js';
 import {storyArt,storyFrame} from './story-art.js';
 import {caseEntry,fieldNotes} from './case-file.js';
+import {campaignBrief,storyLetters} from './story-record.js';
 
 // Keep the campaign disjoint from every independent and retired flight.
 export const storyOrder=Object.freeze(storyScript.map((_,i)=>26+i));
@@ -49,6 +50,8 @@ function roster(n){
 }
 
 export function createStory({modal,settings,briefing,sound}){
+  const brief=c=>'<span class="campaignBrief">'+campaignBrief(c,settings.storyFlags)+'</span>';
+  const letterHTML=({source,text})=>'<div class="storyLetter"><div class="storyStamp">'+source+'</div><p>'+text+'</p></div>';
   function open(id){
     const n=storyProgress(settings);
     let current=storySelection(settings,id);
@@ -91,7 +94,8 @@ export function createStory({modal,settings,briefing,sound}){
       const src=storyFrame(c.number);
       if(landscape.getAttribute('src')!==src)landscape.src=src;
       const file=$('storyFile');
-      const intro='<div class="storyStamp">'+stamp(c)+'</div><h3>'+c.title+'</h3><p>'+c.intro+'</p>';
+      const intro='<div class="storyStamp">'+stamp(c)+'</div><h3>'+c.title+'</h3><p>'+c.intro+'</p>'+
+        (c.number<=n?'<div class="storyReplayNote">Replays leave your first result on file.</div>':'');
       function view(expanded){
         description.scrollTop=0;
         file.setAttribute('aria-expanded',String(expanded));
@@ -101,7 +105,8 @@ export function createStory({modal,settings,briefing,sound}){
           const done=c.number<=n;
           const {title,text}=done?caseEntry(c.number,settings.storyFlags):fieldNotes(c.number,settings.storyFlags);
           description.innerHTML='<div class="storyStamp">'+(done?'Evidence ':'Field notes ')+pad(c.number)+' &nbsp; / &nbsp; '+c.title+
-            '</div><h3>'+title+'</h3><p>'+text+'</p>';
+            '</div><h3>'+title+'</h3><p>'+text+'</p>'+
+            (done?storyLetters(c.number,settings.storyFlags).map(letterHTML).join(''):'');
         }
         description.tabIndex=description.scrollHeight>description.clientHeight?0:-1;
       }
@@ -138,6 +143,10 @@ export function createStory({modal,settings,briefing,sound}){
     const closing=flight?.closingCall?.match(/^(.+?) · (.+)$/u);
     if(closing)lines.unshift([closing[1],closing[2]]);
     const inquiry=c.number===15?(closing?3:2):-1;
+    const letters=storyLetters(c.number,flags);
+    const total=lines.length+letters.length;
+    const key='c'+pad(c.number),saved=settings.storyFlags;
+    const alternate=flight&&saved&&flags&&(saved[key]!==flags[key]||c.number===10&&saved.boat!==flags.boat);
     sound?.prepareRadio(id);
     let frame,index=0,elapsed=0,last,paused=false,closed=false;
     let cue='',duration=0,offset=0,take,waited=0;
@@ -201,6 +210,20 @@ export function createStory({modal,settings,briefing,sound}){
       if(!sound.speak(cue,offset,request))request.failed();
     }
     function show(){
+      const letter=letters[index-lines.length];
+      step.textContent=index===total-1?'Finish':index>=lines.length?'Next page':index===lines.length-1?'Read file':'Next line';
+      if(letter){
+        // A written insert has no audio cue. Pause and visibility changes must
+        // not restart the last radio line while the reader is on this page.
+        stop();
+        offset=null;elapsed=waited=0;
+        duration=1800+letter.text.length*52;
+        reel.classList.toggle('reading',true);
+        slate.textContent=alternate?'Replay   /   Record unchanged':inquiry<0?'Case file   /   '+c.title:
+          'Epilogue   /   '+(1+index-lines.length)+' of '+letters.length;
+        caption.innerHTML=letterHTML(letter);
+        return;
+      }
       const [speaker,text]=lines[index];
       caption.innerHTML='<div class="storyStamp">'+speaker+'</div><p>'+text+'</p>';
       // Warm the final cutaway during the preceding line, without delaying radio playback.
@@ -214,7 +237,6 @@ export function createStory({modal,settings,briefing,sound}){
       }
       if(inquiry>=0&&index===lines.length-1)reel.classList.add('signOff');
       reel.style.setProperty('--shot',index%3);
-      step.textContent=index===lines.length-1?'Finish':'Next line';
       offset=index===0&&closing?(flight.closingOffset||0):0;
       elapsed=offset*1000;
       waited=0;
@@ -225,7 +247,7 @@ export function createStory({modal,settings,briefing,sound}){
     }
     function advance(){
       if(closed)return;
-      if(++index>=lines.length)return finish();
+      if(++index>=total)return finish();
       show();
     }
     function run(now){
@@ -239,7 +261,7 @@ export function createStory({modal,settings,briefing,sound}){
         }else elapsed+=Math.min(120,dt);
       }
       last=now;
-      bar.style.transform='scaleX('+((index+Math.min(1,elapsed/duration))/lines.length)+')';
+      bar.style.transform='scaleX('+((index+Math.min(1,elapsed/duration))/total)+')';
       if(!paused&&!document.hidden&&elapsed>=duration)advance();
       if(!closed)frame=requestAnimationFrame(run);
     }
@@ -261,5 +283,5 @@ export function createStory({modal,settings,briefing,sound}){
     step.focus({preventScroll:true});
     frame=requestAnimationFrame(run);
   }
-  return {open,scene};
+  return {open,scene,brief};
 }

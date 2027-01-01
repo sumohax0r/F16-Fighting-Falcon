@@ -2,7 +2,7 @@ import * as T from './three.module.js';
 import {assembly,iron,rubber,alloy,ochre,olive,warm,red,sides,halfPi} from './ground-kit.js';
 
 const sage=0x838b69, shadow=0x434c3c, field=0x596348, edge=0x9ba283,
-  soot=0x131d20, steel=0x526063, tread=0x2a3030, lens=0x345461;
+  soot=0x131d20, steel=0x526063, tread=0x292c2d, worn=0x35393a, lens=0x345461;
 const axis=(rx,rz=0)=>new T.Quaternion().setFromEuler(new T.Euler(rx,0,rz));
 const spin=(profile,n)=>new T.LatheGeometry(profile.map(([r,h])=>new T.Vector2(r,h)),n);
 const tire=spin([[.32,-.21],[.42,-.235],[.5,-.225],[.556,-.175],[.556,.175],
@@ -65,7 +65,7 @@ function wheels({box,part,drum}){
       // Offset the left and right rows of diagonal shoulder lugs by half a tooth.
       for(const side of sides)for(let j=0;j<22;j++){
         const a=(j+.25*side)*Math.PI/11;
-        box(j%3?tread:0x323738,x+.112*side,.6+.571*Math.cos(a),z+.571*Math.sin(a),
+        box(j%3?tread:worn,x+.112*side,.6+.571*Math.cos(a),z+.571*Math.sin(a),
           .217,.05,.093,a,.31*side);
       }
     }
@@ -452,6 +452,44 @@ function fieldKit({box,drum,bar,part}){
   box(ochre,1.023,4.469,-1.878,.022,.064,.022,.093);
 }
 
+function cabRoof({part,box,drum}){
+  // A rolled rain cover lies across the front of the roof, clear of the
+  // hatch. Pinch the roll under each strap and turn the ends back in.
+  const half=[[.233,0],[.227,.37],[.219,.527],[.194,.608],[.194,.692],
+    [.217,.756],[.221,.914],[.207,.987],[.174,1.006],[.149,.992],[.147,.963]];
+  const roll=spin([...half.slice(1).reverse().map(([r,x])=>[r,-x]),...half],16);
+  const across=axis(0,-halfPi);
+  const y=3.306,z=-3.451;
+  part(roll,worn,0,y,z,.91,1,1,across);
+  for(const d of sides){
+    const x=.65*d;
+    drum(rubber,.963*d,y,z,.154,.027,0,halfPi);
+    drum(tread,.981*d,y,z,.109,.026,0,halfPi);
+    drum(rubber,.996*d,y,z,.054,.016,0,halfPi);
+    box(shadow,x,3.096,z,.172,.092,.518);
+    part(band,field,x,y,z,.191,.101,.21,across);
+    box(alloy,x,y,z-.218,.13,.098,.028);
+    box(iron,x,y,z-.235,.087,.06,.013);
+    box(ochre,x,y,z-.247,.098,.022,.017);
+  }
+
+  // The offset intake has a dark grille behind the ribs of its rain cap.
+  const x=1.319,b=-1.572;
+  drum(shadow,x,2.538,b,.122,1.294);
+  for(const h of [2.034,2.781]){
+    box(iron,1.208,h,-1.701,.234,.124,.246);
+    drum(steel,x,h,b,.137,.073);
+  }
+  drum(field,x,3.167,b,.174,.072);
+  drum(rubber,x,3.291,b,.155,.183);
+  for(let j=0;j<10;j++){
+    const a=j*Math.PI/5;
+    box(steel,x+.156*Math.sin(a),3.291,b+.156*Math.cos(a),.024,.184,.028,0,a);
+  }
+  drum(olive,x,3.404,b,.199,.058);
+  drum(sage,x,3.441,b,.166,.024);
+}
+
 export function launcher(){
   const kit=assembly('Mobile air defence');
   wheels(kit);
@@ -464,19 +502,19 @@ export function launcher(){
   tubeHardware(hardware);
   hydraulics(hardware);
   fieldKit(hardware);
+  cabRoof(hardware);
   const detail=hardware.finish().children[0];
   detail.name=detail.parent.name;
   detail.userData.closeFittings=true;
   model.add(detail);
   // Dust accumulates along the running gear, while exposed upper edges bleach in the sun.
-  const {position,normal,color}=model.children[0].geometry.attributes;
+  const {position,normal,color,finishCode}=model.children[0].geometry.attributes;
   const tint=new T.Color(),dust=new T.Color(0x917c5c);
-  const glazing=new T.Color(lens),sky=new T.Color(0x6e8e99),dash=new T.Color(0x172a31);
+  const sky=new T.Color(0x6e8e99),dash=new T.Color(0x172a31);
   for(let j=0;j<position.count;j++){
     const y=position.getY(j),ny=normal.getY(j);
     tint.fromBufferAttribute(color,j);
-    if(Math.abs(tint.b-glazing.b)<1e-6&&Math.abs(tint.g-glazing.g)<1e-6)
-      tint.copy(y>2.5?sky:dash);
+    if(finishCode.getX(j)===3)tint.copy(y>2.5?sky:dash);
     tint.multiplyScalar(.96+.14*ny+.043*Math.min(2,y))
       .lerp(dust,.135*Math.max(0,1-y*.81));
     color.setXYZ(j,tint.r,tint.g,tint.b);

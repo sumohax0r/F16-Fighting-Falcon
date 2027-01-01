@@ -46,6 +46,7 @@ test('Port Alder water lane and assisted attack from spawn',()=>{
   }
   assert.ok(m.done,f.failure||m.text);
   assert.ok(s.clean);
+  assert.match(s.reward,/12 seconds at Sable River/);
   assert.equal(s.beat,2);
   assert.ok(f.time>=220&&f.time<300,'a clean handoff saves the final wait');
   assert.ok(s.buoys.every(b=>b.cleared));
@@ -85,7 +86,7 @@ test('a missed buoy costs hull but the next two can still be cleared',()=>{
   assert.ok(m.done,f.failure||m.text);
   assert.equal(s.hull,2);
   assert.equal(s.clean,false);
-  assert.match(s.reward,/repairs/);
+  assert.match(s.reward,/Mine 1.*repairs/);
 });
 
 test('leaving the pilot after the first sonar strike loses the lane',()=>{
@@ -116,6 +117,65 @@ test('aft sonar gives a single grace window, then only leading recovers sight',(
   for(let i=0;i<120;i++)pass(-800);
   assert.ok(s.contact>aft);
   assert.equal(cues.filter(c=>c==='gate').length,1);
+});
+
+for(const delta of [dt,.2])test('steady lead extends only the next sonar fix at dt '+delta,()=>{
+  const {f,m,s}=sortie();
+  s.battery.dead=true;
+  const cues=[];
+  function pass(seconds,ahead){
+    for(let i=0;i<Math.round(seconds/delta);i++){
+      f.pos.set(s.boat.pos.x,f.alt=450,s.boat.pos.z+(ahead?-800:800));
+      f.time+=delta;
+      chapter.tick(f,m,delta,noop,msg=>cues.push(msg),ground,s);
+    }
+  }
+  pass(delta,true);
+  assert.equal(s.graceUntil,f.time+8);
+  pass(5,true);
+  assert.ok(!s.bonus,'No bonus over an armed buoy');
+  s.buoys[0].cleared=true;
+  pass(3,true);pass(delta,false);pass(3,true);
+  assert.ok(!s.bonus,'Leaving the lead interrupts the hold');
+  assert.match(m.text,/Hold lead 1 s/);
+  pass(1,true);pass(1,false);pass(5,true);
+  assert.equal(cues.filter(c=>c.startsWith('Steady lead')).length,1);
+  assert.match(s.status,/to next fix/);
+  s.boat.pos.z=s.buoys[0].pos.z+.1;
+  pass(delta,false);pass(delta,false);
+  assert.equal(s.leg,1);
+  assert.equal(s.graceUntil,f.time+12);
+  assert.match(m.text,/Sight held 12 s/);
+  const sight=s.contact;
+  pass(10,false);
+  assert.equal(s.contact,sight);
+  pass(3,false);
+  assert.ok(s.contact<sight);
+  s.buoys[1].cleared=true;
+  s.boat.pos.z=s.buoys[1].pos.z+.1;
+  pass(delta,false);pass(delta,false);
+  assert.equal(s.leg,2);
+  assert.equal(s.graceUntil,f.time+8);
+  assert.match(s.status,/to mine/);
+});
+
+test('imminent mine shows the deadline without masking the sight warning',()=>{
+  const {f,m,s}=sortie();
+  s.battery.dead=true;
+  s.boat.pos.z=s.buoys[0].pos.z+240;
+  chapter.tick(f,m,dt,noop,noop,ground,s);
+  assert.match(m.warning,/MINE 1 · 10 S TO IMPACT/);
+  s.contact=.3;
+  chapter.tick(f,m,dt,noop,noop,ground,s);
+  assert.match(m.warning,/LOSING SIGHT/);
+});
+
+test('a final round already underway still counts as shore fire',()=>{
+  const {f,m,s}=sortie();
+  s.battery.dead=true;s.hull=1;
+  s.shell.hidden=false;s.shell.pos.copy(s.boat.pos);
+  chapter.tick(f,m,dt,noop,noop,ground,s);
+  assert.match(f.failure,/Shore fire.*third launch/);
 });
 
 test('handoff requires a new pass, all mines cleared and a present cutter',()=>{

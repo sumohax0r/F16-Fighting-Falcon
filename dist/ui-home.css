@@ -1,0 +1,115 @@
+/* The logo stays pinned to the loader. The center of the frame is always
+   available for dragging the live aircraft. */
+#pilotStrip,#menu:not(.live) #pilotStrip{display:none}
+#menu .homeActions button{transition:color .16s,background-color .16s,padding .18s ease-out}
+#menu .homeActions button:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
+#menu .homeActions #fly{filter:none}
+#menu .homeActions button:active{filter:brightness(.86)}
+@media (min-width:1025px) and (pointer:fine),
+       (min-width:601px) and (min-height:561px) and (pointer:fine){
+  #menu:before{
+    background:linear-gradient(90deg,#030b15eb,rgba(4,14,23,.72) 16%,rgba(4,13,24,.3) 31%,transparent 51%),
+      linear-gradient(0deg,#030c19ca,transparent 31%,transparent 80%,#04112147)
+  }
+  #menu .utility{gap:0;background:#07111dde;border:1px solid #e4f3ff33;color:#edf6ff;align-items:center}
+  #menu .utility>button{background:transparent;border:0;backdrop-filter:none;border-radius:0}
+  #menu .utility>button:is(:hover,:focus-visible){background:rgb(var(--swatch)/.19)}
+  #menu .utility .community{padding-left:.6em}
+  #menu .homeActions{
+    width:clamp(222px,min(25.5vw,46vh),630px);gap:2px;
+    margin-top:clamp(20px,3.5vh,70px)
+  }
+  #menu .main .homeActions button{
+    justify-content:flex-start;height:clamp(41px,7.24vh,120px);gap:.8em;
+    padding:0 .92em 0 var(--title-inset);letter-spacing:.035em;
+    font-size:clamp(18px,min(2.04vw,3.35vh),56px);font-weight:600;
+    text-shadow:none;color:#eef5fb;background:transparent;border:0
+  }
+  #menu .main .homeActions button:before{content:none}
+  #menu .homeActions .icon{order:-1;width:1em;height:1em;margin:0;color:#cfdeed}
+  #menu .homeActions #story span{text-align:left;min-width:0}
+  #menu .main .homeActions button:not(.primary):is(:hover,:focus-visible){
+    background:linear-gradient(90deg,rgb(var(--swatch)/.23),rgb(var(--swatch)/.07));
+    color:var(--accent);box-shadow:inset 4px 0 var(--accent);padding-left:calc(var(--title-inset) + .21em)
+  }
+  #menu .main .homeActions button:is(:hover,:focus-visible) .icon{color:inherit}
+  #menu .main .homeActions #fly{
+    background:var(--accent);color:var(--ink);font-weight:700;
+    clip-path:polygon(0 0,100% 0,calc(100% - .8em) 100%,0 100%);
+    margin-bottom:.36em;padding-right:1.3em
+  }
+  #menu .homeActions #fly .icon{color:inherit}
+  #menu .homeActions #fly:after{content:'';margin:0 0 0 auto;width:.35em;height:.35em;transition:transform .18s}
+  #menu .homeActions #fly:is(:hover,:focus-visible):after{transform:translateX(.3em) rotate(45deg)}
+  #menu .homeActions #fly:is(:hover,:focus-visible){background:#fff}
+  #menu .homeActions .settingsLinks{margin-top:.35em}
+  #menu .main .settingsLinks #settings{color:#d7e3ef;font-size:clamp(16px,min(1.8vw,3vh),48px)}
+  #menu .main .settingsLinks:before{content:'';height:1px;width:72%;margin-left:var(--title-inset);background:#d7eaff38;position:absolute}
+  #menu footer{background:#050f1ab0;border-top:1px solid #ddecff50}
+  #menu .orbitHint{font-size:clamp(13px,1vw,22px);color:#dfebf5}
+  #menu.live #pilotStrip{
+    display:block;position:absolute;left:var(--title-inset);bottom:12vh;width:clamp(183px,min(19.5vw,34vh),470px);
+    font:600 clamp(14px,min(1.21vw,1.92vh),30px)/1.1 Cond,sans-serif;
+    color:#dce8f3;font-variant-numeric:tabular-nums;letter-spacing:.03em;pointer-events:auto
+  }
+  #pilotStrip>div{display:flex;align-items:center;justify-content:space-between}
+  #pilotStrip b{font-size:1.12em;letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+  #pilotStrip progress{display:block;appearance:none;border:none;width:100%;height:3px;background:#d8eaff44;margin:.52em 0}
+  #pilotStrip progress::-webkit-progress-bar{background:transparent}
+  #pilotStrip progress::-webkit-progress-value{background:var(--accent)}
+  #pilotStrip progress::-moz-progress-bar{background:var(--accent)}
+}
+@media (max-height:635px),(max-width:800px){#menu.live #pilotStrip{display:none}}
+
+/* One in-engine still for the selected mission. Details and actions sit on
+   the same ground as the image so the pilot never has to dismiss a preview. */
+#shade.dispatch:not(.plan){background:#071321}
+#shade.dispatch:not(.plan) #content:before{
+  content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;
+  background:linear-gradient(90deg,#050f1afc 0%,#05101ce8 24%,#07132055 46%,transparent 68%),
+             linear-gradient(0deg,#030b15 1%,#040e19e6 19%,#06101c96 38%,transparent 64%,#030e1d73 100%)
+}
+#sortieView{position:absolute;inset:0 0 0 auto;z-index:-2;width:74%;height:100%;object-fit:cover;object-position:50% 42%;pointer-events:none}
+#shade.dispatch:not(.plan) .highlight{
+  background:none;border:none;max-width:none;width:min(52vw,1100px);padding:0;align-self:flex-end;
+  flex-direction:column;min-height:0;overflow:visible;font-size:clamp(15px,min(1.3vw,2.2vh),30px)
+}
+#shade.dispatch:not(.plan) #preview{overflow-y:auto;max-height:calc(76vh - 70px);scrollbar-width:thin}
+#shade.dispatch:not(.plan) #preview .eyebrow{font:600 .96em/1.25 Cond,sans-serif;letter-spacing:.14em;color:#ecf5fe}
+#shade.dispatch:not(.plan) #preview h3{font-size:clamp(36px,min(4.6vw,7.2vh),108px);margin:.11em 0;letter-spacing:.006em}
+#shade.dispatch:not(.plan) #preview p{font:500 1.16em/1.25 Raj,sans-serif;max-width:54ch;color:white;margin:.45em 0 .8em;text-wrap:pretty}
+#shade.dispatch:not(.plan) #preview .pilotGoal{margin:.4em 0;padding:.7em 0;border:none;background:none;border-top:1px solid #c9e3ff42}
+#shade.dispatch:not(.plan) #preview .tourSummary{font:600 1em/1.1 Cond,sans-serif;letter-spacing:.03em;color:#cbddec;gap:1.35em}
+#shade.dispatch:not(.plan) #openBrief{margin:1em 0 0;width:auto;min-width:min(18em,100%);max-width:100%;min-height:46px;justify-content:space-between;font:700 1.23em/1.13 Cond,sans-serif;padding:.7em 1.2em;letter-spacing:.045em}
+@media (max-aspect-ratio:9/10),(max-width:600px),(max-height:620px),(max-width:1024px) and (pointer:coarse) and (orientation:portrait){
+  #sortieView{width:100%;opacity:.55}
+  #shade.dispatch:not(.plan) #content:before{background:linear-gradient(#07111dbb,#07111d8c)}
+}
+@media (prefers-reduced-motion:reduce){
+  #menu .homeActions button,#menu .homeActions #fly:after{transition:none}
+}
+#shade.dispatch:not(.plan) #sortieView{mask-image:linear-gradient(to right,transparent,#000 23%)}
+#shade.dispatch:not(.plan) #preview p{font-family:Barlow,sans-serif;font-size:1em;line-height:1.4}
+#shade.dispatch:not(.plan) #preview .tourSummary{justify-content:start;margin:.25em 0 .4em}
+#shade.dispatch:not(.plan) .roster .tourProgress{position:relative;padding-right:1.5em;align-items:center}
+#shade.dispatch:not(.plan) .roster .tourProgress .tourLink{
+  position:absolute;inset:-5px -4px -7px 0;width:auto;justify-content:end;
+  padding:0 3px;color:var(--accent);font:500 1.55em/1 Barlow,sans-serif;border:0;background:none
+}
+.tourProgress:has(.tourLink:hover){text-decoration:underline;text-underline-offset:3px}
+#shade.tourBoard #panel{width:min(900px,100%);background:rgb(var(--slate)/.98);min-height:0}
+#shade.tourBoard #content{margin-top:1em}
+.tourBoard .tourCount{display:flex;justify-content:space-between;color:var(--accent);font:600 17px Cond,sans-serif;letter-spacing:.06em;text-transform:uppercase}
+.tourBoard .tourPair{display:grid;grid-template-columns:.75fr 1fr 1fr;align-items:center;gap:.55em;padding:.45em 0;border-top:1px solid var(--line)}
+.tourBoard .tourPair:first-of-type{margin-top:.55em}
+.tourPair h3,.tourPair button{font:600 clamp(16px,1.3vw,22px)/1.1 Cond,sans-serif;letter-spacing:.03em;text-transform:uppercase;margin:0}
+.tourPair h3{color:#d3dfeb}
+.tourPair button{min-height:50px;justify-content:start;gap:.65em;text-align:left;padding:.48em .65em;border-radius:0;background:rgb(var(--cool)/.56)}
+.tourPair button:hover,.tourPair button:focus-visible{border-color:var(--accent);background:rgb(var(--cool))}
+.tourPair button small{display:block;color:#bfd0de;font-size:max(14px,.8em);text-transform:none;letter-spacing:.01em;margin-top:.2em}
+.tourPair button>span:first-child{color:var(--accent)}
+@media(max-width:650px){
+  .tourBoard .tourPair{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tourBoard .tourPair h3{grid-column:1/-1}
+  .tourBoard .tourPair button{height:100%;gap:.32em;padding:.4em}
+}

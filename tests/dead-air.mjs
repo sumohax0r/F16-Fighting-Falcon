@@ -55,11 +55,59 @@ for(const tier of [0,1,2,3])test('Dead Air requires two hits and survival of the
     assert.ok(messages.includes('Intercepted · Back to Coast'));
     assert.equal(cues.filter(c=>c==='splashDrone').length,2);
     assert.equal(cues.filter(c=>c==='airBurst').length,2);
+    assert.match(s.reward,/Dodges 0 · Intercepts 2 · Missiles left 2/);
+    assert.equal(s.quickLock,false);
   }
   assert.ok(m.shots>=3&&m.loadout.missiles===6-m.shots);
   assert.ok(s.clean);
   assert.match(s.reward,/Cargo/);
   assert.match(m.transmission,/clear/);
+});
+
+test('Dead Air rewards a broken scan, not leaving range, and spends the quick lock on one truck',()=>{
+  const {f,m,s}=start(0),messages=[];
+  const step=()=>tick(f,m,.125,quiet,text=>messages.push(text),ground);
+  f.pos.z=11000;
+  step();
+  assert.ok(m.batteryState.scan);
+  f.pos.z=12700;
+  step();
+  assert.equal(s.quickLock,false);
+  f.pos.z=11000;
+  step();
+  f.heading+=.4;
+  step();
+  assert.equal(s.breaks,1);
+  assert.match(messages.at(-1),/0\.25 s/);
+  assert.match(s.status,/Quick lock/);
+  f.heading=0;f.pos.z=9700;
+  step();
+  assert.equal(m.aim,.5);
+  step();
+  assert.ok(m.ready);
+  m.action=true;
+  step();
+  assert.equal(m.shots,1);
+  assert.equal(s.quickLock,false);
+  assert.equal(m.rockets[0].track,s.sites[0]);
+});
+
+test('Dead Air grants a quick lock after a dodge and withholds it after a hit',()=>{
+  for(const dodge of [false,true]){
+    const {f,m,s}=start(0);
+    while(!m.incoming&&f.time<20)frame(f,m,false);
+    assert.ok(m.incoming);
+    while(m.incoming&&f.time<30){
+      const input=dodge?{roll:.7,pitch:.65}:{};
+      f.step(1/120,input);
+      f.step(1/120,input);
+      tick(f,m,1/60,quiet,quiet,ground);
+    }
+    assert.equal(f.damage===0,dodge);
+    assert.equal(s.quickLock,dodge);
+    assert.equal(s.evades,Number(dodge));
+    assert.equal(m.shots,0);
+  }
 });
 
 test('Dead Air punishes a straight pass without firing',()=>{

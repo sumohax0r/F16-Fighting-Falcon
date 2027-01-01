@@ -1,9 +1,9 @@
 // A public terrace and a service court on opposite sides of each tower.
 // Coordinates are local to the court. The tree rows are at x = ±41 m.
 const schemes=[
-  {rim:0xbab6a5,base:0x384c55,accent:0xe5aa54,shade:0xbd4932,green:0x617c44},
-  {rim:0xb9baba,base:0x343e48,accent:0x89bbcb,shade:0xa72e31,green:0x385442},
-  {rim:0xffe3b8,base:0x237882,accent:0xffb53a,shade:0xf35645,green:0x749642}
+  {rim:0xbab6a5,base:0x384c55,accent:0xe5aa54,shade:0xbd4932,green:0x617c44,pavers:[0x997661,0x897b6d,0x9c8267]},
+  {rim:0xb9baba,base:0x343e48,accent:0x89bbcb,shade:0xa72e31,green:0x385442,pavers:[0x68737c,0x817e78,0x737984]},
+  {rim:0xffe3b8,base:0x237882,accent:0xffb53a,shade:0xf35645,green:0x749642,pavers:[0xd99d72,0xca8e63,0xd5ad88]}
 ];
 const cream=0xfff0d2,wood=0xad7145,iron=0x333a3b;
 const cars=[0xdcdaca,0x334955,0xad392a,0x838e98,0x383839,0xecac38];
@@ -11,7 +11,7 @@ const cars=[0xdcdaca,0x334955,0xad392a,0x838e98,0x383839,0xecac38];
 // Only the paving and broad planted beds need to survive the long view.
 // Keep entire pieces of furniture on one LOD, including their contact marks.
 function court(layer,shell,P,style,key,front){
-  const {rim,base,accent,shade,green}=schemes[style];
+  const {rim,base,accent,shade,green,pavers}=schemes[style];
   const box=(x,y,z,w,h,d,c,top=c)=>layer.solid(P,x,y,z,w,h,d,c,0,top);
   function tile(x,y,z,w,d,c,target=layer){
     const a=x-w/2,b=x+w/2,u=z-d/2,v=z+d/2;
@@ -69,14 +69,27 @@ function court(layer,shell,P,style,key,front){
       panel(a,.19,.84,.36,.43,iron);
       layer.face(paint,[P(a,1.86,.8),P(a,2.17,.8),P(a,2.64,1.61),P(a,2.64,2.03)]);
     }
-    for(const s of [-1,1])panel(x,2.5+s*.11,1.63+s*1.15,18,.15,paint);
-    const n=style===0?6:22,step=18/n;
-    for(let j=0;j<n;j++){
-      const a=x-9+step*j,b=a+step-(style===1?.33:.045);
-      layer.face(style===1?wood:0x648991,[P(a,2.54,.48),P(b,2.54,.48),
-        P(b,2.76,2.78),P(a,2.76,2.78)],style===1?0:-4);
+    for(const s of [-1,1])panel(x,style===1?2.5:2.5+s*.11,1.63+s*1.15,18,.15,paint);
+    if(style===1){
+      // Three zinc gables span the bench bays. Leave the ends open
+      // behind the timber bargeboards so the braces remain visible.
+      for(const ridge of [x-6,x,x+6]){
+        for(const s of [-1,1]){
+          const eave=ridge+s*3;
+          layer.face(s<0?0x62747a:0x53636d,[P(eave,2.68,.48),P(eave,2.68,2.78),
+            P(ridge,3.55,2.78),P(ridge,3.55,.48)]);
+          for(const z of [.46,2.8])
+            layer.face(wood,[P(eave,2.68,z),P(ridge,3.55,z),P(ridge,3.38,z),P(eave,2.51,z)]);
+        }
+        tile(ridge,3.56,1.63,.21,2.36,rim);
+      }
+    }else{
+      for(let j=0;j<6;j++){
+        const a=x-9+3*j,b=a+2.955;
+        layer.face(0x648991,[P(a,2.54,.48),P(b,2.54,.48),P(b,2.76,2.78),P(a,2.76,2.78)],-4);
+      }
     }
-    panel(x,2.58,2.81,18,.064,accent);
+    panel(x,2.58,2.83,18,.064,accent);
   }
   // A narrow directory standing at the outer corner, with an enamel
   // header, a diagram and stacked destination strips below the hood.
@@ -111,12 +124,28 @@ function court(layer,shell,P,style,key,front){
       layer.face(accent,[P(0,.225,0),lift(tip),lift(right)]);
     }
   }
-  function parasol(x,c){
+  function parasol(x,c,sail){
     tile(x+.31,.23,.24,3.5,3.5,0x544e42);
     box(x,.19,0,.36,.56,.36,iron);
     box(x,.75,0,1.23,.09,1.23,base,rim);
-    tile(x,.855,0,.29,.29,iron);
     for(const s of [-1,1])seat(x,s*1.12,1.67,.45,.47);
+    if(sail){
+      // The high corners pull diagonally across the court. Scallop
+      // each edge inwards and sew a contrasting hem under the cloth.
+      const centre=P(x,2.47,0),edge=[];
+      for(const [u,v] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+        const a=x+u*1.88,b=v*1.88,y=u===v?2.71:2.23;
+        box(a,.19,b,.12,y-.19,.12,base);
+        edge.push(P(a,y,b),P(x+.81*(u-v),2.37,.81*(u+v)));
+      }
+      for(let i=0;i<8;i++){
+        const a=edge[i],b=edge[(i+1)%8];
+        layer.face(i===1||i===2||i===5||i===6?cream:c,[a,b,centre]);
+        layer.face(base,[a,b,[b[0],b[1]-.11,b[2]],[a[0],a[1]-.11,a[2]]]);
+      }
+      return;
+    }
+    tile(x,.855,0,.29,.29,iron);
     box(x,.84,0,.12,1.87,.12,iron);
     const edge=(i,y=2.29,r=2.1)=>P(x+r*Math.cos(i*Math.PI/4),y,r*Math.sin(i*Math.PI/4));
     const peak=P(x,2.71,0);
@@ -128,27 +157,32 @@ function court(layer,shell,P,style,key,front){
       layer.face(i%2?cream:c,[a,b,edge(j,j%2?2.09:2.17),edge(i,i%2?2.09:2.17)]);
     }
   }
-  function parked(x,paint){
+  function parked(x,paint,model){
     tile(x+.12,.22,.12,2.23,4.92,0x252929);
     box(x,.15,0,1.68,.29,4.2,0x1f2224);
     box(x,.44,0,1.92,.58,4.61,paint);
     // Raked windshield, a shorter rear slope and a coloured roof panel.
     const corners=(y,w,a,b)=>[P(x-w,y,a),P(x+w,y,a),P(x+w,y,b),P(x-w,y,b)];
-    const sill=corners(1.02,.88,-1.68,1.44),roof=corners(1.6,.74,-1.17,.76);
+    // A long estate roof, a short two-door coupe and a saloon share
+    // the same wheelbase and parking envelope.
+    const rear=model===0?-2.13:model===1?-1.43:-1.68;
+    const back=model===0?-1.94:model===1?-.68:-1.17;
+    const height=model===1?1.46:1.6;
+    const sill=corners(1.02,.88,rear,1.44),roof=corners(height,.74,back,.76);
     for(let i=0;i<4;i++){
       const j=(i+1)%4;
       layer.face(i%2?0x24343b:0x415564,[sill[i],sill[j],roof[j],roof[i]],-4);
     }
-    layer.face(paint,roof);
+    layer.face(model===1?iron:paint,roof);
     for(const s of [-1,1]){
       // Follow the inward rake of the glass with the centre pillar.
       const low=x+s*.89,high=x+s*.75;
-      layer.face(paint,[P(low,1.02,-.35),P(low,1.02,-.19),P(high,1.6,-.19),P(high,1.6,-.35)]);
+      layer.face(paint,[P(low,1.02,-.35),P(low,1.02,-.19),P(high,height,-.19),P(high,height,-.35)]);
       tile(x+s*.66,1.05,2.14,.45,.23,cream);
       panel(x+s*.66,.76,2.32,.47,.19,cream);
       panel(x+s*.66,.76,-2.32,.47,.19,0xa42722);
       const edge=x+s*.984;
-      for(const u of [-1.17,-.13])
+      for(const u of model===1?[-.13]:[-1.17,-.13])
         layer.face(rim,[P(edge,.91,u),P(edge,.91,u+.27),P(edge,.97,u+.27),P(edge,.97,u)]);
       for(const axle of [-1.44,1.44]){
         const a=x+s*.97;
@@ -170,18 +204,24 @@ function court(layer,shell,P,style,key,front){
     mosaic();
     for(const s of [-1,1]){
       tile(s*18,.15,0,23,8,rim,shell);
-      tile(s*18,.19,0,22,7,style===2?0xc29362:0x83796b,shell);
+      tile(s*18,.19,0,22,7,pavers[(key>>2)%3],shell);
       directory(s*28,2.65);
       for(const t of [-1,1]){
-        tile(s*18,.224,t*3.25,21.7,.16,base);
-        // Enamel diamonds alternate with the town's metal trim.
-        for(let i=0;i<9;i++){
-          const a=s*(8.4+2.4*i),z=t*3.25;
-          layer.face(i%2?accent:cream,[P(a-.34,.25,z),P(a,.25,z-.19),P(a+.34,.25,z),P(a,.25,z+.19)]);
+        tile(s*18,.224,t*3.17,21.7,.52,base);
+        // Harbour pennants, snow peaks and glazed lozenges. Use the
+        // border's spare triangles for the four-post shade canopies.
+        const count=style===2?5:7;
+        for(let i=0;i<count;i++){
+          const a=s*(18+21*((i+.5)/count-.5)),z=t*3.17;
+          const mark=(u,v)=>P(a+s*u,.25,z+t*v);
+          const c=i%2?accent:cream;
+          if(style===0)layer.face(c,[mark(-1,-.21),mark(-1,.21),mark(1,0)]);
+          else if(style===1)layer.face(c,[mark(-.94,.2),mark(0,-.21),mark(.94,.2)]);
+          else layer.face(c,[mark(-.85,0),mark(0,-.21),mark(.85,0),mark(0,.21)]);
         }
       }
       if(style===2||key%3===1){
-        for(let i=0;i<3;i++)parasol(s*(11+i*6),i===1?base:shade);
+        for(let i=0;i<3;i++)parasol(s*(11+i*6),i===1?base:shade,style===2&&i===key%3);
       }else{
         bed(s*18,-1.7,20,.19);
         for(const x of [12,18,24])seat(s*x,1.4,3.5,.72,.43,true);
@@ -193,7 +233,7 @@ function court(layer,shell,P,style,key,front){
     for(let i=-5;i<=5;i++)tile(i*3.1,.19,0,.13,5.5,rim);
     for(let i=0;i<10;i++){
       const x=(i-4.5)*3.1;
-      if((key+7*i)%11<5)parked(x,cars[(key+i)%cars.length]);
+      if((key+7*i)%11<5)parked(x,cars[(key+i)%cars.length],(key+5*i)%3);
       box(x,.15,-2.66,1.83,.17,.28,iron);
       for(const side of [-1,1])tile(x+side*.62,.341,-2.66,.29,.28,accent);
     }

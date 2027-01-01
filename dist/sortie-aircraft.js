@@ -54,10 +54,13 @@ function nacelle(b,detail,x,y,z){
     [5.49,.643,0x423f40],[4.78,.584,ink],[4.77,.37,ink],[4.87,.34,seam],
     [5.05,.284,0x756961],[5.39,.155,0x524d4c],[5.48,.01,ink]],24);
   for(let k=0;k<16;k++){
+    // Temper colour shifts from bronze at the overlap through blue-grey
+    // to the burnished trailing lip. Keep the ribs dark in silhouette.
+    const heat=k%2?[0x827465,0x544f5c,0xa4a1a0]:[0x75675e,0x484957,0x939698];
     b.surface(slate,2,2,(u,v)=>{
       const a=tau*(k+u)/16,r=.844-.151*v+.018*Math.sin(Math.PI*u);
       return [x+r*Math.cos(a),y+r*Math.sin(a),z+4.89+v*(.645+.036*Math.sin(Math.PI*u)),
-        u===0?ink:v===1?alloy:k%2?0x726c69:0x605c5e];
+        u===0?ink:heat[2*v]];
     });
   }
   for(const s of sides){
@@ -161,7 +164,20 @@ function fuselage(b,detail){
     [10,.24,1.856,1.827,1,steel],[13,.66,1.58,1.52,1,steel],[15,.91,1.36,1.28,1,gray],
     [16.8,1.075,1.126,1.07,1,steel],[16.85,1.08,1.105,1.046,1,seam],
     [16.9,1.086,1.114,1.056,1,steel],[19,1.25,.82,.8,1,slate],[20.4,1.39,.47,.5,1,slate],
-    [20.46,1.4,.446,.483,1,ink],[21,1.46,.22,.3,1,seam],[21.2,1.46,.01,.01,1,ink]],40);
+    [20.46,1.4,.446,.483,1,ink],[21,1.46,.304,.343,1,steel],[21.01,1.46,.002,.002,1,ink]],40);
+  // Roll the last fuselage station inwards to form the auxiliary exhaust.
+  // The dark back plate stays in the full airframe even at long range.
+  detail.hull(ink,0,[[20.92,1.46,.322,.367,1,slate],[21.03,1.46,.31,.348,1,alloy],
+    [21.24,1.46,.278,.313,1,0x75675e],[21.25,1.46,.252,.287,1,light],
+    [21.19,1.46,.247,.283,1,seam],[21.022,1.46,.241,.273],[21.021,1.46,0,0]],24);
+  // Recessed twin optical windows in the streamlined chin fairing.
+  detail.hull(slate,0,[[-19.18,-1.423,.165,.084],[-18.98,-1.552,.391,.238,.69,steel],
+    [-18.83,-1.584,.446,.292,.72,alloy],[-18.39,-1.61,.48,.297,.74,steel],
+    [-17.61,-1.614,.326,.193],[-17.02,-1.574,.063,.059]],16);
+  for(const s of sides)detail.hull(ink,s*.183,[[-18.88,-1.637,.176,.152,1,steel],
+    [-19.042,-1.637,.168,.147,1,alloy],[-19.064,-1.637,.151,.132],
+    [-19.055,-1.637,.127,.113,1,glass],[-19.071,-1.637,.073,.061,1,0x426578],
+    [-19.074,-1.637,0,0,1,glass]],12);
   const roof=loft(b,[[-18.36,.38,.64,.18,.8,slate],[-18,.54,.935,.39,.74,steel],
     [-16.78,.99,1.42,.81,.65,steel],[-16.46,1.04,1.464,.845,.65,gray],
     [-15.99,1.07,1.49,.86,.65,steel],[-14.2,1.21,1.42,.9,.82,gray],[-12,1.42,.66,.57,1,steel]],32);
@@ -303,7 +319,8 @@ function foil(b,s,stations,vertical=false){
     const l=stations[i-1],r=stations[i],f=(span-l[0])/(r[0]-l[0]);
     const at=j=>mix(l[j],r[j],f);
     const z=mix(at(1),at(2),t);
-    const depth=at(4)*(.046+Math.sin(Math.PI*t)**.62);
+    // Round nose, forward thickness peak and fine trailing wedge.
+    const depth=at(4)*(.034+2.969*Math.sqrt(t)+t*(-1.26+t*(-3.516+t*(2.843-1.015*t))));
     const h=at(3)+k*(depth+lift);
     return vertical?[s*h,span,z]:[s*span,h,z];
   }
@@ -448,6 +465,13 @@ function planes(b,detail){
       [5.67,15.55,19.34,2.53,.196,steel],[7.4,16.7,19.8,2.73,.15,gray],
       [8.8,17.63,20.17,2.89,.11,steel],[9.5,18.1,20.36,3,.08,slate]]);
     flightControls(detail,s,wing,tail,fin);
+    // The upper wing shoulders round into the crown at the root.
+    detail.surface(steel,6,14,(u,v,i)=>{
+      const q=.96+1.93*u;
+      const [x,y,z]=wing(q,v,1);
+      const rise=Math.sin(Math.PI*v)*(1-u)**3;
+      return [x,y+.47*rise+.012-.026*u**6,z,[slate,gray,gray,steel,steel,alloy,steel][i]];
+    });
     for(const [span,y,z] of [[6.85,-1.66,-4.5],[14.3,-2.04,.9]]){
       b.wing(s,[[y+.5,z+.7,z+4.7,span,.16],[y+1.23,z+1.17,z+5.2,span,.19],
         [y+1.36,z+1.29,z+5.28,span,.167],[y+2.22,z+2.14,z+6.02,span,.11],
@@ -455,6 +479,15 @@ function planes(b,detail){
       // Reinforced mounting rails at the pylon shoulders. Their roots
       // meet the fan casing, then taper into the aft fairing.
       for(const k of sides){
+        // Pylon saddles blend the narrow strut into the underside of
+        // the wing and cast a dark contact line at the load-bearing web.
+        detail.surface(steel,4,8,(u,v,i)=>{
+          const q=span+k*(.052+.409*u);
+          const leading=wing(q,0,-1)[2],chord=wing(q,1,-1)[2]-leading;
+          const [x,h,d]=wing(q,(z+2.56+3.28*v-leading)/chord,-1);
+          return [x,h-.326*(1-u)**3*Math.sin(Math.PI*v)+.019*u-.012,d,
+            [seam,slate,steel,gray,steel][i]];
+        });
         detail.hull(slate,s*span+k*.144,[[z+1.386,y+1.05,.042,.049],
           [z+1.802,y+1.144,.123,.118,.63,steel],[z+2.577,y+1.198,.114,.148,.71,alloy],
           [z+3.552,y+1.204,.106,.141,.72,steel],[z+4.664,y+1.172,.073,.11,.82,slate],
@@ -505,6 +538,10 @@ function planes(b,detail){
     for(let j=0;j<14;j++)b.surface(slate,2,1,(u,v)=>wing(3.2+j*1.32+.61*u,.652+.012*v,1,.015));
     b.hull(slate,s*24.47,[[9.82,-.45,.02,.02],[10.16,-.45,.14,.14,1,alloy],
       [11.6,-.45,.121,.12],[12.2,-.45,.04,.048]],12);
+    // Flush lens and retaining rings below the animated wingtip light.
+    detail.hull(slate,s*24.485,[[10.58,-.45,.111,.117],[10.79,-.45,.157,.148,1,alloy],
+      [10.82,-.45,.161,.15,1,ink],[11,-.45,.18,.154,1,s<0?0x712c24:0x165946],
+      [11.18,-.45,.15,.136,1,ink],[11.21,-.45,.144,.133,1,alloy],[11.48,-.45,.107,.112]],12);
   }
 }
 

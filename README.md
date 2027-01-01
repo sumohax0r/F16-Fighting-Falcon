@@ -1,6 +1,6 @@
 # F-16 Fighting Falcon
 
-[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.8](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
+[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.9](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
 
 F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and WebGL 2. Protect an airlift, thread a glacial gorge, strike a moving ship at night or dogfight with up to 10 players. Dynamic weather, customizable loadouts, and a detailed cockpit bring the jet to life on desktop and mobile.
 
@@ -58,7 +58,9 @@ Free Flight fighters and multiplayer interceptors need fuel and missiles too. Th
 
 ### Flight controls and warnings
 
-Fly with a keyboard, mouse, gamepad, or touch controls. On supported phones, switch from the virtual stick to tilt steering. On a standard gamepad, press **D-pad left** to change weapons and hold **LB + RB** together to eject. On touchscreens, hold **Eject**. Release early to cancel.
+Fly with a keyboard, mouse, gamepad, or touch controls. On a standard gamepad, press **D-pad left** to change weapons and hold **LB + RB** together to eject.
+
+On a phone, turn the screen sideways and steer with the left stick. For motion steering, tap **Phone tilt**, allow motion access if prompted, then tap **Center** in your preferred flying position. Slide the right throttle up or down to set power and hold **A/B** for afterburner. Tap the weapon in the bottom bar to cycle stores. Hold **Fire** to follow a shot. To eject, open the flight menu at the top right and hold **Eject** for 1.25 seconds. Release early to cancel.
 
 In **Settings → Controls → Keyboard**, you can reassign gear, camera, weapon selection, HUD, reload, tank release and refueling route. **Reset keys** restores the defaults. The keyboard instructions below use the default layout.
 

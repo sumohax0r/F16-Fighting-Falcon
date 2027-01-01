@@ -13,7 +13,7 @@ const spec={
   brief:'Draw the patrol off Kite and bring both jets home.',
   story:'A voice ordered the deck crew off the carrier. The lights are out and Kite is down to her last few minutes of holding fuel.',
   order:'Kite · Contact west. Take him away from me, Falcon.',
-  detail:'Center a patrol inside 2 NM and fire on green, or pass within 1 NM and draw it 3 NM away from what it’s attacking. Cover Kite on final. Approach from the south at 145–165 kt with gear down. Miss a wire? Add power and circle. If the lane closes, stay airborne within 4 NM of Kite until she touches down at North Coast.',
+  detail:'Fire on green inside 2 NM or pass within 1 NM and draw the patrol 3 NM clear for 7 seconds. For a faster return, fly within 1.5 NM of Kite for 3 seconds, tap Lead and stay close. Approach from the south at 145–165 kt with gear down. Miss a wire? Add power and circle. If the lane closes, stay airborne within 4 NM of Kite until she touches down at North Coast.',
   outcome:'Kite plays the order to evacuate. The voice is hers, lifted from this morning’s briefing.',
   facts:[['Wingmate','Kite'],['Approach','360°'],['Speed','145–165 kt']],
   lesson:'Hold the contact ahead. Press Space or tap Fire on green, or fly past to draw pursuit.',
@@ -35,7 +35,8 @@ function patrol(m,s){
 }
 function prepare(m,s){
   Object.assign(s,{kite:actor(s,'fighter','Kite',m.path[1]),orbit:0,cleared:0,total:1+m.difficulty,
-    fuel:5*orbitPeriod+1,bolters:0,divert:false,trapped:false,landed:false});
+    fuel:5*orbitPeriod+1,bolters:0,divert:false,trapped:false,landed:false,
+    formation:0,leading:false,saved:0,decoys:0});
   patrol(m,s);
 }
 function flyTo(j,p,speed,dt){
@@ -57,12 +58,13 @@ function intercept(f,m,dt,play,toast,ground,s){
   if(s.chase){
     flyTo(j,f.pos,Math.min(speed+40,Math.max(0,(near-490)*.45)),dt);
     const away=distance(f.pos,guard);
-    s.pull=away>=3*NM&&away>distance(j.pos,guard)?s.pull+dt:0;
-    m.text='Draw patrol clear · '+nm(away)+' / 3 NM';
+    s.pull=!f.grounded&&!f.settling&&away>=3*NM&&away>distance(j.pos,guard)?s.pull+dt:0;
+    m.text=f.grounded||f.settling?'Get airborne to draw pursuit':away>=3*NM?'Pass the patrol · Fly away from '+(s.cleared?'deck':'Kite'):
+      'Draw patrol clear · '+nm(away)+' / 3 NM';
     if(s.pull>0)m.text='Keep pulling away · '+Math.ceil(7-s.pull)+' s';
   }else{
     flyTo(j,guard,speed,dt);
-    m.text='Intercept · '+nm(near)+' · Fire or pass within 1 NM';
+    m.text=m.loadout?.missiles?'Intercept · '+nm(near)+' · Fire or pass within 1 NM':'Out of missiles · Pass within 1 NM';
   }
   s.label='Patrol '+(s.cleared+1)+'/'+s.total;
   s.status='Kite fuel '+clock(s.fuel);
@@ -89,6 +91,10 @@ function intercept(f,m,dt,play,toast,ground,s){
     return;
   }
   s.divert=breach&&!hit;
+  if(!hit&&!s.divert){
+    s.decoys++;
+    toast('Patrol drawn clear · Decoy passes '+s.decoys+'/'+s.total,2.5);
+  }
   if(hit||s.divert)burst(m,f,hit?j.pos:guard);
   j.hidden=true;s.foe=null;s.cleared++;play('gate');
   m.ready=false;m.button='';m.aim=0;
@@ -106,7 +112,30 @@ function intercept(f,m,dt,play,toast,ground,s){
     'Kite · I need your eyes in this rain. Come within four miles.',6);
 }
 
-function escort(f,m,s,d,dt){
+// Close cover speeds up the actual flight, never the fuel or rejoin clocks.
+// Breaking formation pauses the benefit. The last stretch stays at landing speed.
+function lead(f,m,s,dt,play){
+  const close=!f.grounded&&!f.settling&&f.pos.distanceTo(s.kite.pos)<=1.5*NM;
+  if(!s.leading){
+    s.formation=close?s.formation+dt:0;
+    if(s.formation>=3-1e-8)s.formation=3;
+    m.button='Lead';m.aim=s.formation/3;
+    m.ready=m.aim>=1;
+    if(m.ready&&m.action){
+      s.leading=true;
+      m.ready=false;m.button='';m.aim=0;
+      play('select');
+    }
+  }
+  return close&&s.leading;
+}
+function leadCue(m,s,fast){
+  if(fast)return 'Lead · '+Math.floor(s.saved)+' s saved';
+  if(s.leading)return 'Resume lead at 1.5 NM';
+  if(m.ready)return 'Tap Lead for speed';
+  return s.formation?'Lead in '+Math.ceil(3-s.formation)+' s':'Lead within 1.5 NM';
+}
+function escort(f,m,s,d,dt,fast){
   const range=f.pos.distanceTo(s.kite.pos);
   const close=!f.grounded&&!f.settling&&range<=4*NM;
   // Brief excursions are recoverable. Dipping back across the boundary
@@ -114,8 +143,8 @@ function escort(f,m,s,d,dt){
   s.rejoin=clamp(s.rejoin+(close?dt*.5:-dt),0,rejoinTime);
   s.label=close?'Kite':'Rejoin Kite';
   if(close){
-    s.status='Kite '+(d>8000?'346 kt':'163 kt')+' · Stay within 4 NM';
-    m.text='Cover Kite · '+nm(d)+' to touchdown';
+    s.status='Kite '+(d>8000?fast?'433 kt':'346 kt':'163 kt')+' · Stay within 4 NM';
+    m.text=(d>8000?leadCue(m,s,fast):'Cover Kite')+' · '+nm(d)+' to touchdown';
   }else{
     const left=Math.min(s.rejoin,d/84);
     s.status='Rejoin Kite · '+clock(left);
@@ -131,30 +160,44 @@ function cover(f,m,dt,play,s){
     s.fuel-=dt;
     if(s.fuel<=0){f.failure='Kite ran out of holding fuel. Clear the patrol and close to 4 NM sooner.';return}
     // The west tangent of the holding circle leads straight onto final.
-    s.orbit+=dt*tau/orbitPeriod;
-    const parked=s.divert&&(f.grounded||f.settling);
-    const range=s.divert?f.pos.distanceTo(k.pos):distance(f.pos,k.pos);
+    const fast=!s.foe&&lead(f,m,s,dt,play);
+    const pace=fast?1.5:1;
+    const remaining=(tau-s.orbit)*orbitPeriod/tau;
+    s.orbit+=dt*pace*tau/orbitPeriod;
+    if(fast)s.saved+=.5*Math.min(dt,remaining/pace);
+    const parked=f.grounded||f.settling;
+    const range=f.pos.distanceTo(k.pos);
     if(s.orbit>=tau){
       s.orbit-=tau;
       if(!s.foe&&!parked&&range<4*NM){
         s.inbound=true;s.orbit=0;
-      }
+      }else s.saved=0;
     }
     k.pos.set(carrier.x+orbitRadius*(1-Math.cos(s.orbit)),330,39900-orbitRadius*Math.sin(s.orbit));
-    k.hdg=s.orbit;k.bank=-.84;
+    k.hdg=s.orbit;k.bank=fast?-1.19:-.84;
     if(s.foe)return;
-    s.label='Cover Kite';s.status='Hold fuel '+clock(s.fuel);
-    if(parked)m.text='Get airborne to cover Kite';
-    else if(range>=4*NM)m.text='Close to 4 NM · '+nm(range);
-    else m.text='Stay within 4 NM · '+(s.divert?'Depart in ':'Final in ')+Math.ceil((tau-s.orbit)*orbitPeriod/tau)+' s';
-    m.ratio=.56;
-    if(!s.inbound)return;
+    s.label='Cover Kite';m.ratio=.56;
+    if(!s.inbound){
+      s.status='Hold fuel '+clock(s.fuel);
+      if(parked)m.text='Get airborne to cover Kite';
+      else if(range>=4*NM)m.text='Close to 4 NM · '+nm(range);
+      else m.text=leadCue(m,s,fast)+' · '+(s.divert?'Depart in ':'Final in ')+Math.ceil((tau-s.orbit)*orbitPeriod/tau/pace)+' s';
+      return;
+    }
+    s.status=s.divert?'North Coast':'Kite on final';
+    m.text=leadCue(m,s,fast)+' · Stay within 4 NM';
     transmit(m,f,s.divert?'Kite · Stay within four miles until I touch down.':'Kite · I see flashlights on the stern. Going in.',5);
+    return;
   }
   const end=m.path[3],d=distance(k.pos,end);
+  const approach=s.divert?8000:3100;
+  const fast=d>approach&&lead(f,m,s,dt,play);
   k.bank=0;k.gear=d<6000?1:0;
   if(s.roll==null){
-    flyTo(k,s.divert&&k.pos.z>m.path[2].z?m.path[2]:end,d>8000?178:84,dt);
+    const speed=d>8000?178:84;
+    const extra=fast?Math.min(dt*(s.divert?.25:.5),(d-approach)/speed):0;
+    s.saved+=extra;
+    flyTo(k,s.divert&&k.pos.z>m.path[2].z?m.path[2]:end,speed,dt+extra);
     if(distance(k.pos,end)<=1)s.roll=0;
   }else{
     // Run out 84 m of cable on the ship. The runway gives Kite room
@@ -170,9 +213,9 @@ function cover(f,m,dt,play,s){
       'Kite · Caught the wire! Deck is yours. Gear down and come in from the south.',6);
     return;
   }
-  if(s.divert)escort(f,m,s,distance(k.pos,end),dt);
+  if(s.divert)escort(f,m,s,distance(k.pos,end),dt,fast);
   else{
-    s.label='Kite on final';s.status='Deck clear';
+    s.label='Kite on final';s.status=d>approach?leadCue(m,s,fast):'Wait for deck clearance';
     m.text='Cover Kite · '+nm(d)+' to touchdown';
   }
   m.ratio=.58+.14*(1-clamp(d/(s.divert?39000:5800)));
@@ -200,9 +243,10 @@ function recover(f,m,dt,play,toast,s){
   if(earlyTow||stopped&&serviceRecovery(f,m,dt,play,toast)){
     m.done=true;m.ratio=1;s.flags.carrier=!s.divert;s.clean=!s.divert&&!s.bolters;
     m.text=earlyTow?'Both jets home · Early tow':'Both jets home · Service complete';
-    s.reward=earlyTow?'Crew commendation earned. Both jets are back aboard.':
-      s.divert?'Crew commendation earned. Both jets have fresh tanks at North Coast.':
-      'Crew commendation earned. Both jets are back aboard and refueled.';
+    s.reward=earlyTow?'Both jets are back aboard. Early tow.':
+      s.divert?'Both jets have fresh tanks at North Coast.':'Both jets are back aboard and refueled.';
+    if(s.decoys===s.total&&!m.shots)s.reward+=' Every patrol drawn clear without firing.';
+    s.reward+=s.saved>=1?' Close cover saved '+Math.floor(s.saved)+' s.':' Fly within 1.5 NM and tap Lead to save time.';
     play('gate');return;
   }
   if(m.parking?.active){

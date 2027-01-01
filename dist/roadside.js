@@ -72,6 +72,19 @@ const roofs=[
   [0xa85836,0x9b5139,0xc77752,0x7d523a,0x9b8e7a]
 ];
 
+// Use the plot itself as a stable source of variation. Exposed coastal
+// roofs bleach faster than sheltered walls. Keep the placement RNG intact.
+function weather(paint,roof,x,z,h){
+  const hash=(Math.imul(Math.round(x*4),73856093)^Math.imul(Math.round(z*4),19349663))>>>0;
+  const salt=max(0,1-h/65);
+  const fade=(c,t)=>{
+    const r=c>>>16,g=(c>>>8)&255,b=c&255;
+    return (Math.round(r+(198-r)*t)<<16)|(Math.round(g+(190-g)*t)<<8)|Math.round(b+(172-b)*t);
+  };
+  return [fade(paint,(hash&255)*(.09+.07*salt)/255),
+    fade(roof,((hash>>>8)&255)*(.14+.12*salt)/255)];
+}
+
 function station(line,s){
   let i=0,j=line.length-1;
   while(j-i>1){
@@ -176,14 +189,15 @@ export function gradeAccess(heights,n,step,x0,z0){
   clearAccess();
   const cuts=new Map(),radius=62;
   function sample([x,z]){
-    const u=x/step+x0,v=z/step+z0,a=u-floor(u),b=v-floor(v);
-    const k=floor(u)+floor(v)*n;
+    const u=x/step+x0,v=z/step+z0,i=floor(u),j=floor(v),a=u-i,b=v-j;
+    const k=i+j*n;
     return (heights[k]*(1-a)+heights[k+1]*a)*(1-b)+(heights[k+n]*(1-a)+heights[k+n+1]*a)*b;
   }
   for(const {curves} of layout())for(const {points,gates} of curves){
-    const y=points.map(sample),last=y.length-1;
+    let y=points.map(sample),prev=y.slice();
+    const last=y.length-1;
     for(let iter=0;iter<11;iter++){
-      const prev=y.slice();
+      const swap=y;y=prev;prev=swap;
       for(let i=1;i<last;i++)y[i]=(prev[i-1]+2*prev[i]+prev[i+1])*.25;
     }
     const lo=y.slice(),hi=y.slice();
@@ -264,7 +278,8 @@ export function buildHamlets(ground,zone,dwelling,poles,turns=[]){
         // The road end of the drive must clear the kerb of a crossing lane.
         const [u,,v]=P(0,0,8-front);
         if(plan.obstructed(u,v)||nearRoute(u,v,1))continue;
-        const storeys=shop?2:1+Number(rand()<.46),paint=pick(walls[style]),roof=pick(roofs[style]);
+        const storeys=shop?2:1+Number(rand()<.46);
+        const [paint,roof]=weather(pick(walls[style]),pick(roofs[style]),x,z,h);
         const start=surface.cursor;
         dwelling({P,x,z,dx,dz,sign,road:4.63,front,w,d,y,base:low-y-1.25,
           storeys,shop,paint,roof},layers,ground,rand,pick,poles,plan);

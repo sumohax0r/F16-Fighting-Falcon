@@ -56,41 +56,44 @@ function stationing({path,spans}){
   return {line,bridges};
 }
 
-// A sparse tile list keeps forest work off all but the actual road corridor.
-const bins=new Map(),cell=x=>floor(x/192);
+// Forest placement checks mostly empty terrain. Use one sparse grid for
+// both surveys and keep the entire 102 km map at positive array indices.
+const bins=[],cell=x=>floor(x/192)+384;
+function tile(u,v){
+  const row=bins[u]??=[];
+  return row[v]??={road:[],homes:[]};
+}
 for(const road of routes){
   Object.assign(road,stationing(road));
   for(const p of road.line){
     for(let u=cell(p.x-72);u<=cell(p.x+72);u++)for(let v=cell(p.z-72);v<=cell(p.z+72);v++){
-      const id=u*2048+v;
-      if(!bins.has(id))bins.set(id,[]);
-      bins.get(id).push(p);
+      tile(u,v).road.push(p.x,p.z);
     }
   }
 }
 // Unlike the highway, the small side roads and their frontages are laid
 // out only once the detailed terrain is available. Keep the same exclusion
 // query for rocks, trees and blast debris beyond the central street atlas.
-const parcels=new Map();
+const parcels=[];
 export const accessRoads=[];
 export function clearAccess(){
-  parcels.clear();accessRoads.length=0;
+  for(const homes of parcels)homes.length=0;
+  parcels.length=0;accessRoads.length=0;
 }
 export function reserveAccess(x,z,radius){
   const reach=radius+56;
-  const circle={x,z,radius};
   for(let i=cell(x-reach);i<=cell(x+reach);i++)for(let j=cell(z-reach);j<=cell(z+reach);j++){
-    const key=i*2048+j;
-    if(!parcels.has(key))parcels.set(key,[]);
-    parcels.get(key).push(circle);
+    const {homes}=tile(i,j);
+    if(!homes.length)parcels.push(homes);
+    homes.push(x,z,radius);
   }
 }
 export function nearRoute(x,z,pad=0){
-  const key=cell(x)*2048+cell(z),points=bins.get(key);
-  const r=16+pad;
-  if(points)for(const p of points)if((p.x-x)**2+(p.z-z)**2<=r*r+36)return true;
-  const homes=parcels.get(key);
-  if(homes)for(const p of homes)if((p.x-x)**2+(p.z-z)**2<=(p.radius+pad)**2)return true;
+  const bin=bins[cell(x)]?.[cell(z)];
+  if(!bin)return false;
+  const {road,homes}=bin,limit=(16+pad)**2+36;
+  for(let i=0;i<road.length;i+=2)if((road[i]-x)**2+(road[i+1]-z)**2<=limit)return true;
+  for(let i=0;i<homes.length;i+=3)if((homes[i]-x)**2+(homes[i+1]-z)**2<=(homes[i+2]+pad)**2)return true;
   return false;
 }
 

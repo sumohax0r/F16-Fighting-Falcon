@@ -16,14 +16,22 @@ function turned(b,rows,n=16){
 
 // Facing outboard, across the axis of the main tube.
 function pin(b,s,y,z,r,x0,x1,c){
-  b.surface(c,12,1,(u,v)=>[s*mix(x0,x1,v),y+r*Math.cos(tau*u),z+r*Math.sin(tau*u)]);
-  b.surface(c,12,1,(u,v)=>[s*x1,y+r*v*Math.cos(tau*u),z+r*v*Math.sin(tau*u)]);
+  // Hex heads on the small bolts. Larger pin faces have a turned bevel.
+  const n=r<.04?6:12;
+  b.surface(c,n,2,(u,v,i,j)=>{
+    const radius=j===2?r*.81:r;
+    return [s*(j===0?x0:j===1?x1-(x1-x0)*.15:x1),
+      y+radius*Math.cos(tau*u),z+radius*Math.sin(tau*u),j===1&&r>=.04?edge:c];
+  });
+  // Each quad spans a pair of fan triangles.
+  const face=a=>[s*x1,y+.81*r*Math.cos(a),z+.81*r*Math.sin(a)];
+  for(let i=0;i<n;i+=2)b.panel(c,[s*x1,y,z],face(tau*i/n),face(tau*(i+1)/n),face(tau*(i+2)/n));
 }
 
 // Chamfered collar with a dark seal on the inboard shoulder.
 function collar(b,z,r,width,color){
   turned(b,[[z,r,seam],[z+width*.16,r+.014,slate],[z+width*.29,r+.017,color],
-    [z+width*.76,r+.017,color],[z+width*.93,r+.012,edge],[z+width,r,seam]],32);
+    [z+width*.76,r+.017,color],[z+width*.93,r+.012,edge],[z+width,r,seam]],24);
 }
 
 function saddle(detail){
@@ -125,26 +133,30 @@ function saddle(detail){
 // A V pair of ruddervators. Paint, hinge slots and trim tabs use the
 // same chord grid as the wing surfaces so they cannot flicker apart.
 function vane(b,s,detail){
-  const chord=[0,.034,.085,.156,.18,.42,.63,.709,.729,.81,.952,1];
+  const chord=detail?[0,.016,.034,.085,.156,.18,.42,.63,.696,.709,.729,.742,.81,.952,1]
+    :[0,.034,.085,.156,.18,.42,.63,.709,.729,.81,.952,1];
   const span=[.166,.274,.53,1.16,1.82,1.99,2.08,2.25,2.31,2.49,2.52];
   function point(q,t,k){
     const f=q/2.52;
-    const h=(.013+.135*Math.sin(Math.PI*t)**.68)*(1-.62*f)*k;
+    const recess=detail&&t>=.709&&t<=.729?.029:0;
+    const h=(.013+.135*Math.sin(Math.PI*t)**.68-recess)*(1-.62*f)*k;
     return [s*(q-.536*h),.69*q+.8*h,mix(7.76+1.984*f,11.22+.509*f,t)];
   }
   for(let j=0;j<span.length-1;j++){
     const a=span[j],z=span[j+1];
-    for(let i=0;i<chord.length-1;i++){
-      const u=chord[i],v=chord[i+1];
-      const color=j===0||j===9||i===7||i===3?seam:
-        j===8?amber:j===6?white:j===7?seal:i===0?edge:i>7?slate:paint;
-      for(const k of sides){
-        b.panel(color,point(a,u,k),point(z,u,k),point(z,v,k),point(a,v,k));
-      }
-      if(j===0||j===9){
-        const q=j===0?a:z;
-        b.panel(slate,point(q,u,1),point(q,v,1),point(q,v,-1),point(q,u,-1));
-      }
+    const stripe=j===0||j===9?seam:j===8?amber:j===6?white:j===7?seal:null;
+    // Share normals around the rolled nose. Split spans at the painted
+    // bands so the colour breaks stay sharp on both sides of the vane.
+    for(const k of sides){
+      b.surface(paint,chord.length-1,1,(u,v,i)=>{
+        const t=chord[i],joint=t===.709||t===.729;
+        const color=joint?seal:stripe??(t<=.034?edge:t===.156?slate:t>.729?slate:paint);
+        return [...point(v?z:a,t,k),color];
+      });
+    }
+    if(j===0||j===9){
+      const q=j===0?a:z;
+      b.surface(slate,chord.length-1,1,(u,v,i)=>point(q,chord[i],2*v-1));
     }
     for(const t of [0,1])b.panel(seam,point(a,t,1),point(z,t,1),point(z,t,-1),point(a,t,-1));
   }
@@ -163,14 +175,14 @@ function vane(b,s,detail){
   }
   for(const k of sides){
     for(const q of [.396,1.21]){
-      b.surface(slate,6,6,(u,v,i,j)=>{
-        const frame=!i||i===6||!j||j===6;
+      b.surface(slate,4,4,(u,v,i,j)=>{
+        const frame=!i||i===4||!j||j===4;
         return [...lifted(q+.562*u,.236+.33*v,k,frame?.005:.017),frame?seam:j===1?edge:paint];
       });
       for(const d of [.058,.491]){
         for(const t of [.261,.39,.537]){
-          b.surface(edge,6,2,(u,v,i,j)=>{
-            const r=.022*(1-v);
+          b.surface(edge,6,1,(u,v,i,j)=>{
+            const r=.022-.019*v;
             return [...lifted(q+d+r*Math.cos(tau*u),t+r*.32*Math.sin(tau*u),k,.019+.007*v),j?alloy:slate];
           });
         }
@@ -182,11 +194,40 @@ function vane(b,s,detail){
         return [...lifted(q+.089*u,.64+.168*v,k,h+.007),!i||i===6?seam:j===3?alloy:slate];
       });
     }
-    b.surface(slate,12,3,(u,v,i,j)=>[...lifted(.72+.76*u,.876+.096*v,k,.009),
-      !j||j===3||!i||i===12?seam:edge]);
+    // Set the trim tab proud of its rebate with two rolled hinge straps.
+    b.surface(slate,4,4,(u,v,i,j)=>{
+      const rim=!j||j===4||!i||i===4;
+      return [...lifted(.72+.76*[0,.034,.5,.966,1][i],.868+.118*[0,.09,.48,.91,1][j],k,
+        rim?.004:.012),rim?seal:j===1?alloy:edge];
+    });
+    for(const q of [.81,1.32]){
+      b.surface(slate,1,4,(u,v,i,j)=>[...lifted(q+.061*u,.837+.084*v,k,
+        [.004,.014,.032,.021,.014][j]),j===2?alloy:slate]);
+    }
     for(let i=0;i<3;i++){
       b.surface(white,4,1,(u,v)=>lifted(.46+i*.23+.134*u+.033*v,.586+.04*v,k,.009));
     }
+  }
+}
+
+// Two exposed hydraulic runs bend into the sleeve at each end. Keep their
+// stand-off constant over the taper, including at the wide pivot end.
+function hydraulics(b,s,detail){
+  const stations=[[.56,.301,-.04],[.745,.301,.028],[1.55,.303,.028],
+    [5.23,.269,.028],[7.48,.264,.028],[7.74,.284,-.04]];
+  for(const [a,r,c] of [[.743,.029,seam],[1.008,.023,edge]]){
+    b.hull(c,0,stations.map(([z,radius,lift])=>{
+      const d=radius+lift;
+      return [z,-d*Math.cos(a),r,r,1,lift<0?slate:c,s*d*Math.sin(a)];
+    }),detail?8:6);
+  }
+  // A single stamped bridge spans the pressure and return pipes.
+  for(const [z,r] of [[.78,.301],[1.66,.3],[3.73,.282],[5.061,.27],[6.44,.267],[7.4,.264]]){
+    const bend=[[.51,0],[.626,.067],[.744,.074],[.874,.065],[1.008,.069],[1.117,.058],[1.24,0]];
+    b.surface(slate,bend.length-1,detail?3:1,(u,v,i,j)=>{
+      const [a,h]=bend[i],lip=detail&&(j===0||j===3),d=r+h+(lip?0:.006);
+      return [s*d*Math.sin(a),-d*Math.cos(a),z+.086*v,lip?slate:i===2||i===4?alloy:edge];
+    });
   }
 }
 
@@ -201,11 +242,7 @@ function sleeve(detail){
     [11.76,.199,seal],[11.783,.153,seam],[11.78,.131,alloy],[11.71,.121,seal]],detail?40:20);
   for(const s of sides){
     pin(b,s,0,0,.233,.197,.496,slate);
-    // External hydraulic lines, line clamps and the fin-root fairing.
-    for(const [x,y] of [[.16,-.212],[.203,-.162]]){
-      b.tube(seam,s*x,y,.68,7.61,.031,.029,8);
-      for(const z of [1,2.39,3.81,5.14,6.47,7.56])b.tube(edge,s*x,y,z,.076,.04,.04,8);
-    }
+    hydraulics(b,s,detail);
     b.hull(slate,s*.214,[[7.48,.107,.034,.043],[7.99,.138,.155,.182,1,edge],
       [10.76,.131,.12,.149],[11.14,.127,.072,.095],[11.37,.119,.02,.03]],12);
     vane(b,s,detail);
@@ -247,21 +284,26 @@ function piston(detail){
   const b=metalwork();
   // This is one rigid part sliding *inside* the sleeve. The travel
   // bands appear and disappear at the seal without changing width.
-  const n=detail?36:18;
-  b.tube(alloy,0,0,-11.94,11.78,.119,.119,n);
-  for(const [z,length,color] of [
-    [-9.17,.519,red],[-8.65,.08,white],[-8.563,.28,red],
-    [-6.47,.327,amber],[-6.14,.123,seal],[-6.014,.209,amber],
-    [-4.43,.143,seal],[-4.282,.321,white],[-3.956,.143,seal],
-    [-2.67,.293,amber],[-2.372,.189,seal],[-2.175,.293,amber],
-    [-1.05,.127,seal],[-.918,.179,white],[-.734,.218,red],[-.512,.066,seal]
-  ])b.tube(color,0,0,z,length,.121,.121,n);
+  // Butt the paint against the chrome on one common radius. At grazing
+  // angles a separate cylinder under the bands would flicker through.
+  const n=detail?30:14;
+  const bands=[
+    [-11.94,alloy],[-9.17,red],[-8.65,white],[-8.563,red],[-8.283,alloy],
+    [-6.47,amber],[-6.14,seal],[-6.014,amber],[-5.805,alloy],
+    [-4.43,seal],[-4.282,white],[-3.956,seal],[-3.813,alloy],
+    [-2.67,amber],[-2.372,seal],[-2.175,amber],[-1.882,alloy],
+    [-1.05,seal],[-.918,white],[-.734,red],[-.512,seal],[-.446,alloy],[-.16]
+  ];
+  for(let j=0;j<bands.length-1;j++){
+    const [z,c]=bands[j];
+    b.tube(c,0,0,z,bands[j+1][0]-z,.119,.119,n);
+  }
   if(detail){
     // Etched extension scale. Every fifth line wraps farther round the
     // sliding tube, always inside its seal, with gaps at the travel bands.
     for(const s of sides)for(const [start,count] of [[-8.14,15],[-5.71,12],[-3.72,10],[-1.78,7]]){
-      for(let i=0;i<count;i++)b.surface(slate,4,1,(u,v)=>{
-        const a=.334+u*(i%5?.47:.981);
+      for(let i=0;i<count;i++)b.surface(slate,i%5?2:5,1,(u,v,k)=>{
+        const a=tau*(2+k)/n;
         return [s*.12*Math.sin(a),-.12*Math.cos(a),start+i*.1+.021*v];
       });
     }
@@ -294,7 +336,12 @@ function nozzle(detail){
     [.403,.131,alloy],[.466,.131,alloy],[.48,.108,seal],[.546,.108,seal],
     [.563,.115,alloy],[.609,.116,slate],[.664,.088,edge],[coupling,.077,seal],
     [coupling,.061,seal],[.591,.057,seal]],detail?40:20);
-  b.disk(seal,0,0,.59,.061);
+  if(detail){
+    // Recessed poppet, annular seat and rubber lip inside the contact face.
+    turned(b,[[.59,.06,seal],[.607,.049,seal],[.613,.046,edge],[.613,.04,slate],
+      [.606,.038,seal],[.607,.03,seal],[.629,.023,slate],[.635,.017,alloy]],20);
+    b.disk(slate,0,0,.635,.017,20);
+  }else b.disk(seal,0,0,.59,.061);
   for(const s of sides){
     pin(b,s,0,0,.102,.109,.187,slate);
     pin(b,s,0,0,.068,.178,.195,alloy);

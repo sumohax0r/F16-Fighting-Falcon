@@ -18,13 +18,16 @@ export function createMountainPort(parent,uniforms,common,ground,batch,register,
     P(x+w/2,deck+.044,z+d/2),P(x-w/2,deck+.044,z+d/2)]);
   // The last two 25 m cells follow the stepped survey. Continue the road
   // shoulder and edge paint to the open turning area on the quay.
+  let start=ground(portX+50,portZ)+.2;
   for(const x of [50,75]){
-    const road=(u,v,h=0)=>P(u,ground(portX+u,portZ)+.2+h,v);
+    const end=ground(portX+x+25,portZ)+.2;
+    const road=(u,v,h=0)=>P(u,(u===x?start:end)+h,v);
     const strip=(a,b,c,h)=>main.face(c,[road(x,a,h),road(x+25,a,h),road(x+25,b,h),road(x,b,h)]);
     strip(-12,12,slab,0);
     strip(-9,9,0x565a5b,.024);
     for(const s of sides)strip(s*8.5,s*8.69,ivory,.061);
     strip(-.11,.11,ochre,.061);
+    start=end;
   }
   box(0,-5,-3.5,100,5+deck,93,slab,13,0x888885,0,-2);
   lot(0,-3.5,100,93,deck);
@@ -46,8 +49,15 @@ export function createMountainPort(parent,uniforms,common,ground,batch,register,
     for(const s of sides){
       const u=x+s*w/2;
       main.face(color,[P(u,y,z-12),P(u,y,z+12),P(u,y+3,z)]);
+      // Keep the standing seams and weathering in metres on both pitches.
       main.face(0x434e54,[P(a-.55,y-.15,z+12.6*s),P(b+.55,y-.15,z+12.6*s),
-        P(b+.55,y+3,z),P(a-.55,y+3,z)],3,w/3);
+        P(b+.55,y+3,z),P(a-.55,y+3,z)],3,(w+1.1)/3,0,Math.hypot(12.6,3.15)/2);
+      // Flush roof lights above the loading bays. The shared glazing
+      // material supplies a dark gasket and a view-dependent reflection.
+      for(const i of [-1,0,1]){
+        const pane=(u,v)=>P(x+11*i+u,y+3.055-v*.25,z+s*v);
+        near.face(glass,[pane(-3,7.8),pane(3,7.8),pane(3,5.6),pane(-3,5.6)],8);
+      }
       box(x,y-.41,z+s*12.56,w+1.1,.26,.26,ivory);
       detail(u,y-2,z,.12,1.23,21,glass,8);
       for(let i=-9;i<=9;i+=3)detail(u,y-2,z+i,.18,1.3,.13,ivory);
@@ -137,7 +147,11 @@ export function createMountainPort(parent,uniforms,common,ground,batch,register,
     const done=track(lot(x,z,2.5,12,count*2.6+deck),deck,'shop',layers);
     for(let k=0;k<count;k++){
       const y=deck+k*2.6;
-      box(x,y,z,2.5,2.6,12,cargo[(i*2+j+k)%5],13);
+      const enamel=cargo[(i*2+j+k)%5];
+      // Only the exposed lid needs seams and the rain film.
+      box(x,y,z,2.5,2.6,12,enamel,13,enamel,0,13,k+1<count?16:0);
+      near.face(ivory,[P(x-.97,y+1.78,z+6.02),P(x-.69,y+1.78,z+6.02),
+        P(x-.69,y+2.21,z+6.02),P(x-.97,y+2.21,z+6.02)]);
       for(const s of sides)detail(x+s*.64,y+.14,z+6,.085,2.3,.09,steel);
     }
     done();
@@ -224,7 +238,13 @@ export function createMountainPort(parent,uniforms,common,ground,batch,register,
       }
       box(s*7.2,deck,86,1.9,4.45,49,ivory);
       box(s*7.25,deck+.76,86,2,1.64,48,navy);
-      for(let z=66;z<=108;z+=4)detail(s*8.27,deck+.88,z,.12,1.29,2.74,glass,8);
+      // These are flush panes set in the continuous navy belt. Avoid
+      // building five faces and an extra sill for each strip of glass.
+      for(let z=66;z<=108;z+=4){
+        const x=s*8.33;
+        near.face(glass,[P(x,deck+.88,z-1.37),P(x,deck+.88,z+1.37),
+          P(x,deck+2.17,z+1.37),P(x,deck+2.17,z-1.37)],8);
+      }
       for(const z of [77,97]){
         box(s*7.64,11.3,z,1.77,1.31,6.5,0xe86c28);
         detail(s*7.64,12.61,z,1.36,.42,5.6,ivory);
@@ -244,6 +264,21 @@ export function createMountainPort(parent,uniforms,common,ground,batch,register,
     box(0,8.06,89,14,3,48,ivory);
     box(0,8.8,89,14.2,1.66,48.2,glass,8);
     box(0,11.06,88,17,.32,54,ivory,0,steel);
+    // Two banks of roof vents and a clear centre walkway between the
+    // funnels and bridge. Keep them inside the existing hull footprint.
+    for(const s of sides){
+      const x=s*3.1;
+      for(const z of [83,93]){
+        detail(x,11.38,z,3.48,.26,4.48,ivory);
+        for(const offset of [-1,1]){
+          const v=z+offset;
+          near.face(steel,[P(x-1,11.66,v-1),P(x+1,11.66,v-1),
+            P(x+1,11.66,v+1),P(x-1,11.66,v+1)],-3);
+        }
+      }
+      near.face(ochre,[P(s*.86,11.405,69),P(s*.96,11.405,69),
+        P(s*.96,11.405,100),P(s*.86,11.405,100)]);
+    }
     for(const s of sides){
       for(let z=66;z<=112;z+=2.5)detail(s*7.16,8.75,z,.19,1.85,.24,ivory);
       for(let z=63;z<=114;z+=3)detail(s*8.26,8,z,.16,3.1,.16,ivory);
@@ -265,6 +300,7 @@ export function createMountainPort(parent,uniforms,common,ground,batch,register,
     addSolids(geometry);
     const mesh=new T.Mesh(geometry,mat);
     mesh.name='Summit ferry · '+(i?'quayside detail':'terminal');
+    mesh.matrixAutoUpdate=false;
     parent.add(mesh);
     return mesh;
   });

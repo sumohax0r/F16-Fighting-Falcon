@@ -3,15 +3,13 @@
 export function fractureTalus(tile,p,radius,ground,slabHit){
   const src=tile.rocks;
   const limit=tile.intactEnd??src.length;
-  let survivors,rubble=[];
+  let hits,rubble;
   for(let n=0;n<limit;n+=10){
     const x=src[n],y=src[n+1],z=src[n+2],w=src[n+3];
     if(radius<.35*w||Math.abs(x-p.x)>radius+2*w||Math.abs(z-p.z)>radius+2*w||
-       slabHit(p,p,radius,src,n)===Infinity){
-      if(survivors)survivors.push(...src.subarray(n,n+10));
-      continue;
-    }
-    survivors??=Array.from(src.subarray(0,n));
+       slabHit(p,p,radius,src,n)===Infinity)continue;
+    if(!hits){hits=[];rubble=[]}
+    hits.push(n);
     if(w<.6)continue;
     const h=src[n+4],d=src[n+5],axis=src[n+6],water=src[n+7];
     const c=Math.cos(axis),s=Math.sin(axis);
@@ -35,14 +33,21 @@ export function fractureTalus(tile,p,radius,ground,slabHit){
     if(w>=5.5)for(const end of [-1,1])
       seat(side*1.13*w,end*.64*d,.15*w,.13*h,.16*d,end*1.07);
   }
-  if(!survivors)return null;
-  const intactEnd=survivors.length;
-  const rocks=new Float32Array(intactEnd+src.length-limit+rubble.length);
-  rocks.set(survivors);
-  rocks.set(src.subarray(limit),intactEnd);
-  rocks.set(rubble,intactEnd+src.length-limit);
+  if(!hits)return null;
+  // Copy unbroken runs directly into the final buffer. The last run
+  // includes the old fragments, already covered by the source bounds.
+  const removed=hits.length*10,intactEnd=limit-removed,append=src.length-removed;
+  const rocks=new Float32Array(append+rubble.length);
+  let start=0,write=0;
+  for(const hit of hits){
+    if(start<hit)rocks.set(src.subarray(start,hit),write);
+    write+=hit-start;
+    start=hit+10;
+  }
+  if(start<src.length)rocks.set(src.subarray(start),write);
+  rocks.set(rubble,append);
   const box=tile.box.clone();
-  for(let n=intactEnd;n<rocks.length;n+=10){
+  for(let n=append;n<rocks.length;n+=10){
     const y=rocks[n+1],pad=rocks[n+3]*2;
     box.min.y=Math.min(box.min.y,y-pad);
     box.max.y=Math.max(box.max.y,y+pad);

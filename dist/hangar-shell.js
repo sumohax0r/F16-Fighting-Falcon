@@ -10,9 +10,15 @@ const cube=new T.BoxGeometry(),sheet=new T.PlaneGeometry(),round=new T.CylinderG
 const loop=new T.TorusGeometry(1,.066,5,24);
 const Y=V(0,1,0);
 function build(emitters){
-  // Reuse a compact, interleaved staging buffer. A section is at most
-  // one wall or one roof, and fits 16-bit indices.
-  let vertices=new Float32Array(24576*12),index=new Uint16Array(49152),count=0,used=0;
+  // Retain full precision for sub-centimetre clearances. The directions
+  // and linear colours can share a much smaller signed-normalized buffer.
+  let positions=new Float32Array(26624*3),details=new Int16Array(26624*9);
+  let index=new Uint16Array(53248);
+  function grow(buffer){
+    const larger=new buffer.constructor(buffer.length*2);
+    larger.set(buffer);return larger;
+  }
+  let count=0,used=0;
   const point=V(),n=V(),color=new T.Color(),matrix=new T.Matrix4(),nm=new T.Matrix3();
   let frame=new T.Matrix4();
   function pose(x,y,z,angle,fn){
@@ -21,26 +27,28 @@ function build(emitters){
     fn();frame=old;
   }
   function add(g,x,y,z,w,h,d,c,k,q){
-    const base=count/12;
+    const base=count;
     matrix.identity();
     if(q)matrix.makeRotationFromQuaternion(q);
     matrix.scale(point.set(w,h,d)).setPosition(x,y,z).premultiply(frame);
     nm.getNormalMatrix(matrix);color.setHex(c);
     if(k===light&&w<2.5)emitters.push({point:V().setFromMatrixPosition(matrix),width:w});
     const a=g.attributes;
-    if(count+a.position.count*12>vertices.length){
-      const tmp=new Float32Array(vertices.length*2);tmp.set(vertices);vertices=tmp;
+    if(count+a.position.count>65535)throw new RangeError('Hangar section exceeds 16-bit indices');
+    if(count+a.position.count>positions.length/3){
+      positions=grow(positions);details=grow(details);
     }
+    if(used+g.index.count>index.length)index=grow(index);
+    const r=Math.round(color.r*32767),green=Math.round(color.g*32767),b=Math.round(color.b*32767);
     for(let i=0;i<a.position.count;i++){
       point.fromBufferAttribute(a.position,i).applyMatrix4(matrix);
       n.fromBufferAttribute(a.normal,i).applyNormalMatrix(nm);
-      vertices[count++]=point.x;vertices[count++]=point.y;vertices[count++]=point.z;
-      vertices[count++]=n.x;vertices[count++]=n.y;vertices[count++]=n.z;
-      vertices[count++]=color.r;vertices[count++]=color.g;vertices[count++]=color.b;
-      vertices[count++]=k;vertices[count++]=a.uv.getX(i);vertices[count++]=a.uv.getY(i);
-    }
-    if(used+g.index.count>index.length){
-      const tmp=new Uint16Array(index.length*2);tmp.set(index);index=tmp;
+      point.toArray(positions,count*3);
+      const j=count++*9;
+      details[j]=Math.round(n.x*32767);details[j+1]=Math.round(n.y*32767);details[j+2]=Math.round(n.z*32767);
+      details[j+3]=r;details[j+4]=green;details[j+5]=b;
+      // Only stencil quads use UVs, and every corner is exactly 0 or 1.
+      details[j+6]=k;details[j+7]=a.uv.getX(i);details[j+8]=a.uv.getY(i);
     }
     for(const i of g.index.array)index[used++]=base+i;
   }
@@ -55,11 +63,17 @@ function build(emitters){
   function hose(x,y,z,r,c){add(loop,x,y,z,r,r,r,c,paint)}
   function mark(x,y,z,w,h,c,id=0){add(sheet,x,y,z,w,h,1,c,stencil+id)}
   function mesh(name,material){
-    const g=new T.BufferGeometry(),packed=new T.InterleavedBuffer(vertices.slice(0,count),12);
-    for(const [i,key] of ['position','normal','baseColor','trait'].entries())
-      g.setAttribute(key,new T.InterleavedBufferAttribute(packed,3,i*3));
-    g.setIndex(new T.BufferAttribute(index.slice(0,used),1));g.computeBoundingSphere();
-    const obj=new T.Mesh(g,material);obj.name=name;return obj;
+    const g=new T.BufferGeometry(),packed=new T.InterleavedBuffer(details.slice(0,count*9),9);
+    g.setAttribute('position',new T.BufferAttribute(positions.slice(0,count*3),3));
+    g.setAttribute('normal',new T.InterleavedBufferAttribute(packed,3,0,true));
+    g.setAttribute('baseColor',new T.InterleavedBufferAttribute(packed,3,3,true));
+    g.setAttribute('trait',new T.InterleavedBufferAttribute(packed,3,6));
+    g.setIndex(new T.BufferAttribute(index.slice(0,used),1));g.computeBoundingBox();
+    count=used=0;
+    const obj=new T.Mesh(g,material);obj.name=name;
+    // Opaque aircraft and floor depth can reject the expensive wall shader.
+    obj.renderOrder=1;
+    return obj;
   }
   return {box,bar,rod,hose,mark,pose,mesh};
 }
@@ -346,9 +360,9 @@ function bridgeCrane(b){
   bar([10.9,6.01,18.65],[11.083,5.879,18.65],.023,.045,yellow,paint);
 }
 export function shell(scene,material){
-  const emitters=[];
+  const emitters=[],b=build(emitters);
   function section(name,x,z,a,model){
-    const b=build(emitters);b.pose(x,0,z,a,()=>model(b));scene.add(b.mesh(name,material));
+    b.pose(x,0,z,a,()=>model(b));scene.add(b.mesh(name,material));
   }
   section('Sliding doors',0,-26,0,b=>endWall(b,false));
   section('Crane end',0,26,Math.PI,b=>endWall(b,true));

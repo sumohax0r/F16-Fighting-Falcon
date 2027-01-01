@@ -6,14 +6,15 @@ import {startBattle,tickBattle,tickSite} from './story-battle.js';
 const deck=[carrier.x,carrier.y+2,carrier.z+carrier.touchdown];
 const hold=[7900,420,35300];
 const west=[-34400,125,38800];
+const coverRadius=3*NM;
 const spec={
   name:'The Lease Line',call:'',order:'',mode:'Fleet defense',icon:'flight',weather:1,duration:'6–9 min',
-  brief:'Cover Vey’s landing. Keep both the helicopter and the deck undamaged to earn fighter cover.',
-  story:'The lease expires at sundown. The two governments can extend it only aboard the carrier. Palisade has sent fighters high and cruise missiles just above the waves.',
+  brief:'Get Vey’s delegates onto the deck by sunset or the witness ferry loses its port.',
+  story:'The keeper has 86 names on the ferry manifest and a blank space for the port. Aster’s delegation is waiting on deck. Vey’s is circling east of the ship, burning fuel.',
   lesson:'Center the fighter ahead within 2.7 NM. On green, press Space or Fire. Bank and pull to dodge. Save a missile for the last skimmer.',
-  detail:'Two hits close the deck. Turn east as soon as the first skimmer is down. Fly straight to Vey if fuel is low, or join on the north side to meet the raid from 060°. If Kite survived the diversion intact, she’ll take the far fighter.',
+  detail:'A second hit on either the deck or Vey’s helicopter ends the flight. Join from the north for an early shot at the raid from 060°. Fly direct if fuel is low. Keep both the deck and helicopter unharmed to earn Deck guard and secure Kite’s help at North Coast.',
   facts:[['Weapons','6 missiles'],['Join','2 NM'],['Final cover','3 NM']],
-  steps:['Down the western fighter, then the low missile','Race east to join Vey within 2 NM and stop two fighters','Turn west for the last skimmer. Be within 3 NM of the deck at touchdown'],
+  steps:['Stop the western fighter, then the missile over the water','Turn east. Join Vey within 2 NM before fuel runs low and stop two fighters','Turn west for the last skimmer. Cover the deck within 3 NM at touchdown'],
   outcome:'The delegation signs the extension on the flight deck. The witness ferry has a port.',
   start:{pos:[-2800,850,34300],hdg:262,speed:202,throttle:.55},
   route:[[-10800,950,35400],west,hold,[-21600,130,35300],deck]
@@ -26,7 +27,7 @@ function prepare(m,s){
     const boat=actor(s,'boat','Picket',[carrier.x+side*970,0,carrier.z-620]);
     boat.hdg=side*.32;
   }
-  Object.assign(s,{phase:'west',damage:0,intercepts:0,orbit:0,approach:0,reserve:225});
+  Object.assign(s,{phase:'west',damage:0,intercepts:0,orbit:0,approach:0,reserve:225+(s.flags.c12?30:0)});
   m.index=0;m.target=m.path[0];
 }
 
@@ -53,8 +54,12 @@ function intercept(f,m,s,dt,play,toast,ground){
     // A shot still chasing the round cannot follow the next target.
     m.rockets.length=0;
     if(++s.damage>=2)f.failure='Flight deck closed after two hits. Intercept the low missiles farther west.';
-    else toast('Deck hit · One more closes the landing lane');
-  }else if(s.phase==='final'&&!s.damage&&!m.loadout.missiles&&!m.rockets.length){
+    else toast('Deck hit · Landing still possible · No more deck hits',4);
+  }else if(s.phase==='final'&&!m.loadout.missiles&&!m.rockets.length){
+    if(s.damage){
+      f.failure='No missiles left to save the damaged deck. Keep one shot for the last skimmer after the eastern raid.';
+      return;
+    }
     // With an intact deck, spending the last rail needn't lose the flight.
     m.target=s.deck.pos;s.label='Joint deck';s.status='Deck impact '+clock(left/s.speed);
     m.text='Out of missiles · Cover deck within 3 NM';
@@ -63,7 +68,7 @@ function intercept(f,m,s,dt,play,toast,ground){
     m.impacts.at(-1).kind='air';
     s.intercepts++;toast('Sea skimmer destroyed');
   }else{
-    s.status='Deck impact '+clock(left/s.speed);
+    s.status='Deck '+(2-s.damage)+'/2 · Impact '+clock(left/s.speed);
     m.warning=left<35*s.speed?'DECK THREAT · '+clock(left/s.speed):'';
     return;
   }
@@ -75,8 +80,39 @@ function intercept(f,m,s,dt,play,toast,ground){
     s.beat=1;
     m.target=s.vey.pos;s.label='Vey';
     m.text='Turn east · Join Vey within 2 NM';
-    s.status='Vey fuel '+clock(s.reserve);
+    s.status='Vey fuel '+clock(s.reserve)+(s.flags.c12?' · Relay +30 s':'');
   }
+}
+
+// Only the position at touchdown counts. Give a pilot flying out of the
+// circle time to turn, without penalizing an early excursion.
+const projected=position();
+function cover(f,m,s,toast){
+  const d=f.pos.distanceTo(s.deck.pos),left=s.transit-s.approach;
+  const inside=d<=coverRadius;
+  const intact=!s.damage&&!s.battle.escortHits;
+  m.target=m.path[4];s.label='Joint deck';
+  s.status='Touchdown '+clock(left)+' · Deck '+(2-s.damage)+'/2 · Vey '+(2-s.battle.escortHits)+'/2';
+  m.ratio=.83+.17*clamp(s.approach/s.transit);
+  m.text=(inside?'Orbit deck':'Return to deck')+' · Within 3 NM · '+nm(d);
+  if(left>0){
+    if(inside){
+      projected.copy(f.pos).addScaledVector(f.forward,f.speed*Math.min(9,left));
+      if(projected.distanceTo(s.deck.pos)>coverRadius)m.warning='LEAVING COVER · TURN BACK';
+    }else if(left<12+(d-coverRadius)/Math.max(f.speed,1)){
+      m.warning='RETURN TO DECK · '+clock(left);
+    }
+    return;
+  }
+  if(!inside){
+    f.failure='Vey diverted. You were '+Math.ceil(d-coverRadius)+' m outside cover at touchdown. Turn back after the last skimmer and stay within 3 NM of the deck.';
+    return;
+  }
+  m.done=true;s.status='Vey aboard';m.text='Deck secured';s.clean=intact;
+  toast('Vey aboard · Deck secured');
+  s.reward='Lease signed. '+(s.damage?'Deck hit. ':'Deck intact. ')+(s.battle.escortHits?'Vey hit. ':'Vey safe. ')+
+    (s.clean?'Deck guard earned. Kite will fly with you at North Coast.':
+      'Repairs tie up the deck crew. Bring the ferry through untouched to free Kite for North Coast.');
 }
 
 function flyDelegation(s,dt){
@@ -105,12 +141,16 @@ function tick(f,m,dt,play,toast,ground,s){
   flyDelegation(s,dt);
   if(s.phase==='join'){
     const distance=f.pos.distanceTo(s.vey.pos);
-    m.target=s.vey.pos;s.label='Vey';s.reserve-=dt;s.status='Vey fuel '+clock(s.reserve)+' · Raid from 060°';
+    m.target=s.vey.pos;s.label='Vey';s.reserve-=dt;
+    s.status='Vey fuel '+clock(s.reserve)+(s.flags.c12&&s.reserve>245?' · Relay +30 s':' · Raid from 060°');
     if(s.reserve<=0){f.failure='Vey reached diversion fuel. Turn east as soon as the first skimmer is down.';return}
-    m.text='Join Vey within 2 NM · '+nm(distance)+(s.reserve>45?' · North side for early shots':' · Fly direct');
+    const margin=s.reserve-Math.max(0,distance-2*NM)/Math.max(1,f.speed);
+    m.text='Join Vey within 2 NM · '+nm(distance)+(margin>45?' · North for early shots':' · Fly direct');
+    if(margin<15)m.warning='VEY FUEL · FLY DIRECT';
     m.ratio=.31+.2*clamp(1-distance/28000);
     if(distance>2*NM)return;
     s.phase='east';
+    m.warning='';
     // Anchor the inbound corridor to Vey. A northern join shortens the
     // intercept without turning the raid to match the player's heading.
     const b=startBattle(f,m,s,{count:2,wingman:!!s.flags.c08,escort:s.vey,escortHP:2,range:5400,bearing:Math.PI/3});
@@ -146,23 +186,7 @@ function tick(f,m,dt,play,toast,ground,s){
     f.failure='Vey diverted with a missile still inbound. Turn west immediately after the raid.';
     return;
   }
-  if(s.phase==='cover'){
-    const d=f.pos.distanceTo(s.deck.pos);
-    m.target=m.path[4];s.label='Joint deck';
-    s.status='Touchdown '+clock(s.transit-s.approach);
-    m.ratio=.83+.17*clamp(s.approach/s.transit);
-    m.text=(d>3*NM?'Return to deck':'Orbit over deck')+' · Within 3 NM · '+nm(d);
-    if(s.approach<s.transit)return;
-    if(d>3*NM){
-      f.failure='Vey diverted without top cover. Return within 3 NM of the deck before touchdown.';
-      return;
-    }
-    m.done=true;s.status='Vey aboard';m.text='Deck secured';
-    s.clean=!s.damage&&!s.battle.escortHits;
-    toast('Vey aboard · Deck secured');
-    s.reward=(s.damage?'Deck hit. ':'Deck intact. ')+(s.battle.escortHits?'Vey hit. ':'Vey safe. ')+
-      (s.clean?'Naval fighters can cover the air bridge.':'Repairs delay fighter cover.');
-  }
+  if(s.phase==='cover')cover(f,m,s,toast);
 }
 
 export default {spec,prepare,tick};

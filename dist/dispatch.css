@@ -150,13 +150,7 @@ body:has(.dispatch:not([hidden])) #menu:before{opacity:0}
  .homeActions button,.homeActions button:not(.primary){font-size:min(3vw,2.5vh)}
 }
 @media(max-width:365px){#location,#weather{font-size:10px}}
-/* Keep the power controls under the right tape in landscape. The
-   afterburner stays next to its throttle even on a 320px-high screen. */
 @media(max-height:525px) and (min-width:561px){
- .touchDevice .power{display:grid;grid-template-columns:53px 53px;bottom:max(4%,env(safe-area-inset-bottom))}
- .touchDevice [data-act=burner]{grid-column:2;grid-row:1}
- .touchDevice .systems{right:calc(max(4%,env(safe-area-inset-right)) + 118px);bottom:max(4%,env(safe-area-inset-bottom))}
- .touchDevice #trigger{right:max(4%,env(safe-area-inset-right));width:112px;bottom:calc(max(4%,env(safe-area-inset-bottom)) + 100px)}
  .touchDevice #orders{max-width:min(45%,calc(92% - 345px));font-size:12px}
  .touchDevice .flightbar{top:max(7px,env(safe-area-inset-top))}
  .touchDevice #stick{width:min(106px,25vh);height:min(106px,25vh);bottom:50px}

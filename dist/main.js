@@ -20,8 +20,9 @@ import {autoMotion,chooseEffect,cleanEffects,effectChoice} from './render-option
 import {advancedGraphics,motionNames,overridesLabel} from './render-settings.js';
 import {watchDownloads,preparing,report} from './assets.js';
 import {icon} from './icons.js';
-import {careerHeader,sortieBadge,briefingReward,settleSortie} from './commendations.js';
+import {pilotStrip,careerHeader,sortieBadge,briefingReward,settleSortie} from './commendations.js';
 import {difficultyNames,difficultyTier} from './difficulty.js';
+import {tourBoard,nextTourOrder,acceptOrder,bindOrder,orderPicker,orderSummary} from './wing-tour.js';
 import {bindSorties,missionSteps,firstMove,briefingActions,prepareTakeoff} from './briefing.js';
 import {mountLiveries} from './liveries.js';
 import {createStory,storySelection,storyChapter,completeStory,storyNext,storyCheckpoint} from './story.js';
@@ -322,7 +323,7 @@ const desc={
   view:'Chase follows slightly to the side. Cycle cameras in flight with C.',
   assist:'Limit bank angle and roll the wings level when you release the controls.',
   shake:'Feel runway texture, wind and high loads through subtle camera motion.',
-  touch:'Show the flight stick, throttle buttons and tilt controls. Hold your phone sideways to fly.',
+  touch:'Show the flight stick, throttle slider and tilt controls. Hold your phone sideways to fly.',
   invert:'Turn on to pull down to climb with arrows, mouse or touch. The gamepad always climbs when you pull back.',
   hints:'Show a short control guide at the start of each flight.',
   volume:'Adjust all sounds including music. The home speaker controls the same mix.',
@@ -767,7 +768,12 @@ function selectSortie(id){
   if(!panel||!board.includes(id))return;
   selection=id;
   const m=missions[id];
-  panel.innerHTML='<div class="eyebrow">'+m.mode+' &nbsp; / &nbsp; '+m.duration+'</div><h3>'+m.name+'</h3><p>'+m.brief+'</p>'+briefingReward(id,settings);
+  const image=$('sortieView');
+  if(image.src!==new URL('sortie-frames/sortie-'+id+'.webp',document.baseURI).href){
+    image.src='sortie-frames/sortie-'+id+'.webp';
+  }
+  panel.innerHTML='<div class="eyebrow">'+m.mode+' &nbsp; / &nbsp; '+m.duration+'</div><h3>'+m.name+'</h3><p>'+m.brief+'</p>'+briefingReward(id,settings)+orderSummary(id,settings);
+  panel.scrollTop=0;
   return m.name;
 }
 function listMissions(){
@@ -776,12 +782,16 @@ function listMissions(){
     '<small class="sortieMeta">'+missions[id].mode+' · '+missions[id].duration+'</small></span>'+
     (sortieBadge(id,settings)||(settings.records[id]?'<span class="completed" aria-label="Completed">'+icon('check')+'</span>':''))+'</button>';
   const complete=board.filter(i=>settings.records[i]).length;
-  modal('Missions',wingmark+'<div class="operationGrid"><div class="roster"><h3>Single sorties</h3><div class="eyebrow">'+complete+' / '+board.length+' complete</div>'+
+  modal('Missions','<img id="sortieView" alt="" decoding="async">'+wingmark+'<div class="operationGrid"><div class="roster"><h3>Single sorties</h3><div class="eyebrow">'+complete+' / '+board.length+' complete</div>'+
     careerHeader(settings,board)+'<div class="missionScroll" role="group" aria-label="Single sorties" aria-description="Select with the arrow keys, Home or End.">'+board.map(render).join('')+'</div></div>'+
     '<div class="highlight"><div id="preview" aria-live="polite" aria-atomic="true"></div><button class="primary bevel" id="openBrief">Briefing</button></div></div>');
   $('shade').className='dispatch';
   const initial=board.includes(selection)?selection:board.find(id=>!settings.records[id]);
   bindSorties([...$('content').querySelectorAll('.sortie')],$('openBrief'),initial,selectSortie,selectBriefing);
+}
+function tour(){
+  modal('Wing tour',tourBoard(settings,missions),listMissions);
+  $('shade').className='tourBoard';
 }
 function selectBriefing(id){
   if(!board.includes(id))return;
@@ -800,7 +810,7 @@ function briefing(id){
   const summary=m.facts.map(([label,value])=>'<div>'+label+'<strong>'+value+'</strong></div>').join('');
   modal(m.name,wingmark+
     '<div class="sortieBrief"><div class="briefCopy"><div class="eyebrow">'+(chapter?'The Ninth Channel · '+chapter.number:'Single sortie')+' &nbsp; / &nbsp; '+m.mode+'</div>'+
-    '<h3>'+m.name+'</h3><p class="flightLesson">'+firstMove(id,m,settings,gamepad,true)+'</p><p class="story">'+m.story+'</p><div class="flightFacts">'+summary+'</div>'+
+    '<h3>'+m.name+'</h3><p class="flightLesson">'+firstMove(id,m,settings,gamepad,true)+'</p>'+orderPicker(id,settings)+'<p class="story">'+(chapter?story.brief(chapter):m.story)+'</p><div class="flightFacts">'+summary+'</div>'+
     missionSteps(id,m,plan,text=>briefingActions(text,settings.touch,gamepad))+briefingReward(id,settings)+
     '<p class="best" id="missionBest" hidden></p></div><div class="briefSetup">'+
     row('weather','Weather',options('weather',fronts.map(w=>w.name)))+
@@ -810,6 +820,7 @@ function briefing(id){
     '<button data-go="launch" data-launch="'+id+'" class="primary bevel">Start flight</button></div></div>'+
     '<div class="missionAtlas"><canvas id="briefMap" aria-label="Route for '+m.name+'" aria-describedby="routeSteps" width="1280" height="960"></canvas><span>Preparing terrain…</span></div>',chapter?()=>archive(id):listMissions);
   $('shade').className='dispatch plan';
+  bindOrder(id,settings,select,save);
   const map=$('briefMap');
   const record=$('missionBest'),tier=$('s-difficulty');
   const showBest=()=>{
@@ -1083,14 +1094,23 @@ function result(f,m){
   const report=m.rescue?m.rescue.status==='safe'?'Rescue beacon received. Your pilot survived, but the aircraft was lost.':
     m.rescue.reason+' Aim for open, level ground and flare just before touchdown.':f.failure;
   if(m.rescue)stats[3]=['Descent',formatTime(m.rescue.time)];
-  const debrief=()=>modal(won?'Mission complete':recovery,
+  const suggestion=won&&!storyMode&&nextTourOrder(currentId,settings,m.order?.code);
+  const debrief=()=>{modal(won?'Mission complete':recovery,
     '<p>'+(won?(m.storyFlight?.reward||missions[currentId].outcome)+(best?' Personal best.':''):report)+'</p>'+
     (won&&!storyMode&&m.closingCall?'<p>'+m.closingCall+'</p>':'')+awards+practiceReport(m)+
     '<div class="stats">'+stats.map(([n,v])=>'<div>'+n+'<strong>'+v+'</strong></div>').join('')+'</div>'+
     (next?button('next','Next  ·  '+missions[next].name,'target',true):'')+
-    (won&&currentId&&!next?button('roster',storyMode?'Story archive':'All missions','map',true):'')+
+    (suggestion?button('nextOrder','Next challenge · '+suggestion.title+
+      (suggestion.id===currentId?'':' / '+missions[suggestion.id].name),'target',true):'')+
+    (won&&currentId&&!next?button('roster',storyMode?'Story archive':'All missions','map',!suggestion):'')+
     (won?button('continue','Continue in free flight','flight',!currentId):'')+
     button('restart',won?'Fly again':'Try again','restart',!won)+(currentId?button('rebrief','Review briefing','map'):'')+button('review','Flight recorder','film')+button('menu','Main menu','home'),menu);
+    $('shade').className='flightResult';
+    if(suggestion){
+      const action=$('content').querySelector('[data-go=nextOrder]');
+      action.dataset.id=suggestion.id;action.dataset.code=suggestion.code;
+    }
+  };
   if(storyMode&&won)story.scene(currentId,debrief,flags,m);
   else debrief();
 }
@@ -1249,6 +1269,17 @@ $('content').addEventListener('click',e=>{
   const actions={
     advanced,feedback,sendFeedback,review,reconfigure,lobby:()=>manageMatch('lobby'),
     pauseMatch:()=>manageMatch('pause'),resumeMatch:()=>manageMatch('resume'),
+    tour,
+    pickOrder:()=>{
+      const id=Number(b.dataset.id);
+      if(dialog!=='Wing tour'||!board.includes(id)||!acceptOrder(settings,{id,code:b.dataset.code}))return;
+      save();selection=id;selectBriefing(id);
+    },
+    nextOrder:()=>{
+      const id=Number(b.dataset.id);
+      if(!finished||storyMode||!board.includes(id)||!acceptOrder(settings,{id,code:b.dataset.code}))return;
+      save();menu();selection=id;selectBriefing(id);
+    },
     roster:()=>{const campaign=storyMode;menu();if(campaign)archive(currentId);else listMissions()},
     rebrief:()=>{menu(false,true);briefing(currentId)},launch:()=>launch(+b.dataset.launch),resume,map:showMap,settings:preferences,controls:()=>controlPanel(),menu,
     restart:()=>{
@@ -1412,6 +1443,7 @@ $('statsClose').onclick=()=>{settings.stats=false;showStats();save();settingChan
 showStats();
 async function showTitle(){
   cancelAnimationFrame(titleLoop);
+  $('pilotStrip').innerHTML=pilotStrip(settings);
   const checkpoint=$('storyCheckpoint');
   checkpoint.textContent=storyCheckpoint(settings);
   checkpoint.hidden=!checkpoint.textContent;

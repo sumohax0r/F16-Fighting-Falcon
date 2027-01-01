@@ -264,7 +264,14 @@ export function patrol(){
   model.add(mesh);
   return model;
 
-  function hullFittings({box,line,rod,post,panel}){
+  function hullFittings({box,line,rod,panel}){
+    // Flush fittings share the paint batch. The socket and the edge of
+    // each washer need only their top faces at this scale.
+    function socket(x,y,z){
+      const p=(u,v,h=0)=>[x+u,y+h,z+v];
+      panel(steel,p(-.026,-.026),p(-.026,.026),p(.026,.026),p(.026,-.026),edge);
+      panel(ink,p(-.009,-.009,.002),p(-.009,.009,.002),p(.009,.009,.002),p(.009,-.009,.002));
+    }
     // A matching deck code on the visor is visible from an overhead pass.
     const code=[[[.14,.87,.49,.14],[.49,.14,.86,.87]],
       [[.14,.85,.84,.85],[.84,.85,.38,.14],[.31,.54,.81,.54]]];
@@ -299,6 +306,21 @@ export function patrol(){
         const y=.689+.097*i;
         box(i%2?pale:edge,s*(1.938+.121*(y-.64)),y,3.814,.023,.023,i%2?.101:.195);
       }
+      // Chafed patches on the rubber rail and irregular salt blooms
+      // below the scuppers. Follow the flare of the hull down to the chine.
+      for(let i=0;i<9;i++){
+        const z=-1.91+.58*i+.12*Math.sin(5*i+s);
+        const p=(t,h)=>[s*(2.097-.65*h),1.335+h,z+t*s];
+        panel(0x374148,p(-.12,0),p(-.084,.027),p(.14,.034),p(.053,0),0x485153);
+        panel(rail,p(.133,.018),p(.162,.032),p(.23,.033),p(.16,.018),paint);
+      }
+      for(const z of [.37,1.67,2.97]){
+        const p=(t,y)=>[s*(1.946+.12*(y-.64)),y,z+t*s];
+        for(let i=-2;i<=2;i++){
+          const k=.059*i,a=.087*Math.sin(i+z*s);
+          panel(0x41565e,p(k-.032,.65),p(k-.021,.795+a),p(k+.017,.78+a),p(k+.031,.65),hull);
+        }
+      }
 
       // A detachable gate spans the gap in the rigid rail. The two
       // lifelines sag between the post eyes and terminate in turnbuckles.
@@ -320,21 +342,34 @@ export function patrol(){
       // Removable bolted grilles over the stern washdown drains.
       const x=.666*s;
       box(ink,x,1.5,5.029,.69,.023,.321);
-      for(let j=0;j<12;j++)box(rail,x-.304+j*.055,1.516,5.029,.024,.019,.302);
+      for(let j=0;j<12;j++){
+        const u=x-.304+j*.055;
+        panel(rail,[u-.012,1.526,4.878],[u-.012,1.526,5.18],[u+.012,1.526,5.18],[u+.012,1.526,4.878],steel);
+      }
       for(const k of sides)box(edge,x,1.521,5.029+k*.156,.71,.026,.029);
       for(const z of [2.8,4.746]){
         const x=.891*s;
-        for(const k of sides)post(steel,x+k*.498,1.698,z,.026,.025);
+        for(const k of sides)socket(x+k*.498,1.698,z);
       }
       // Worn leading edges and retaining strips break up the louvres
       // even in direct overhead light.
-      for(let i=0;i<12;i++)
-        box(i%3?rail:edge,.891*s,1.805,3.307+i*.108,.825,.014,.018,.431);
+      for(let i=0;i<12;i++){
+        const p=(u,t)=>[.891*s+u,1.805-.46*t,3.307+i*.108+t];
+        panel(i%3?rail:edge,p(-.411,-.009),p(-.411,.009),p(.411,.009),p(.411,-.009),steel);
+      }
       for(const k of sides){
         const x=.891*s+.32*k;
         box(keel,x,1.822,3.92,.039,.026,1.386);
-        for(const z of [3.278,3.921,4.56])post(edge,x,1.838,z,.023,.019);
+        for(const z of [3.278,3.921,4.56])socket(x,1.838,z);
       }
+
+      // Paired transom cooling outlets with a raised lip, soot-dark
+      // throats, and angled vanes above the jet buckets.
+      const cxJet=.804*s;
+      box(rail,cxJet,1.116,5.436,.64,.177,.079);
+      box(ink,cxJet,1.116,5.48,.576,.128,.021);
+      for(let i=-3;i<=3;i++)box(hull,cxJet+.075*i,1.115,5.498,.022,.117,.056,0,.32*s);
+      box(steel,cxJet,1.199,5.478,.671,.024,.131);
 
       // Hinged plates, lift handles and anti-slip strips beside the gun.
       box(keel,s*1.172,1.502,-2.529,.536,.022,.687);
@@ -367,7 +402,7 @@ export function patrol(){
     }
   }
 
-  function bridgeFittings({box,line,rod,post}){
+  function bridgeFittings({box,line,rod,post,panel}){
     // Dogged escape scuttle between the two life raft cradles. A raised
     // wheel, spindle and locking rods sit clear of the gasket below.
     box(keel,0,3.629,-.23,.888,.038,.851);
@@ -387,6 +422,18 @@ export function patrol(){
     }
     for(const s of sides){
       box(steel,.417*s,3.69,-.044,.138,.066,.11);
+      // Two different length fog horns on the mast crossarm. A rolled
+      // mouth and a shaded inner cone keep the bells hollow in a head-on pass.
+      const end=s>0?.113:.246;
+      const bell=(i,r,z)=>[s*.58+r*Math.sin(i*Math.PI/5),4.566+r*Math.cos(i*Math.PI/5),z];
+      box(keel,.58*s,4.508,.718,.129,.116,.125);
+      box(paint,.58*s,4.566,.718,.177,.165,.219);
+      box(ink,.58*s,4.566,end+.124,.073,.073,.012);
+      for(const [z,r,v,q,c,d] of [[.621,.049,end+.14,.079,rail,paint],
+        [end+.14,.079,end,.146,rail,edge],[end,.146,end,.125,pale,steel],
+        [end,.125,end+.119,.032,paint,ink]]){
+        for(let i=0;i<10;i++)panel(c,bell(i,r,z),bell(i+1,r,z),bell(i+1,q,v),bell(i,q,v),d);
+      }
       // Exposed trunking leads from the mast to the aft work lights.
       const path=[[0,3.64,1.056],[s*.27,3.64,1.29],[s*.538,3.64,1.392],[s*.538,3.64,1.759]];
       for(let i=1;i<path.length;i++)line(rubber,.043,path[i-1],path[i]);

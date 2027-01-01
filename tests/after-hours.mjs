@@ -11,7 +11,7 @@ import {passPilot} from './pass-pilot.js';
 
 // Fly a station behind Two, pointing at the current contact. Use the
 // previous frame's cue to press Tag, just as a pilot would.
-function fly(tags=[],leave=()=>false){
+function fly(tags=[],leave=()=>false,act=({ready},s)=>ready&&tags.includes(s.label)){
   const s={actors:[],clean:false},m={storyFlight:s,done:false};
   const f={pos:position(...escort.spec.start.pos),forward:position(),time:0};
   escort.prepare(m,s);
@@ -22,7 +22,7 @@ function fly(tags=[],leave=()=>false){
     const trailing=leave(f.time)?3200:Math.max(850,1950-60*f.time);
     f.pos.copy(pos).add(position(-Math.sin(hdg)*trailing,0,Math.cos(hdg)*trailing));
     f.forward.subVectors(m.target,f.pos).normalize();
-    m.action=m.ready&&tags.includes(s.label);
+    m.action=act(m,s,f.time);
     m.button='';m.ready=false;m.aim=0;
     escort.tick(f,m,.1,()=>{},()=>{},()=>0,s);
     if(m.transmission)radio.add(m.transmission);
@@ -89,4 +89,45 @@ test('After Hours · both bombers and a half-mile trailing escort clear the ridg
   assert.ok(m.done,f.failure);
   assert.ok(s.clean);
   assert.ok(Math.abs(f.pos.distanceTo(s.two.pos)/NM-.5)<.05);
+});
+
+test('After Hours · risky tags and a group photo earn a staggered wing salute',()=>{
+  let first=false,second=false;
+  const {s,m,f}=fly([],undefined,(m,s,t)=>{
+    if(s.salute&&t-s.salute<.8&&s.one.bank>.3&&s.two.bank===0)first=true;
+    if(first&&s.two.bank>.3)second=true;
+    return m.ready&&(m.button==='Photo'||m.text.includes('Close-up'));
+  });
+  assert.ok(m.done,f.failure);
+  assert.ok(s.clean);
+  assert.equal(s.photos,3);
+  assert.ok(first&&second);
+  assert.ok(Math.abs(s.one.bank)<1e-9);
+  assert.ok(Math.abs(s.two.bank)<1e-9);
+  assert.match(s.reward,/3\/3.*dipped/);
+});
+
+test('After Hours · losing cover resets focus and an early tag still earns a clean escort',()=>{
+  let refocused=false;
+  const {s,m}=fly([],t=>t>82&&t<83,(m,s,t)=>{
+    if(t===83)assert.equal(s.focus,0);
+    if(t>83&&m.button==='Photo'&&m.ready){
+      assert.ok(t>=85);
+      refocused=true;
+    }
+    return m.ready&&(m.button==='Tag'||t>83);
+  });
+  assert.ok(m.done&&s.clean&&refocused);
+  assert.equal(s.photos,1);
+  assert.equal(s.salute,undefined);
+  assert.match(s.reward,/1\/3.*last five/);
+});
+
+test('After Hours · both close-ups are optional and the final shot needs a button press',()=>{
+  const {s,m}=fly([],undefined,m=>m.ready&&m.button==='Tag'&&m.text.includes('Close-up'));
+  assert.ok(m.done&&s.clean);
+  assert.equal(s.photos,2);
+  assert.equal(s.portrait,false);
+  assert.equal(s.salute,undefined);
+  assert.match(s.reward,/2\/3.*Frame both/);
 });

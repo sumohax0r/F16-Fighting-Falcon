@@ -14,6 +14,7 @@ import {Euler} from './three.module.js';
 import {operation,prepareOperation,transmit} from './operations.js';
 import {configureSandbox,sandbox} from './sandbox.js';
 export {configureSandbox};
+import {prepareOrder,tickOrder} from './wing-tour.js';
 import {prepareStrike,strikeMissions,tickStrike} from './strike-campaign.js';
 import {prepareStoryFlight,storyMissions,tickStoryFlight} from './story-flights.js';
 export {storyOrder as campaign} from './story.js';
@@ -114,7 +115,10 @@ export function sortie(id,settings){
   const target=id===3?position(-18600,1620,-10500):path[0]||null;
   const m=prepareOperation({id,difficulty:difficultyTier(settings?.difficulty),path,index:0,target,lock:0,done:false,stage:-1,heard:false,ratio:0,text:'',warning:'',lastAlert:-10,lastGear:-10});
   if(id>=9&&id<=11)prepareStrike(m);
-  if(id>=12)prepareStoryFlight(m,settings);
+  if(id>=12){
+    prepareOrder(m,settings);
+    prepareStoryFlight(m,settings);
+  }
   return id===0?configureSandbox(m,settings):m;
 }
 // Normal terrain warnings look several seconds ahead. In a tight canyon
@@ -154,7 +158,9 @@ export function tick(f,m,dt,play,toast,ground){
       const line=m.enemies?(m.targets?'Bandit airborne. Surface targets are live.':'Bandit airborne. Cleared to engage.'):'Surface targets are live. No aircraft in the area.';
       transmit(m,f,line,4.7);
     }else if(call)play(call);
-    if(order)transmit(m,f,order,4.9);
+    // Rear guard deliberately lets Red through. Save Finch's radio
+    // for the handoff instead of calling for an early shot.
+    if(order&&m.order?.code!=='rear')transmit(m,f,order,4.9);
     m.heard=true;
   }
   if(f.crashed&&m.blast)m.blastAge+=dt;
@@ -200,6 +206,7 @@ export function tick(f,m,dt,play,toast,ground){
     if(m.hold>=8){m.text='Supersonic  ·  Climb complete';m.done=true}
   }else if(m.storyFlight){
     tickStoryFlight(f,m,dt,play,toast,ground);
+    if(m.order)tickOrder(f,m,dt);
   }else if(m.strike){
     tickStrike(f,m,dt,play,toast,ground);
   }else if(id===5||id===6||id===7){

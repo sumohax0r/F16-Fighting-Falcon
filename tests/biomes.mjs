@@ -24,3 +24,21 @@ test('the climate texture follows the same transitions as the tree tiles',()=>{
     }
   }
 });
+
+test('coarse rejection preserves exact weights on both sides of every tile boundary',()=>{
+  const b={},regions=Object.entries(biomeRegions);
+  // Include one extra ring offshore and reuse the same scratch object
+  // across transitions, like the relief chart does.
+  for(let i=-1;i<=65;i++)for(let j=-1;j<=65;j++)for(const delta of [-.01,.01]){
+    const x=i*1600-40200+delta,z=j*1600-61200-delta;
+    const u=x+1320*Math.sin(z*.00034)+510*Math.sin((x+z)*.00081);
+    const v=z+1470*Math.sin(x*.00027)+460*Math.cos((z-x)*.00117);
+    assert.equal(biomeWeights(x,z,b),b);
+    for(const [key,r] of regions){
+      const a=((key==='alpine'?x:u)-r.x)/r.rx;
+      const c=((key==='alpine'?z:v)-r.z)/r.rz;
+      const t=Math.max(0,Math.min(1,(1.21-a*a-c*c)/.72));
+      assert.equal(b[key],t*t*(3-2*t));
+    }
+  }
+});

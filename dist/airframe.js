@@ -384,10 +384,38 @@ function tailPaint(paint,scheme=livery) {
     }
   });
 }
+// Alternate index buffers always share the original vertices, poses and bounds.
+function indexedView(full,indices){
+  const g=new THREE.BufferGeometry();
+  g.attributes={...full.attributes};
+  g.morphAttributes=full.morphAttributes;
+  g.boundingSphere=full.boundingSphere;
+  g.setIndex(indices);
+  return g;
+}
+
+// Turned profiles with abrupt shoulders need an explicit list of stations.
+// Preserve both sides of a UV seam and the crests of the flame holders.
+function ringLevels(mesh,segments,flight,far,center){
+  const full=mesh.geometry;
+  function variant([step,rows]){
+    const indices=[];
+    for(let i=1;i<rows.length;i++){
+      const lo=rows[i-1]*(segments+1),hi=rows[i]*(segments+1);
+      for(let j=0;j<segments;j+=step){
+        const a=lo+j,b=hi+j;
+        indices.push(a,b,a+step,a+step,b,b+step);
+      }
+    }
+    return indexedView(full,indices);
+  }
+  return {mesh,full,reduced:variant(flight),distant:variant(far),center};
+}
+
 // Shared-vertex parametric mesh builder. Each batch becomes a single draw call.
 class Batch {
   constructor() {
-    this.p=[];this.c=[];this.uv=[];this.tris=[];this.seams=[];this.flight=[];
+    this.p=[];this.c=[];this.uv=[];this.tris=[];this.seams=[];this.flight=[];this.distant=[];
   }
   grid(nx,ny,fn,color,flip,wrap,zOffset,close,reduce) {
     const base=this.p.length/3,stride=nx+1;
@@ -398,7 +426,7 @@ class Batch {
       }
       if(wrap) this.seams.push(base+i*stride,base+i*stride+nx);
     }
-    // Two index lists share all vertex streams, including the animated poses.
+    // All index lists share all vertex streams, including the animated poses.
     // Thin tubes need fewer sides in flight. Preserve both ends of every
     // profile, the UV seam, and every station on the damage-bearing skins.
     const indices=(out,xStep,yStep)=>{
@@ -412,7 +440,38 @@ class Batch {
       }
     };
     indices(this.tris,1,1);
-    if(!close)indices(this.flight,reduce&&nx>=6?2:1,reduce&&ny>=12?2:1);
+    if(close)return;
+    indices(this.flight,reduce&&nx>=6?2:1,reduce&&ny>=12?2:1);
+
+    // Use each complete fitting's envelope, not individual triangle area.
+    // Keep long thin antennae and the perimeter of every swept flight surface.
+    const p=this.p,end=p.length;
+    let x0=Infinity,y0=Infinity,z0=Infinity,x1=-Infinity,y1=-Infinity,z1=-Infinity;
+    for(let k=base*3;k<end;k+=3){
+      x0=Math.min(x0,p[k]);x1=Math.max(x1,p[k]);
+      y0=Math.min(y0,p[k+1]);y1=Math.max(y1,p[k+1]);
+      z0=Math.min(z0,p[k+2]);z1=Math.max(z1,p[k+2]);
+    }
+    const extent=Math.max(x1-x0,y1-y0,z1-z0);
+    // The middle dimension rejects thin straps even if one end spans a panel.
+    const width=x1-x0+y1-y0+z1-z0-extent-Math.min(x1-x0,y1-y0,z1-z0);
+    if(extent<.1||extent<.71&&width<.043)return;
+    if(wrap&&extent<.71){
+      // A diagonal hydraulic line can cover a wide box. Check its local
+      // diameter across the rings before committing the distant indices.
+      let diameter2=0;
+      for(let a=3*base;a<end;a+=3*stride){
+        const b=a+3*(nx>>1);
+        diameter2=Math.max(diameter2,(p[a]-p[b])**2+(p[a+1]-p[b+1])**2+(p[a+2]-p[b+2])**2);
+      }
+      if(diameter2<.051**2)return;
+    }
+    const around=wrap?(extent>3?16:extent>.9?10:4):extent>2?8:2;
+    const along=extent>3?18:extent>.9?8:3;
+    // Preserve both rims of capped cylinders. Short profiles can reverse
+    // direction at a flange and must keep those stations even at range.
+    indices(this.distant,Math.max(1,Math.round(nx/around)),
+      ny<5?1:Math.max(1,Math.round(ny/along)));
   }
   mesh(mat) {
     const g=new THREE.BufferGeometry();
@@ -449,14 +508,14 @@ function geometry(root) {
     const group=all.get(root);
     if(!group.has(mat))group.set(mat,new Batch());
     const batch=group.get(mat),start=batch.p.length/3;
-    const index=batch.tris.length,flight=batch.flight.length;
+    const index=batch.tris.length,flight=batch.flight.length,distant=batch.distant.length;
     batch.grid(n,m,fn,color,flip,wrap,zOffset,close||tiny,reduce);
     if(section){
       const spans=batch.release??=[];
       const last=spans.at(-1);
       if(last?.name===section&&last.end===index){
-        last.end=batch.tris.length;last.flightEnd=batch.flight.length;
-      }else spans.push({name:section,start:index,end:batch.tris.length,flight,flightEnd:batch.flight.length});
+        last.end=batch.tris.length;last.flightEnd=batch.flight.length;last.distantEnd=batch.distant.length;
+      }else spans.push({name:section,start:index,end:batch.tris.length,flight,flightEnd:batch.flight.length,distant,distantEnd:batch.distant.length});
     }
     return start;
   }
@@ -477,17 +536,18 @@ function geometry(root) {
         const full=m.geometry,spans=batch.release;
         const release=spans&&{mesh:m,spans};
         if(release)releaseParts.push(release);
-        if(batch.flight.length&&batch.tris.length-batch.flight.length>=180&&canReduce(group,mat)){
-          const reduced=new THREE.BufferGeometry();
-          reduced.attributes={...full.attributes};
-          reduced.morphAttributes=full.morphAttributes;
-          reduced.boundingSphere=full.boundingSphere;
-          reduced.setIndex(batch.flight);
+        if(canReduce(group,mat)&&batch.tris.length-batch.distant.length>=30){
+          const reduced=batch.flight.length&&batch.tris.length-batch.flight.length>=180?indexedView(full,batch.flight):full;
+          const distant=indexedView(full,batch.distant);
           const shorter=spans?.map(({name,flight,flightEnd})=>({name,start:flight,end:flightEnd}));
-          levels.push({mesh:m,full,reduced,release,spans,shorter});
+          const farSpans=spans?.map(({name,distant,distantEnd})=>({name,start:distant,end:distantEnd}));
+          levels.push({mesh:m,full,reduced,distant,release,spans,shorter,farSpans});
         }
         m.name=group.name+' / '+mat.name;
-        m.position.copy(group.position).negate();group.add(m);
+        // Each mesh keeps its offset from the hinge as the parent moves.
+        m.position.copy(group.position).negate();
+        m.updateMatrix();m.matrixAutoUpdate=false;
+        group.add(m);
       }
     }
     all.clear();
@@ -810,6 +870,18 @@ export function createJet(compact=false) {
     const shadow=ctx.createLinearGradient(0,0,2.15,0);
     shadow.addColorStop(0,'rgba(0,0,0,.12)');shadow.addColorStop(.79,'rgba(20,24,18,0)');shadow.addColorStop(1,'rgba(25,25,17,.22)');
     ctx.fillStyle=shadow;ctx.fillRect(0,-PI,2.2,TAU);
+    // Rain erosion concentrates at the probe boss. Within each sector
+    // the exposed primer breaks into finer, shorter flecks downstream.
+    const erosion=ctx.createLinearGradient(0,0,.78,0);
+    erosion.addColorStop(0,'rgba(224,203,166,.57)');
+    erosion.addColorStop(.22,'rgba(209,194,165,.22)');
+    erosion.addColorStop(1,'rgba(213,202,186,0)');
+    ctx.fillStyle=erosion;ctx.fillRect(0,-PI,.78,TAU);
+    for(let i=0;i<170;i++){
+      const z=.03+.87*random()**2,a=(random()-.5)*TAU,d=.002+.012*(1-z)*random();
+      patch([[z,a],[z+2*d,a-d],[z+4*d,a],[z+d,a+2*d]],
+        i%3?'rgba(66,58,45,.19)':'rgba(251,236,203,.42)');
+    }
   }),1,1,.86);
   // Fence strips run continuously across the radome taper to the fastener ring.
   turn(metal,0xd2d1c9,[0,-.275,-8.35],[0,-.275,-7.733],[
@@ -994,9 +1066,13 @@ export function createJet(compact=false) {
   const darkMat=paintMat('inlet duct',0,.98,null,{envMapIntensity:.083});
   const duct=[lip[0],[-3.93,.561,-.612,.164,.391,.79],[-3.793,.541,-.642,.16,.351,.835],[-3.552,.531,-.656,.165,.322,.87],[-3.307,.494,-.655,.164,.306,.87]];
   const lining=[0x8c9192,0x52575a,0x303538,0x15191d,0x0d1012];
+  const inletShade=lining.map(c=>new THREE.Color(c));
   grid(darkMat,black,56,4,(u,v)=>{
     const i=Math.round(v*4);
-    return [...lipPoint(duct[i],u),lining[i]];
+    // Light from the mouth fades up the recessed roof and behind the
+    // splitter. Bake the bounce into existing vertices on each ring.
+    const bounce=1+.36*Math.cos(TAU*u)-.12*Math.cos(2*TAU*u);
+    return [...lipPoint(duct[i],u),inletShade[i].clone().multiplyScalar(bounce).getHex()];
   },true,true,false);
   // Sample the lipped intake rings in the same angular facets as the
   // trunk. Nose-on, the thin burnished edge continues into the dark duct.
@@ -2859,6 +2935,24 @@ export function createJet(compact=false) {
         circle(x,y,5.2,'#676869');circle(x,y,3.6,'#a7a39c');
       }
     }
+    // The hot end of the leaf narrows into a polished tongue. Under
+    // the rubbing tracks, a blue temper line follows the rolled edge.
+    for(const s of sides){
+      const run=(x,y)=>[256+s*x,y];
+      const track=[run(188,212),run(190,267),run(159,322),run(145,441),run(117,484)];
+      line(track,'rgba(61,49,56,.29)',23);
+      line(track,'rgba(232,222,195,.56)',11);
+      line(track,'rgba(242,244,239,.71)',2.1);
+      const stain=Array.from({length:17},(_,i)=>run(i*16,422+17*Math.cos(.24*i)+random()*3));
+      line(stain,'rgba(50,57,101,.34)',15);
+      line(stain,'rgba(158,106,63,.49)',4);
+      for(let i=0;i<15;i++){
+        const x=14+15*i,y=462-9*Math.cos(i*.68);
+        line([run(x-7,y),run(x,y-3),run(x+7,y)],'rgba(36,28,31,.42)',4);
+        line([run(x-5,y+2),run(x+4,y)],'rgba(249,238,213,.68)',2);
+      }
+    }
+    line([[0,480],[512,480]],'rgba(250,236,213,.65)',7);
     const ash=ctx.createLinearGradient(0,0,512,0);
     ash.addColorStop(0,'rgba(44,42,40,.46)');ash.addColorStop(.18,'rgba(55,48,39,.0)');
     ash.addColorStop(.815,'rgba(55,48,39,.0)');ash.addColorStop(1,'rgba(44,42,40,.44)');
@@ -3085,11 +3179,44 @@ export function createJet(compact=false) {
       const a=TAU*i/10;
       ctx.save();ctx.rotate(a);
       circle(0,.379,.067,'#eef0e8');circle(0,.375,.063,'#677174');circle(0,.369,.054,'#232b30');
+      // Shaded brake stack behind the vent and forged webs between it
+      // and the next opening. All ten openings share the radial atlas.
+      line([[-.044,.352],[.038,.336]],'#515252',.008);
+      line([[-.034,.394],[.046,.379]],'#3f4140',.009);
+      line([[.067,.277],[.103,.382],[.143,.447]],'rgba(63,65,62,.36)',.023);
+      line([[.058,.281],[.094,.383],[.129,.444]],'rgba(249,247,233,.79)',.012);
       circle(0,.262,.016,'#767d7e');circle(0,.262,.011,'#455056');
       circle(.091,.5,.009,'#626e70');ctx.restore();
     }
+    // A clipped balance weight and valve seat on opposite sides of the rim.
+    for(const s of sides){
+      line([[s*.436,-.215],[s*.467,-.149]],'#646666',.038);
+      line([[s*.44,-.214],[s*.47,-.147]],'#b1afa8',.025);
+      line([[s*.45,-.216],[s*.48,-.152]],'#e2ded1',.006);
+    }
+    circle(.144,.439,.036,'#666660');circle(.144,.439,.024,'#ba9c6a');
+    circle(.144,.439,.014,'#292824');
+    for(let i=0;i<100;i++){
+      const a=random()*TAU,r=.913+.082*random();
+      line([[r*Math.cos(a),r*Math.sin(a)],[r*Math.cos(a+.058),r*Math.sin(a+.058)]],
+        i%3?'rgba(104,96,82,.21)':'rgba(12,15,17,.52)',.003+.012*random());
+    }
   });
   const wheelMat=paintMat('tire and wheel',.083,.706,wheelMap,{bumpMap:wheelMap,bumpScale:.00063});
+  // Both faces use the same radial chart. Keep the supple rubber dark,
+  // the bead satin and the exposed hub reflective, in a single draw.
+  wheelMat.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <metalnessmap_fragment>',`
+      #include <metalnessmap_fragment>
+      #ifdef USE_MAP
+        float wheelRadius=length(vMapUv-.5);
+        float wheelRim=1.-smoothstep(.283,.302,wheelRadius);
+        float wheelWear=smoothstep(.43,.485,wheelRadius);
+        roughnessFactor=mix(.768-.176*wheelWear,.388,wheelRim);
+        metalnessFactor=mix(.017,.503,wheelRim);
+      #endif
+    `);
+  };
   const wheels=[];
   function tire(x,y,z,r,w){
     const wheel=part('rolling wheel',[x,y,z],()=>{
@@ -3289,9 +3416,10 @@ export function createJet(compact=false) {
     gears.push([s,unit,door]);
   }
   const poseHook=tailhook(group,{part,rod,turn,loft,inspection,steel});
-  // A torn panel owns its own index list. The wheel can also be replaced
-  // by its flattened copy, so leave both types under damage control.
-  build((owner,material)=>material!==wheelMat&&!surfaces.some(p=>p.owner===owner&&p.material===material));
+  // Tire damage swaps the complete carcass. Torn panels read their original
+  // grid even when the first impact occurs in a distant replay camera.
+  build((owner,material)=>material!==wheelMat);
+  const intact=new Map(levels.map(({mesh,full})=>[mesh,full]));
   // Keep hubs rigid. Only a ruptured tire gets its own deformed carcass.
   // Rotate before flattening, then invert the rotation into mesh space,
   // so the contact patch stays on the runway as the wheel turns.
@@ -3300,12 +3428,15 @@ export function createJet(compact=false) {
     wheel.position.sub(wheel.parent.position);
     const rest=wheel.position.y,skin=wheel.children.find(mesh=>mesh.material===wheelMat);
     const round=skin.geometry;
+    levels.push(ringLevels(skin,36,
+      [2,Array.from({length:43},(_,i)=>i)],
+      [3,[0,3,6,9,13,14,19,28,29,33,36,39,42]]));
     let flat,lastAngle;
     return (distance,stroke,burst)=>{
       wheel.position.y=rest+stroke;
       const blown=side&&side===burst;
       const angle=wheel.rotation.x=(wheel.rotation.x-distance/(blown?.257:r))%TAU;
-      if(!blown){skin.geometry=round;return}
+      if(!blown){if(skin.geometry===flat)skin.geometry=round;return}
       if(!flat)flat=round.clone();
       skin.geometry=flat;
       if(angle===lastAngle)return;
@@ -3409,7 +3540,7 @@ export function createJet(compact=false) {
   }
 
   group.traverse(o=>{if(o.material===visor)o.renderOrder=3;else if(o.material===plexi)o.renderOrder=4;else if(o.material===glass)o.renderOrder=6});
-  const flameFX=createPlume(group,yNozzle);
+  const flameFX=createPlume(group,yNozzle,levels);
   const flareTexture=glowTexture();
   function flare(x,y,z,color,size) {
     const m=new THREE.SpriteMaterial({map:flareTexture,color,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,toneMapped:false});
@@ -3451,12 +3582,14 @@ export function createJet(compact=false) {
     const focal=view ? .5*height*Math.abs(camera.projectionMatrix.elements[5]) : Infinity;
     // A centimetre on the model covers about one pixel at the switch.
     // The dead band avoids toggling the index stream during a gentle orbit.
-    for(const {mesh,full,reduced,release,spans,shorter} of levels){
+    for(const {mesh,full,reduced,distant,release,spans,shorter,farSpans,center} of levels){
       const current=mesh.geometry;
-      if(current!==full&&current!==reduced)continue;
+      if(current!==full&&current!==reduced&&current!==distant)continue;
       const distance=focal/(current===full?95:113);
-      mesh.geometry=eye.distanceToSquared(full.boundingSphere.center)>distance*distance?reduced:full;
-      if(release)release.spans=mesh.geometry===full?spans:shorter;
+      const far=focal/(current===distant?14:11);
+      const d2=eye.distanceToSquared(center??full.boundingSphere.center);
+      mesh.geometry=d2>far*far?distant:d2>distance*distance?reduced:full;
+      if(release)release.spans=mesh.geometry===full?spans:mesh.geometry===distant?farSpans:shorter;
     }
     const distance=eye.distanceTo(head.position);
     const inSeat=view&&distance<.45;
@@ -3560,7 +3693,7 @@ export function createJet(compact=false) {
     }
   }
   update(0);
-  return {group,update,parts,missiles,surfaces,releaseParts,separateParkingPaint,reflection,surfaceEffects};
+  return {group,intact,update,parts,missiles,surfaces,releaseParts,separateParkingPaint,reflection,surfaceEffects};
 }
 
 function glowTexture(){
@@ -3618,7 +3751,7 @@ function augmentor(){
   return geo;
 }
 
-function createPlume(group,y) {
+function createPlume(group,y,levels) {
   const uniforms={
     uCells:{value:flowField()},uClock:{value:0},uBurn:{value:0},uDry:{value:0},
     uMouth:{value:.435},uBreathe:{value:new V()},uEye:{value:new V()}
@@ -3736,6 +3869,12 @@ function createPlume(group,y) {
   }));
   chamber.name='Afterburner throat';
   chamber.renderOrder=10;
+  // The shader supplies the fine scallops after they fall below one pixel.
+  // At range the entire open sleeve and all three gutters share 448 faces.
+  const rings=[0,1,3,5,7,9,10,12,14,15,16,17];
+  levels.push(ringLevels(chamber,128,
+    [2,[...rings,23,31,39,47,55]],
+    [8,[...rings,29,41,55]],new V(0,y,5.96)));
 
   // Draw the exit faces only, including when the camera or its near plane
   // is *inside* the plume. Clip against a finite cylinder, write depth at

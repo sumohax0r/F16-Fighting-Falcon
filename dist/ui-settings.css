@@ -1,0 +1,58 @@
+/* The standard preferences screen shares its outer shell with two other menus. */
+#shade.settingsMode:not(.multiplayerMode,.advancedMode){
+  --rule:rgb(217 232 245 / .19);
+  color:#f3f7fa;
+  background:linear-gradient(110deg,rgb(var(--slate)/.99) 16%,rgb(var(--slate)/.92)),url(title-4k.webp) center/cover;
+}
+#shade.settingsMode :is(.sectionTabs,.configFoot,.settingsGrid .briefing){border-color:var(--rule)}
+#shade.settingsMode .sectionTabs{padding-inline:0;gap:clamp(0px,2vw,36px)}
+#shade.settingsMode .sectionTabs button{
+  color:#bdcbd7;letter-spacing:.075em;padding-inline:.85em;min-height:44px;
+  font-size:clamp(16px,min(1.57vw,2.85vh),36px)
+}
+#shade.settingsMode .sectionTabs button:is(:hover,[aria-selected=true]){color:var(--accent);background:none}
+#shade.settingsMode .sectionTabs button[aria-selected=true]::after{bottom:-1px;height:3px}
+#shade.settingsMode .sectionTabs button:focus-visible{outline-offset:-3px}
+
+/* Keep state (switch position) distinct from the row described at right. */
+#shade.settingsMode #options{min-width:0;scrollbar-color:#abc4d568 transparent}
+#shade.settingsMode #options>.row{
+  border-bottom:1px solid var(--rule);border-left:3px solid transparent;
+  font-family:Cond,sans-serif;letter-spacing:.018em;color:inherit
+}
+#shade.settingsMode #options>button.row{background:transparent;gap:.5em}
+#shade.settingsMode #advancedGraphics :is(b,.icon){color:var(--accent)}
+#shade.settingsMode #options>.row.chosen{
+  border-left-color:var(--accent);background:linear-gradient(90deg,rgb(var(--swatch)/.12),rgb(var(--swatch)/.035))
+}
+#shade.settingsMode #options select[data-set]{color:#d8e6f0}
+#shade.settingsMode #options .chosen select[data-set]{color:var(--accent)}
+@supports not (appearance:base-select){
+  #shade.settingsMode #options .chosen select{
+    background-image:url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16"><path d="M5 9l7 7 7-7" stroke="white" fill="none" stroke-width="2"/></svg>')
+  }
+}
+#shade.settingsMode #options input[type=checkbox]{background:#4b6073;box-shadow:inset 0 0 0 1px #ffffff30}
+#shade.settingsMode #options input[type=checkbox]::before{background:#f3f7fa}
+#shade.settingsMode #options input[type=checkbox]:checked{background:var(--accent)}
+#shade.settingsMode #options input[type=checkbox]:checked::before{background:var(--ink)}
+#shade.settingsMode #options input[type=range]{accent-color:var(--accent);min-width:0}
+#shade.settingsMode #options output{min-width:4ch;text-align:right;font:500 clamp(13px,1.07vw,22px) Mono,monospace}
+#shade.settingsMode #guide .tabs button[aria-pressed=true]{
+  color:var(--accent);border-color:currentColor;background:rgb(var(--swatch)/.085)
+}
+#shade.settingsMode #options :is(button,summary,select,input):focus-visible{outline:2px solid var(--text);outline-offset:-2px}
+#shade.settingsMode #options input:focus-visible{outline-offset:2px}
+#shade.settingsMode .settingsGrid .scope::after{inset:0;clip-path:none;border:1px solid #ffffff38}
+#shade.settingsMode #settingInfo{color:#ccd8e2;line-height:1.45;text-wrap:pretty}
+#shade.settingsMode #detailReadout:not(:empty){padding-top:.85em;border-top:1px solid var(--rule);overflow-wrap:anywhere}
+#shade.settingsMode .configFoot kbd{background:none;border-color:var(--rule);font:500 .77em Mono,monospace}
+
+@media(max-width:760px),(max-height:560px){
+  #shade.settingsMode .sectionTabs{gap:0}
+  #shade.settingsMode .sectionTabs button{flex:1;min-width:0;padding-inline:2px;letter-spacing:.03em;font-size:clamp(14px,4vw,18px)}
+  #shade.settingsMode #options>.row{min-height:44px}
+  #shade.settingsMode #options .soundPicker{min-width:0}
+  #shade.settingsMode #options #hearClick{min-height:44px}
+  #shade.settingsMode #warningGuide{min-inline-size:0}
+}

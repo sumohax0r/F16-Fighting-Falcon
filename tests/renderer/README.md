@@ -1,5 +1,21 @@
 # F-16 Fighting Falcon rendering measurements
 
+## Matched scene testing
+
+Run `python3 tests/renderer/serve.py` from the project directory. Use one tab at a time.
+The [mobile pass](http://127.0.0.1:8442/tests/renderer/scenery.html?suite=mobile&tier=0)
+covers cockpit rain, the pass, the airfield, the river bend, Port Alder and open water.
+The [extended pass](http://127.0.0.1:8442/tests/renderer/scenery.html?suite=extended&tier=4)
+also includes city, offshore, cloud, storm and afterburner views. Use `tier=0` through
+`tier=4` for Ultra Low through Ultra. Append `&scene=wet` to isolate cockpit rain.
+
+Both suites lock adaptive resolution, use the current viewport and pixel ratio, wait for
+streamed scenery and report the drawing buffer dimensions. Keep those dimensions fixed
+between comparisons. Look in `window.sceneryResults` for per-frame intervals, optional
+GPU timer samples and average draw submission time, draw calls and triangles per frame.
+The draw timer includes any driver waits. A phone-size desktop run uses the desktop GPU.
+Use the device itself to judge sustained performance and heat.
+
 ## Decision
 
 Target custom WebGPU for future geometry and lighting work. Keep Three.js r180 with WebGL2 in the live game and as the compatibility path. Require a complete flight with the same effects to beat WebGL2 on target devices before switching. Do not transfer frames between graphics APIs during a flight. Keep the simulation in JavaScript for now.

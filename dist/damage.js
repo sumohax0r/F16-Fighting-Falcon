@@ -9,12 +9,12 @@ export function damageModel(scene,jet){
   const debris=[];
   const max=160,locations=new Float32Array(max*3),colors=new Float32Array(max*3);
   const geom=new T.BufferGeometry();
-  geom.setAttribute('position',new T.BufferAttribute(locations,3));
-  geom.setAttribute('color',new T.BufferAttribute(colors,3));
+  geom.setAttribute('position',new T.BufferAttribute(locations,3).setUsage(T.DynamicDrawUsage));
+  geom.setAttribute('color',new T.BufferAttribute(colors,3).setUsage(T.DynamicDrawUsage));
   const sparks=new T.Points(geom,new T.PointsMaterial({size:.079,vertexColors:true,transparent:true,blending:T.AdditiveBlending,depthWrite:false}));
-  sparks.frustumCulled=false;scene.add(sparks);
+  sparks.visible=false;sparks.frustumCulled=false;scene.add(sparks);
   const particles=Array.from({length:max},()=>({pos:position(),vel:position(),age:3}));
-  let count=0,prev=-1,start=0;
+  let count=0,prev=-1,start=0,live=0;
   function scatter(piece,origin){
     const group=jet.parts[piece];
     if(!group)return;
@@ -44,9 +44,10 @@ export function damageModel(scene,jet){
       spark.vel.addScaledVector(origin.up,random()*19-9).addScaledVector(origin.right,random()*17-8);
       spark.age=0;
     }
+    live=Math.min(max,live+40);
   }
   function reset(){
-    count=0;
+    count=start=live=0;
     for(const part of jet.parts)part.visible=true;
     for(const d of debris)scene.remove(d.obj);
     debris.length=0;particles.forEach(p=>p.age=3);sparks.visible=false;
@@ -70,24 +71,34 @@ export function damageModel(scene,jet){
       d.v.multiplyScalar(1-clamp(d.drag*d.v.length()*dt));
       d.obj.position.addScaledVector(d.v,dt);
       if(d.drag)d.obj.rotateOnAxis(d.spin,(d.drag>.0003?6.3:2.8)*dt);
-      if(d.obj.position.y<Math.max(0,f.ground(d.obj.position.x,d.obj.position.z))+.29){
+      const floor=Math.max(0,f.ground(d.obj.position.x,d.obj.position.z))+.29;
+      if(d.obj.position.y<floor){
         d.v.x*=.76;d.v.z*=.76;d.v.y=Math.abs(d.v.y)*.26;
-        d.obj.position.y=Math.max(.29,f.ground(d.obj.position.x,d.obj.position.z)+.29);
-        if(d.v.length()<1.1)d.drag=0;
+        d.obj.position.y=floor;
+        if(d.v.lengthSq()<1.21)d.drag=0;
       }
       if(d.t>6 || d.obj.position.distanceToSquared(f.pos)>290000){scene.remove(d.obj);debris.splice(i,1)}
     }
+    if(!live)return;
+    // The newest embers occupy the tail of the ring. Once the first
+    // cold one is reached all older slots are cold too.
+    const decay=Math.exp(-dt*.44);
     let n=0;
-    for(const p of particles){
-      if(p.age>.91)continue;
-      p.age+=dt;p.vel.multiplyScalar(Math.exp(-dt*.44));p.vel.y-=dt*9.81;
+    for(;n<live;n++){
+      const p=particles[(start-1-n)%max];
+      p.age+=dt;
+      if(p.age>=1/1.12)break;
+      p.vel.multiplyScalar(decay);p.vel.y-=dt*9.81;
       p.pos.addScaledVector(p.vel,dt);
       p.pos.toArray(locations,n*3);
       const fire=clamp(1-p.age*1.12);
-      colors[n*3]=fire*2;colors[n*3+1]=fire*fire*.75;colors[n*3+2]=fire**4*.21;
-      n++;
+      const hot=fire*fire,white=hot*hot;
+      colors[n*3]=fire*2;colors[n*3+1]=hot*.75+white*.32;colors[n*3+2]=white*.41;
     }
+    live=n;
     geom.setDrawRange(0,n);sparks.visible=n>0;
-    geom.attributes.position.needsUpdate=geom.attributes.color.needsUpdate=true;
+    if(n)for(const attr of [geom.attributes.position,geom.attributes.color]){
+      attr.clearUpdateRanges();attr.addUpdateRange(0,n*3);attr.needsUpdate=true;
+    }
   };
 }

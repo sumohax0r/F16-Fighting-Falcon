@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {Scene} from '../dist/three.module.js';
 import {createTerrain,ground} from '../dist/terrain.js';
-import {Flight,clamp,position} from '../dist/flight.js';
+import {Flight,clamp,position,NM} from '../dist/flight.js';
 import {attach} from '../dist/payload.js';
 import chapter from '../dist/ch13.js';
 import {prepareStoryFlight,tickStoryFlight} from '../dist/story-flights.js';
@@ -129,6 +129,7 @@ test('touchdown reports both assets and carries earned support through either Ch
     assert.ok(m.done);
     assert.match(s.reward,damage?/Deck hit/:/Deck intact/);
     assert.match(s.reward,escortHits?/Vey hit/:/Vey safe/);
+    assert.match(s.reward,damage||escortHits?/ferry through untouched/:/Deck guard earned.*Kite/);
     assert.equal(s.flags.c13,!damage&&!escortHits);
     for(const c14 of [true,false]){
       const next=setup(40,{...s.flags,c14});
@@ -137,6 +138,73 @@ test('touchdown reports both assets and carries earned support through either Ch
       next.f.pos.copy(next.s.mercy.pos).z-=1700;
       tickStoryFlight(next.f,next.m,1/60,quiet,quiet,ground);
       assert.equal(!!next.s.battle.wing,s.flags.c13||c14);
+    }
+  }
+});
+
+test('relay fuel buys a northern join while a slow approach gets a direct route in time',()=>{
+  const {m,f,s}=setup(38,{c12:true});
+  assert.equal(s.reserve,setup().s.reserve+30);
+  Object.assign(s,{phase:'join',beat:1,voiced:1});
+  const [x,y,z]=chapter.spec.route[2];
+  f.pos.set(x+840-10*NM,y,z);
+  f.speed=200;
+  const step=()=>tickStoryFlight(f,m,1/60,quiet,quiet,ground);
+  step();
+  assert.match(s.status,/4:15.*Relay \+30 s/);
+  assert.match(m.text,/North/);
+  s.reserve=85;
+  step();
+  assert.match(m.text,/Fly direct/);
+  assert.match(m.warning,/VEY FUEL/);
+  f.speed=400;
+  step();
+  assert.match(m.text,/North/);
+  assert.equal(m.warning,'');
+});
+
+test('deck cover predicts an exit, allows recovery and judges the actual touchdown',()=>{
+  for(const outside of [false,true]){
+    const {m,f,s}=setup();
+    Object.assign(s,{phase:'cover',beat:2,voiced:2,battle:{escortHits:0},
+      startFinal:s.vey.pos.clone(),transit:120,approach:100});
+    const step=()=>tickStoryFlight(f,m,1/60,quiet,quiet,ground);
+    f.pos.copy(s.deck.pos).x+=2.6*NM;
+    f.forward.set(1,0,0);f.speed=200;
+    step();
+    assert.match(m.warning,/LEAVING COVER/);
+    f.forward.set(-1,0,0);
+    step();
+    assert.equal(m.warning,'');
+    f.pos.copy(s.deck.pos).x+=3*NM+150;
+    s.approach=114;
+    step();
+    assert.match(m.warning,/RETURN TO DECK/);
+    assert.ok(!f.failure);
+    if(!outside)f.pos.x-=500;
+    f.forward.set(1,0,0);
+    s.approach=119;
+    step();
+    if(!outside)assert.equal(m.warning,'');
+    s.approach=120;
+    step();
+    if(outside)assert.match(f.failure,/150 m outside cover.*3 NM/);
+    else assert.ok(m.done&&s.flags.c13);
+  }
+});
+
+test('a dry final pass only forces a loss if the deck was already hit',()=>{
+  for(const damage of [0,1]){
+    const {m,f,s}=setup();
+    Object.assign(s,{phase:'final',beat:2,voiced:2,damage,startFinal:s.vey.pos.clone(),
+      transit:120,approach:100,speed:165,distance:20000,skimmer:{pos:m.path[3].clone()}});
+    m.loadout.missiles=0;
+    tickStoryFlight(f,m,1/60,quiet,quiet,ground);
+    if(damage)assert.match(f.failure,/Keep one shot/);
+    else{
+      assert.ok(!f.failure);
+      assert.equal(m.target,s.deck.pos);
+      assert.match(m.text,/Cover deck within 3 NM/);
     }
   }
 });

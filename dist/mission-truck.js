@@ -175,7 +175,7 @@ function cab(kit){
     bar(iron,[1.158*s,2.895,-3.565],[1.535*s,2.759,-3.727],.049);
     box(rubber,s*1.535,2.531,-3.725,.211,.497,.114,.064);
     box(steel,s*1.535,2.531,-3.786,.173,.41,.059,.064);
-    box(0x7fa1ae,s*1.535,2.531,-3.663,.169,.44,.019,.064);
+    box(0x345461,s*1.535,2.531,-3.663,.169,.44,.019,.064);
     box(iron,s*1.535,2.428,-3.646,.198,.022,.018,.064);
     drum(iron,s*.864,2.03,-3.998,.054,.068,halfPi);
     bar(rubber,[s*.864,2.03,-4.032],[s*.492,2.232,-3.974],.032);
@@ -196,6 +196,21 @@ function cab(kit){
   }
 }
 
+// Bake the reflected horizon separately for each window. The rear panes
+// sit above the windshield midpoint, and the mirrors catch more sky.
+function glazing({position,color,finishCode}){
+  const cab=[new T.Color(0x182f3c),new T.Color(0x608399)];
+  const rear=[new T.Color(0x1a3441),new T.Color(0x53788b)];
+  const mirror=[new T.Color(0x3b5864),new T.Color(0xabced9)];
+  for(let j=0;j<finishCode.count;j++){
+    if(finishCode.getX(j)!==3)continue;
+    const aft=position.getZ(j)>0;
+    const pane=aft?rear:Math.abs(position.getX(j))>1.4?mirror:cab;
+    const shade=position.getY(j)>(aft?3.045:2.5)?pane[1]:pane[0];
+    color.setXYZ(j,shade.r,shade.g,shade.b);
+  }
+}
+
 export function truck(){
   const kit=assembly('Relay maintenance truck');
   runningGear(kit);
@@ -207,19 +222,12 @@ export function truck(){
   terminal(workshop);
   compartments(workshop);
   roadGear(workshop);
+  roofAccess(workshop);
   const detail=workshop.finish().children[0];
   detail.name=detail.parent.name;
   detail.userData.closeFittings=true;
   model.add(detail);
-  // Fade the cab glazing from reflected sky to the dark dashboard.
-  const {position,color}=model.children[0].geometry.attributes;
-  const glass=new T.Color(0x315569),top=new T.Color(0x608399),bottom=new T.Color(0x182f3c);
-  for(let j=0;j<color.count;j++){
-    if(Math.abs(color.getX(j)-glass.r)<1e-6 && Math.abs(color.getY(j)-glass.g)<1e-6){
-      const shade=position.getY(j)>2.5?top:bottom;
-      color.setXYZ(j,shade.r,shade.g,shade.b);
-    }
-  }
+  glazing(model.children[0].geometry.attributes);
   // The sortie pool can give a damaged slot to an intact convoy member
   // on rewind. Save the original buffers only for trucks actually hit.
   let stage=0,original;
@@ -427,6 +435,26 @@ function serviceFittings({box,bar,drum}){
     box(rubber,-.969,6.328,z,.116,.067,.089);
     box(alloy,-.969,6.377,z,.651+.138*j,.035,.044);
   }
+}
+
+function roofAccess({box,part}){
+  // Repeat the grille badge on a blue enamel panel between the hatch
+  // handle and hinges. A single face per chevron keeps the mitres clean.
+  box(0x245165,0,3.235,-2.626,.802,.012,.55);
+  const badge=new T.ShapeGeometry(new T.Shape([
+    [-.33,-.134],[0,.032],[.33,-.134],[.33,-.028],[0,.138],[-.33,-.028]
+  ].map(p=>new T.Vector2(...p)))).rotateX(-halfPi);
+  part(badge,ivory,0,3.246,-2.723,1,1,1);
+  part(badge,edge,0,3.246,-2.529,1,1,1);
+  for(const s of sides){
+    // Pressed channels behind the beacons and sprung hatch catches.
+    for(let j=0;j<3;j++)box(edge,s*(.63+j*.117),3.155,-2.31,.046,.024,.485);
+    box(iron,s*.487,3.218,-2.877,.106,.041,.081);
+    box(bright,s*.491,3.246,-2.877,.063,.022,.062);
+  }
+  // Recessed tread plate where the walkway meets the rear access cover.
+  box(charcoal,.394,3.837,3.284,.827,.015,.269);
+  for(let j=-2;j<=2;j++)box(alloy,.394,3.85,3.284+j*.05,.784,.018,.022);
 }
 
 function terminal({box,bar,part,drum}){

@@ -126,6 +126,7 @@ export function createSceneryStream({load=loadTile,enabled=load!==loadTile||type
   };
   let active=null,side=0,pageBytes=0,pending=0,ready=0,failures=0,disposed=false;
   let clock=0,lastTime,planned=-Infinity,px=0,pz=0,fx=0,fz=0,profile=-1;
+  let missing=0,fading=false;
 
   function cancel(page){
     if(page.request){
@@ -180,6 +181,7 @@ export function createSceneryStream({load=loadTile,enabled=load!==loadTile||type
         uniforms.sceneryTiles.value=texture(1,1);
       }
       slots.fill(null);
+      fading=false;
       side=nextSide;pageBytes=side*side*4;
       active=next;
       table.fill(0);
@@ -193,21 +195,33 @@ export function createSceneryStream({load=loadTile,enabled=load!==loadTile||type
     // predicts a five-second flight corridor without chasing freelook.
     const root=active.pages[0];
     const parents=Math.min(distance(root,x,z),distance(root,ax,az))<=midReach;
+    let candidates=0;
     for(const page of active.pages){
       const now=distance(page,x,z),d=Math.min(now,distance(page,ax,az)+90);
       // Prioritize visible pages over predicted ones, even in a hard turn.
       page.score=page.level===0?0:
         page.level===1?(tier>1&&parents?20000+d:Infinity):
         tier>2&&d<=active.fineReach?60000+(now<=3450?now:3450+d):Infinity;
-      page.wanted=false;
+      if(page.score<Infinity)candidates++;
     }
-    for(let k=0;k<active.capacity;k++){
-      let best=null;
-      for(const p of active.pages)if(!p.wanted&&p.score<(best?.score??Infinity))best=p;
-      if(!best)break;
-      best.wanted=true;best.used=clock;
+    // Most footprints fit entirely. Drop only the excess, breaking ties
+    // from the end so earlier pages still win equal scores.
+    while(candidates>active.capacity){
+      let worst=null;
+      for(const p of active.pages)if(p.score<Infinity&&(!worst||p.score>=worst.score))worst=p;
+      worst.score=Infinity;
+      candidates--;
     }
-    for(const p of active.pages)if(!p.wanted)cancel(p);
+    missing=0;
+    for(const p of active.pages){
+      const wanted=p.score<Infinity;
+      if(wanted!==p.wanted&&p.slot>=0)fading=true;
+      p.wanted=wanted;
+      if(wanted){
+        p.used=clock;
+        if(p.slot<0)missing++;
+      }else cancel(p);
+    }
   }
 
   function pool(){
@@ -227,7 +241,7 @@ export function createSceneryStream({load=loadTile,enabled=load!==loadTile||type
 
   function pump(){
     let upload=null;
-    for(const p of active.pages)if(p.pixels&&p.score<(upload?.score??Infinity))upload=p;
+    if(ready)for(const p of active.pages)if(p.pixels&&p.score<(upload?.score??Infinity))upload=p;
     if(upload){
       // Only replace cold, unpinned layers. A late fetch cannot evict a
       // visible district or overwrite the fallback for a partial refinement.
@@ -245,10 +259,10 @@ export function createSceneryStream({load=loadTile,enabled=load!==loadTile||type
         map.addLayerUpdate(slot);
         map.needsUpdate=true;
         upload.slot=slot;slots[slot]=upload;
-        upload.pixels=null;ready--;
+        upload.pixels=null;ready--;missing--;fading=true;
       }
     }
-    while(pending+ready<2){
+    while(pending+ready<2&&pending+ready<missing){
       let best=null;
       for(const p of active.pages){
         if(!p.wanted||p.slot>=0||p.request||p.pixels||p.retry>clock||p.parent?.slot<0)continue;
@@ -266,18 +280,23 @@ export function createSceneryStream({load=loadTile,enabled=load!==loadTile||type
     const {x,z}=camera.position;
     const travel=Math.min(3000,(flight?.speed||0)*5);
     const ax=x+(flight?.forward?.x||0)*travel,az=z+(flight?.forward?.z||0)*travel;
-    if(profile!==tier||clock-planned>.18||Math.abs(x-px)+Math.abs(z-pz)>180||
-      Math.abs(ax-fx)+Math.abs(az-fz)>300)plan(x,z,ax,az,tier);
+    const moved=x!==px||z!==pz||ax!==fx||az!==fz;
+    if(profile!==tier||moved&&(clock-planned>.18||Math.abs(x-px)+Math.abs(z-pz)>180||
+      Math.abs(ax-fx)+Math.abs(az-fz)>300))plan(x,z,ax,az,tier);
     if(!active)return;
-    pump();
-    fade(dt);
+    // A settled view needs no request scans or uniform rewrites. A failed
+    // fetch still counts as missing until its retry succeeds or we move.
+    if(ready||pending<missing&&pending<2)pump();
+    if(fading)fade(dt);
   }
   function fade(dt){
     const pages=active.pages;
     let changed=false;
+    fading=false;
     for(let i=0;i<count;i++){
       const p=pages[i],a=p.age;
       p.age=p.slot<0?0:p.wanted?Math.min(1,a+dt*2):Math.max(0,a-dt*3);
+      if(p.slot>=0&&(p.wanted?p.age<1:p.age>0))fading=true;
       if(table[2*i+1]!==p.age)changed=true;
       table[2*i]=Math.max(0,p.slot);
       table[2*i+1]=p.age;

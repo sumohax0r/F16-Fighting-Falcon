@@ -21,7 +21,17 @@ function markings(compact){
   canvas.width=canvas.height=compact?n/2:n;
   const c=canvas.getContext('2d'),rand=random(),k=2.36;
   if(compact)c.scale(.5,.5);
-  c.fillStyle='#1d2328';c.fillRect(0,0,n,n);
+  // Texture the enamel once, under the ink. A single tile replaces the
+  // many thousands of individual flecks previously drawn over the legends.
+  const tile=document.createElement('canvas');
+  tile.width=tile.height=192;
+  const enamel=tile.getContext('2d');
+  enamel.fillStyle='#20282d';enamel.fillRect(0,0,192,192);
+  for(let i=0;i<1310;i++){
+    enamel.fillStyle=rand()<.45?'#fff3d317':'#00000030';
+    enamel.fillRect(rand()*192,rand()*192,.5+rand()*1.9,.5+rand()*1.4);
+  }
+  c.fillStyle=c.createPattern(tile,'repeat');c.fillRect(0,0,n,n);
   const skyline=new Uint16Array(n/4);
   const tex=new T.CanvasTexture(canvas);
   tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=8;
@@ -39,7 +49,6 @@ function markings(compact){
     const box=[u/n,1-(v+height)/n,width/n,height/n];
     c.save();c.translate(u,v);c.scale(width/w,height/h);
     c.beginPath();c.rect(-.9,-.9,w+1.8,h+1.8);c.clip();
-    c.fillStyle='#20282d';c.fillRect(-1,-1,w+2,h+2);
     const ink='#e2e2d2';
     const text=(t,x,y,size=4.1,color=ink,weight=600,align='center')=>{
       c.textAlign=align;c.textBaseline='middle';c.font=weight+' '+size+'px Arial, sans-serif';
@@ -56,10 +65,6 @@ function markings(compact){
       c.beginPath();c.arc(x,y,r,0,tau);c.fillStyle=fill;c.fill();
     };
     paint({c,w,h,text,line,rect,disc,ink});
-    for(let i=0;i<w*h*.19;i++){
-      c.fillStyle=rand()<.45?'#fff3d317':'#00000030';
-      c.fillRect(rand()*w,rand()*h,rand()*.8+.2,rand()*.6+.2);
-    }
     c.restore();
     return box;
   }
@@ -302,6 +307,10 @@ function switchPlate(b,x,z,w,d,name,rows){
   pose([x,0,z],null,()=>{
     box([0,-3,0],w,8,d,0x41484b,'paint',2.1);
     label([0,1.12,0],w-2.4,d-2.4,({text,line,rect,disc,w:W,h:H,ink})=>{
+      // The rim catches light where the silkscreen meets the bevel.
+      rect(.45,.45,W-.9,H-.9,'#87989a4d',.52);
+      rect(1.15,1.15,W-2.3,H-2.3,'#080c1048',.86);
+      for(const x of [3.8,W-3.8])for(const y of [3.8,H-3.8])disc(x,y,3.92,'#06080b73');
       text(name,W/2,7.5,5.6);
       line(10,13,W-10,13,'#aab4ac',.53);
       rows.forEach((row,j)=>{
@@ -312,6 +321,11 @@ function switchPlate(b,x,z,w,d,name,rows){
           const [caption,type='switch',position=-.43,top='ON',bottom='OFF']=control;
           const cx=3.5+(i+.5)*step,X=cx-W/2,Z=cy-H/2+1.7;
           text(caption,cx,cy-19,4.42);
+          // Soft contact behind raised hardware survives low shadow settings.
+          if(type!=='lamp'){
+            const r=type==='dial'||type==='light'?min(11.6,step*.21)+1.7:7.8;
+            for(const spread of [3.2,1.9,.8])disc(cx,cy+1.7,r+spread,'#03070a40');
+          }
           if(type==='dial'||type==='light'){
             const radius=min(11.6,step*.21);
             for(let k=-5;k<=5;k++){
@@ -1792,41 +1806,54 @@ function articulatedArm(batch,s,handle,wrist){
   }};
 }
 
-// The static batches span both sides of the tub. Their bounding spheres
-// surround the pilot, even when nearly all of the detail is below the
-// windshield. Keep a short forward-view index list in the same buffer.
-// A box tilted towards the windscreen encloses every omitted triangle.
+// The static batches surround the pilot. Pack triangles in bands below
+// the design eye so forward views submit a single prefix of each index
+// buffer. A wider lens or lower gaze simply includes more of the bands.
 function forwardView(){
-  const tilt=new T.Matrix4().makeRotationX(.68),back=tilt.clone().invert();
-  const clip=new T.Matrix4(),frustum=new T.Frustum(),p=P();
+  const slopes=[.3,.42,.5,.62,.68,.73,.76,.79,.82,.85,.89,.93,1,1.1,1.2,1.35,1.6];
+  const clearance=46,clip=new T.Matrix4();
   return group=>{
     for(const mesh of group.children){
       const g=mesh.geometry,ix=g.index.array,pos=g.attributes.position;
-      if(ix.length<1500)continue;
-      const lower=new T.Box3(),front=[];
-      const height=i=>pos.getY(i)*tilt.elements[5]+pos.getZ(i)*tilt.elements[9];
-      for(let i=0;i<ix.length;i+=3){
-        const a=ix[i],b=ix[i+1],c=ix[i+2];
-        if(max(height(a),height(b),height(c))< -76){
-          for(let j=i;j<i+3;j++)lower.expandByPoint(p.fromBufferAttribute(pos,ix[j]).applyMatrix4(tilt));
-        }else front.push(a,b,c);
+      const band=new Uint8Array(pos.count),ends=new Uint32Array(slopes.length+1);
+      let width=0;
+      for(let i=0;i<pos.count;i++){
+        width=max(width,abs(pos.getX(i)));
+        const y=pos.getY(i)+clearance,z=min(0,pos.getZ(i));
+        let k=0;
+        while(k<slopes.length&&y<slopes[k]*z)k++;
+        band[i]=k;
       }
-      const count=ix.length,short=front.length;
-      if(short>=.8*count)continue;
-      if(short){
-        const index=new ix.constructor(count+short);
-        index.set(ix);index.set(front,count);
-        g.setIndex(new T.BufferAttribute(index,1));
+      // Classify a triangle by its highest vertex. Stable counting sort
+      // keeps the full shadow mesh without a second copy of the indices.
+      const bins=new Uint8Array(ix.length/3);
+      for(let i=0,j=0;i<ix.length;i+=3,j++){
+        const k=min(band[ix[i]],band[ix[i+1]],band[ix[i+2]]);
+        bins[j]=k;ends[k]+=3;
       }
-      g.setDrawRange(0,count);
+      for(let i=1;i<ends.length;i++)ends[i]+=ends[i-1];
+      const cursor=new Uint32Array(ends.length),sorted=new ix.constructor(ix.length);
+      cursor.set(ends.subarray(0,-1),1);
+      for(let i=0,j=0;i<ix.length;i+=3,j++){
+        const k=bins[j],at=cursor[k];
+        cursor[k]+=3;
+        sorted[at]=ix[i];sorted[at+1]=ix[i+1];sorted[at+2]=ix[i+2];
+      }
+      g.index.array=sorted;
+      g.setDrawRange(0,ix.length);
       mesh.onBeforeRender=(renderer,scene,camera)=>{
-        clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(mesh.matrixWorld).multiply(back);
-        if(!frustum.setFromProjectionMatrix(clip).intersectsBox(lower))
-          g.setDrawRange(count,short);
+        clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(mesh.matrixWorld);
+        // Bottom clip plane in local millimetres, y_clip + w_clip >= 0.
+        // A skipped vertex has y < slope * min(z,0) - clearance.
+        // Bound the lateral term across the entire mesh (including yaw).
+        const e=clip.elements,a=e[1]+e[3],b=e[5]+e[7],c=e[9]+e[11],d=e[13]+e[15];
+        if(b<=0||c>0||abs(a)*width+d>=b*clearance)return;
+        for(let i=0;i<slopes.length;i++)if(b*slopes[i]>=-c){
+          g.setDrawRange(0,ends[i]);
+          break;
+        }
       };
-      // Side views, canopy reflections and especially cast shadows always
-      // start with the original geometry, with its draw order unmodified.
-      mesh.onAfterRender=()=>g.setDrawRange(0,count);
+      mesh.onAfterRender=()=>g.setDrawRange(0,sorted.length);
     }
     return group;
   };

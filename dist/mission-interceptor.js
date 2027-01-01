@@ -128,6 +128,25 @@ function airframe(b,detail){
     [-.25,.837,.331,.191],[1.95,.776,.198,.118],[3.25,.754,.045,.027]],16);
   b.hull(slate,0,[[-5.14,-.676,.218,.113,.6],[-4.83,-.69,.284,.164,.57],
     [-3.21,-.724,.342,.169,.59],[-2.98,-.722,.338,.119,.61]],12);
+  // Low, swept radio blades grow out of flared mounting shoes. The
+  // lower one sits between the ducts, clear of the chin fairing.
+  for(const [z,y,k] of [[-.18,1.018,1],[-2.81,-.76,-1]]){
+    const blade=[[-.04,-.24,.27,.074,seam],[.012,-.21,.247,.068,steel],
+      [.035,-.142,.206,.028,slate],[.257,.049,.224,.015,steel],
+      [.284,.081,.221,.011,light],[.285,.087,.215,.002,seam]];
+    detail.surface(steel,8,blade.length-1,(u,v,i,j)=>{
+      const [h,a,b,w,c]=blade[j];
+      return [w*Math.sin(tau*u),y+k*h,z+mix(a,b,.5+.5*Math.cos(tau*u)),c];
+    });
+  }
+  // Offset optical tracker beside the windscreen. A black gasket
+  // separates its convex blue-green lens from the swept fairing.
+  detail.hull(slate,.379,[[-6.722,.58,.009,.01,1,0x91b6b5],[-6.699,.58,.074,.074,1,0x476f79],
+    [-6.648,.58,.12,.12,1,0x213b4d],[-6.594,.58,.137,.137,1,ink],
+    [-6.586,.58,.15,.15,1,light],[-6.553,.57,.169,.17,1,steel],
+    [-6.464,.515,.191,.214,.82,0x798993],[-6.225,.485,.165,.166,.78,steel],
+    [-5.97,.445,.089,.065,.84,slate]],16);
+  cap(detail,0xa0babb,.379,.58,-6.722,.01,8);
 }
 
 // Span stations store the leading edge, trailing edge, camber and thickness.
@@ -292,6 +311,14 @@ function planes(b,s,detail){
     [3,0,.082,.082],[3.2,0,.082,.082],[3.22,0,.082,.082,1,amber],[3.31,0,.082,.082,1,amber],
     [3.34,0,.082,.082],[4.58,0,.082,.082],[4.67,0,.081,.081,1,slate],[5.02,0,.063,.063,1,ink]],12);
   cap(b,s===1?0x4edbbb:0xff5040,x,0,5.02,.063,12);
+  // The outboard navigation lens faces abeam as well as aft. Recess
+  // the reflector behind a rolled rim on the cylindrical tip rail.
+  const lens=[[1,.044,slate],[.97,.082,steel],[.83,.096,light],
+    [.76,.096,ink],[.65,.105,s===1?0x14b493:0xdb382c],[.01,.125,s===1?0x93e3cd:0xff9180]];
+  detail.surface(steel,10,lens.length-1,(u,v,i,j)=>{
+    const [r,w,c]=lens[j];
+    return [x+s*w,.069*r*Math.sin(tau*u),3.694+.192*r*Math.cos(tau*u),c];
+  });
 }
 
 function engine(b,s,detail){
@@ -343,6 +370,15 @@ function engine(b,s,detail){
     detail.panel(seam,[X-.016,-.147,-2.16],[X+.016,-.147,-2.16],
       [X+.009,-.276,-1.716],[X-.009,-.276,-1.716]);
   }
+  // A folded intake guide below the ramp, tied into the duct floor.
+  // The bright leading bevel turns dark as it curves into the throat.
+  const guide=[[-2.211,.007,light],[-2.191,.019,steel],[-2.12,.022,slate],
+    [-1.934,.016,seam],[-1.74,.005,ink]];
+  detail.surface(slate,4,guide.length-1,(u,v,i,j)=>{
+    const [z,w,c]=guide[j],q=(z+2.211)/.471;
+    return [x+s*(.178+.019*q+[-1,-1,0,1,1][i]*w),
+      mix(-.12-.135*q,-.789+.033*q,[0,.95,1,.95,0][i]),z,c];
+  });
   for(const z of [.75,1.51,2.38,3.02])
     accessCover(detail,(u,v,d)=>skin(z+.251*u,s*(8.06+.618*v),d));
   // The outer cooling slots have staggered swept lips casting a shadow
@@ -351,6 +387,15 @@ function engine(b,s,detail){
     const z=-1.692+i*.116+[0,.058,.072,.079][j]+.018*u;
     return [...skin(z,s*(6.82+1.47*u),.009+[0,.044,.044,0][j]*Math.sin(Math.PI*u)),
       [steel,light,slate,ink][j]];
+  });
+  // Paired ventral strakes cant out from the engine bays. Keep the
+  // broad root fillet buried in the curved nacelle, taper to a fine tip.
+  const strake=[[-.824,4.206,5.53,.111,seam],[-.896,4.269,5.56,.096,steel],
+    [-.943,4.337,5.589,.048,slate],[-1.233,4.89,5.704,.027,steel],
+    [-1.294,5.034,5.718,.019,slate],[-1.295,5.055,5.702,.003,seam]];
+  detail.surface(steel,10,strake.length-1,(u,v,i,j)=>{
+    const [h,a,b,w,c]=strake[j],t=.5-.5*Math.cos(tau*u);
+    return [x+s*(.166-.38*(h+.89)+w*Math.sin(tau*u)*(1.28-.64*t)),h,mix(a,b,t),i===0||i===10?light:c];
   });
   // Articulated petals with raised stiffeners, a scalloped inner edge
   // and the interleaved dark seal strips showing between petals.

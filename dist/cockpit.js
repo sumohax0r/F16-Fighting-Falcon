@@ -3,7 +3,52 @@ import {RAD, NM, clamp, headingText} from './flight.js';
 const {PI,sin,cos,atan2,round,max,min,abs,hypot} = Math;
 const TAU=2*PI, green='#97ff98', mint='#96edc0', dim='#55a586', aqua='#74def7', amber='#ffd874', bone='#c2caca';
 const R=87;
+const home={x:2000,z:0};
+const compass=Array.from({length:12},(_,i)=>{
+  const h=i*30*RAD;
+  return {x:sin(h),y:-cos(h),label:['N',3,6,'E',12,15,'S',21,24,'W',30,33][i]};
+});
+
+// Keep the etched markings in local coordinates. A single path works at
+// any atlas scale, on both displays, without an extra texture or upload.
+function marking(build,color,width){
+  let path;
+  return c=>{
+    c.strokeStyle=color;c.lineWidth=width;
+    if(typeof Path2D==='undefined'){
+      c.beginPath();build(c);c.stroke();
+    }else{
+      if(!path){path=new Path2D();build(path)}
+      c.stroke(path);
+    }
+  };
+}
+const raster=marking(p=>{
+  for(let y=-86;y<=86;y+=3){p.moveTo(-87,y);p.lineTo(87,y)}
+},'#050f0b2b',.78);
+const grid=marking(p=>{
+  for(let j=-2;j<=2;j++){
+    p.moveTo(j*31,-51);p.lineTo(j*31,59);
+    if(abs(j)<2){p.moveTo(-61,j*28);p.lineTo(61,j*28)}
+  }
+},'#356353',.62);
+const graduations=marking(p=>{
+  for(let j=-2;j<=2;j++){p.moveTo(j*31,-59);p.lineTo(j*31,-54)}
+  for(let i=1;i<8;i++)for(const side of [-1,1]){
+    const y=58-i*111/8;
+    p.moveTo(side*62,y);p.lineTo(side*(i%2?60:58),y);
+  }
+},mint,1.1);
+const rose=marking(p=>{
+  for(let i=0;i<72;i++){
+    const x=sin(i*5*RAD),y=-cos(i*5*RAD),r=i%6===0?66:i%2===0?68:69.5;
+    p.moveTo(x*r,y*r);p.lineTo(x*71,y*71);
+  }
+},mint,1.08);
+
+const palettes=new WeakMap();
 const record=(ctx)=>{
+  if(palettes.has(ctx))return palettes.get(ctx);
   const c=ctx;
   function line(x,y,u,v,col,w=1){
     c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.lineWidth=w;c.strokeStyle=col;c.stroke();
@@ -35,7 +80,9 @@ const record=(ctx)=>{
     const g=c.createLinearGradient(x,y,u,v);
     colors.forEach((z,i)=>g.addColorStop(i/(colors.length-1),z));return g;
   }
-  return {c,line,poly,box,disc,label,shade};
+  const tools={c,line,poly,box,disc,label,shade};
+  palettes.set(c,tools);
+  return tools;
 };
 
 function mfd(p,f,nav,side){
@@ -44,7 +91,7 @@ function mfd(p,f,nav,side){
   box(-R,-R,R*2,R*2,shade(-60,-94,63,87,'#112b28','#061e1a','#021614','#071916'),3);
   c.clip();c.lineCap='round';
   const tgt=nav.target;
-  const home={x:2000,z:0}, mapTarget=tgt||home;
+  const mapTarget=tgt||home;
   const s=sin(f.heading),k=cos(f.heading);
   const distance=hypot(mapTarget.x-f.pos.x,mapTarget.z-f.pos.z)/NM;
   const range=distance<2?5:distance<8?10:distance<17?20:40;
@@ -58,16 +105,16 @@ function mfd(p,f,nav,side){
     label('RWS',-21,-75,10.6,mint,'center',true);
     label('NORM',30,-75,10.3,green,'center',true);
     label('HI',78,-75,10.6,mint,'right',true);
-    for(let j=-2;j<=2;j++){
-      const x=31*j;
-      line(x,-51,x,59,'#326051',.58);
-      line(x,-59,x,-54,green,1.19);
-      if(j!==0)label(String(3*abs(j))+ (j<0?'L':'R'),x,-64,7.5,mint);
-      if(abs(j)<2)line(-61,j*28,61,j*28,'#376554',.62);
-    }
+    grid(c);graduations(c);
+    for(let j=-2;j<=2;j++)if(j)label(String(3*abs(j))+(j<0?'L':'R'),31*j,-64,7.5,mint);
     line(-62,-53,62,-53,dim,.94);line(-62,58,62,58,dim,.94);
-    const scanX=59*sin(f.time*2.45);
-    box(scanX-10,-51,19,108,shade(scanX-10,0,scanX+9,0,'#63ff9700','#73ff9921','#63ff9700'));
+    // Let the afterglow trail the beam and fold back smoothly at each stop.
+    const phase=f.time*2.45,scanX=59*sin(phase),tail=7*cos(phase);
+    const start=scanX-10-tail,end=scanX+10-tail;
+    const glow=c.createLinearGradient(start,0,end,0);
+    glow.addColorStop(0,'#63ff9700');glow.addColorStop((10+tail)/20,'#73ff9938');glow.addColorStop(1,'#63ff9700');
+    const left=max(-62,start);
+    box(left,-51,min(62,end)-left,108,glow);
     line(scanX,-51,scanX,57,'#8ffdadd4',1.28);
     const [x,y]=projection(mapTarget,58,110/range);
     const az=atan2(x,58-y);
@@ -88,14 +135,12 @@ function mfd(p,f,nav,side){
     for(const r of [24,47,71]){
       disc(0,origin,r,null,r===71?'#4a9274':'#386954',1.05);
     }
-    for(let i=0;i<36;i++){
-      const h=i*10*RAD-f.heading;
-      const a=sin(h),b=-cos(h);
-      line(a*68,origin+b*68,a*71,origin+b*71,mint,1.1);
-      if(i%3===0 && b<.78) {
-        label(({0:'N',9:'E',18:'S',27:'W'})[i]||i,a*61,origin+b*61,9.4,aqua,'center',true);
-      }
+    c.save();c.translate(0,origin);c.rotate(-f.heading);rose(c);c.restore();
+    for(const tick of compass){
+      const a=tick.x*k+tick.y*s,b=tick.y*k-tick.x*s;
+      if(origin+b*61<58)label(tick.label,a*61,origin+b*61,9.4,aqua,'center',true);
     }
+    poly([-3,-59,3,-59,0,-54],green);
     c.save();disc(0,origin,68,null);c.clip();
     const [x,y]=projection(home,origin,scale);
     c.save();c.translate(x,y);c.rotate(-f.heading);
@@ -113,9 +158,11 @@ function mfd(p,f,nav,side){
     }
     if(tgt){
       const [u,v]=projection(tgt,origin,scale);
-      const factor=min(1,65/max(1,hypot(u,v-origin)));
+      // The lower data strip crops the compass. Keep the whole diamond
+      // above it, sliding along the same bearing as an off-scale steerpoint.
+      const factor=min(1,61/max(1,hypot(u,v-origin)),(55-origin)/max(1,v-origin));
       const xx=u*factor,yy=origin+(v-origin)*factor;
-      poly([xx,yy-6,xx+5,yy,xx,yy+6,xx-5,yy],null,amber,1.72);
+      poly([xx,yy-6,xx+5,yy,xx,yy+6,xx-5,yy],'#ffd8742e',amber,1.72);
     }
     c.restore();
     poly([0,5,2,15,11,19,11,21,2,20,1,26,5,28,-5,28,-1,26,-2,20,-11,21,-11,19,-2,15],mint);
@@ -128,7 +175,7 @@ function mfd(p,f,nav,side){
     label(tgt?'STPT '+String((nav.index||0)+1).padStart(2,'0'):'BASE',-79,74,10.4,amber,'left',true);
     label(distance.toFixed(1)+' NM',78,74,10.4,green,'right',true);
   }
-  for(let y=-86;y<=86;y+=3)line(-87,y,87,y,'#050f0b2b',.78);
+  raster(c);
   poly([-87,-87,87,-87,87,-78,-87,-29],'#aae7ef0b');
   c.restore();
 }

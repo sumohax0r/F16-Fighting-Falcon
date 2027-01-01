@@ -56,10 +56,11 @@ export function scatterStones(u,i,j,span,ground){
   const c=Math.ceil((x0+span)/25)+1608,d=Math.ceil((z0+span)/25)+2448;
   if(a<0||b<0||c>=4096||d>=4096)return bare;
   let low=Infinity,high=-Infinity;
-  for(let v=b;v<=d;v++)for(let h=a;h<=c;h++){
+  survey:for(let v=b;v<=d;v++)for(let h=a;h<=c;h++){
     const k=(h+v*4096)*4;
     const y=(field[k]<<4)+(field[k+1]>>4)-224;
     low=min(low,y);high=max(high,y);
+    if(low<19&&high>=-2)break survey;
   }
   if(high< -2)return bare;
   let seed=Math.imul(i,0x1f1f1f1f)^Math.imul(j,0x71e531cb)^0x68c70e67;
@@ -111,11 +112,12 @@ export function scatterStones(u,i,j,span,ground){
       const w=ledge?radius*(.62+.23*rand()):n?radius*(.12+.53*rand()**1.42):radius;
       const theta=ledge?angle+.47*(rand()-.5):bearing+(rand()-.5)*(bank>.45?4.8:3.7);
       const r=ledge?shelf*min(18,radius+.62*w):n?min(18,radius*(.67+.97*rand())+.31*w):0;
-      const xx=x+r*cos(theta),zz=z+r*sin(theta);
+      const xx=r?x+r*cos(theta):x,zz=r?z+r*sin(theta):z;
       const h=w*aspect*(n?.46+.48*rand():1);
       const yy=n?ground(xx,zz):base;
       if(yy< -1.8||yy+h*.8<.05||yy>3800||n&&!clear(streets,xx,zz,w))continue;
-      if(yy>24&&h<5.5&&yy-coarseGround(field,xx,zz)>h)continue;
+      const gap=yy<=24?0:h<5.5?yy-coarseGround(field,xx,zz):5.5;
+      if(gap>h)continue;
       const dx=(ground(xx+w,zz)-ground(xx-w,zz))*.5/w;
       const dz=(ground(xx,zz+w)-ground(xx,zz-w))*.5/w;
       if(dx*dx+dz*dz>2.95)continue;
@@ -139,14 +141,20 @@ export function clearStoneRoots(tile,bands,x0,z0,span){
     const x=rocks[k],z=rocks[k+2],w=rocks[k+3]+.45,d=rocks[k+5]+.45,r=max(w,d)*1.5;
     if(x+r<x0||z+r<z0||x-r>x0+span||z-r>z0+span)continue;
     const c=cos(rocks[k+6]),s=sin(rocks[k+6]);
-    let count=0;
+    // Move whole runs of surviving roots. A single overlap near the
+    // start of a dense grove otherwise moves each later trunk separately.
+    let count=0,start=0;
     for(let n=0;n<end;n+=10){
       const dx=data[n]-x,dz=data[n+2]-z;
-      if(abs(dx)<r&&abs(dz)<r&&((dx*c+dz*s)/w)**2+((dz*c-dx*s)/d)**2<1.23)continue;
-      if(n!==count)data.copyWithin(count,n,n+10);
-      count+=10;
+      if(abs(dx)>=r||abs(dz)>=r||((dx*c+dz*s)/w)**2+((dz*c-dx*s)/d)**2>=1.23)continue;
+      if(count<start&&start<n)data.copyWithin(count,start,n);
+      count+=n-start;
+      start=n+10;
     }
-    end=count;
+    if(start){
+      if(start<end)data.copyWithin(count,start,end);
+      end=count+end-start;
+    }
   }
   if(end<data.length)tile.data=data.subarray(0,end);
 }

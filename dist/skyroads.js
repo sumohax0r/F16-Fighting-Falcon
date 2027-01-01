@@ -66,6 +66,27 @@ function skyline(city,buildings){
     top:index(b.z-city.z-b.d*Math.abs(b.dx)-b.w*Math.abs(b.dz)),
     bottom:index(b.z-city.z+b.d*Math.abs(b.dx)+b.w*Math.abs(b.dz))
   }));
+  // One 48 m cell stores the tallest possible occluder for each of four
+  // minimum sun elevations. Even with the lowest sun the ray ends at
+  // 315 m. Include the height map's bilinear footprint on all four sides.
+  // These are upper bounds, so knocking down a tower never invalidates
+  // the table. The actual hit still comes from the live map below.
+  const tiles=size/8,ceilings=new Uint8Array(tiles*tiles*4);
+  const rises=[.02,.22,.42,.65];
+  for(const {b,left,right,top,bottom} of lots){
+    const height=Math.min(255,Math.ceil((b.eaves-city.y)/2));
+    for(let channel=0;channel<4;channel++){
+      const pad=1+Math.min(315,height*2/rises[channel])/6;
+      const x0=Math.max(0,Math.floor((left-pad)/8)),x1=Math.min(tiles,(right+pad)/8);
+      const z0=Math.max(0,Math.floor((top-pad)/8)),z1=Math.min(tiles,(bottom+pad)/8);
+      for(let z=z0;z<z1;z++)for(let x=x0;x<x1;x++){
+        const i=(z*tiles+x)*4+channel;
+        if(ceilings[i]<height)ceilings[i]=height;
+      }
+    }
+  }
+  const bounds=new T.DataTexture(ceilings,tiles,tiles,T.RGBAFormat);
+  bounds.needsUpdate=true;
   function update(){
     let dirty=false;
     for(const lot of lots){
@@ -93,7 +114,7 @@ function skyline(city,buildings){
     if(dirty)map.needsUpdate=true;
   }
   update();
-  return {map,update};
+  return {map,bounds,update};
 }
 
 // The downtown grid crosses long straight segments between survey points.
@@ -429,9 +450,9 @@ function pavement(city){
 }
 
 export function createStreets(parent,city,uniforms,common,buildings){
-  const {map,update}=skyline(city,buildings);
+  const {map,bounds,update}=skyline(city,buildings);
   const material=new T.ShaderMaterial({
-    uniforms:{...uniforms,towerMap:{value:map},cityStyle:{value:city.style}},
+    uniforms:{...uniforms,towerMap:{value:map},roofBounds:{value:bounds},cityStyle:{value:city.style}},
     side:T.DoubleSide,polygonOffset:true,polygonOffsetUnits:-2,
     vertexShader:`
       attribute vec4 course;
@@ -449,7 +470,7 @@ export function createStreets(parent,city,uniforms,common,buildings){
         gl_Position=projectionMatrix*eye;
       }`,
     fragmentShader:common+craterShader+urbanFilm+`
-      uniform sampler2D towerMap;
+      uniform sampler2D towerMap,roofBounds;
       uniform float cityStyle;
       varying vec2 localPoint;
       varying vec4 route;
@@ -462,13 +483,17 @@ export function createStreets(parent,city,uniforms,common,buildings){
       ${laneArrows}
       float streetShade(vec2 p){
         float shade=0.,travel=3.;
+        float rise=max(.02,sun.y);
+        vec4 heights=textureLod(roofBounds,p/4608.+.5,0.);
+        float highest=510.*(rise>=.65?heights.a:rise>=.42?heights.b:rise>=.22?heights.g:heights.r);
         // The coarsest profiles trade penumbra detail for fewer samples.
         float stride=fidelityTier<.5?2.4:fidelityTier<1.5?1.55:1.;
         for(int i=0;i<16;i++){
+          if(rise*travel>=highest)break;
           vec2 uv=(p+sun.xz*travel)/4608.+.5;
           if(any(greaterThan(abs(uv-.5),vec2(.5))))break;
           float h=textureLod(towerMap,uv,0.).r*510.;
-          shade=max(shade,smoothstep(0.,5.+travel*.08,h-max(.02,sun.y)*travel));
+          shade=max(shade,smoothstep(0.,5.+travel*.08,h-rise*travel));
           if(shade>.98)break;
           travel+=stride*(travel*.12+7.);
           if(travel>315.)break;
@@ -505,7 +530,7 @@ export function createStreets(parent,city,uniforms,common,buildings){
         float a=abs(route.x),s=route.y,halfRoad=route.z,id=route.w;
         float fine=1.-smoothstep(.5,2.,pixel);
         vec3 paint;
-        float glow=0.,gutter=0.;
+        float glow=0.,gutter=0.,rut=0.;
         vec2 pavement=abs(mod(p+1.5,3.)-1.5);
         float joint=stripe(min(pavement.x,pavement.y),.038,pixel);
         vec3 stone=vec3(.22,.223,.21)*(.61+.41*grit.g+.26*stain.x-.31*joint);
@@ -590,86 +615,106 @@ export function createStreets(parent,city,uniforms,common,buildings){
         }else{
           float kerb=a-halfRoad;
           float nearEnd=min(crossing.x,crossing.y);
-          float lanes=halfRoad>=10.?3.:halfRoad>=7.?2.:1.;
-          float lane=(halfRoad-.6)/lanes;
-          float wear=abs(mod(a,lane)-lane*.5);
           float openRoad=smoothstep(5.,5.6,nearEnd);
-          float dash=stripe(mod(s+5.,10.)-5.,1.65,pixel);
-          float divider=stripe(a-lane,.09,pixel)*step(2.,lanes);
-          divider+=stripe(a-2.*lane,.09,pixel)*step(3.,lanes);
-          float trim=stripe(kerb+.61,.085,pixel)*step(7.,halfRoad);
-          float centre=halfRoad>=10.?stripe(a-.17,.075,pixel):
-            stripe(a,.085,pixel)*step(6.,halfRoad);
-          // The stop bar faces incoming traffic only, on opposite
-          // halves of the road at the two ends of the block.
-          float incoming=crossing.x<crossing.y?route.x:-route.x;
-          float stopBar=stripe(nearEnd-4.65,.23,pixel)*step(.16,incoming);
-          float zebra=stripe(nearEnd-2.05,1.4,pixel)*stripe(mod(a,1.2)-.6,.3,pixel);
-          float white=max(stopBar,zebra)*step(a,halfRoad-.55)*(1.-step(1.5,kind));
-          white=max(white,max(trim,divider*dash)*openRoad);
-          if(turns>0.&&incoming>0.&&kerb<-.6&&abs(nearEnd-15.)<3.5&&pixel<1.4){
-            float exits=crossing.x<crossing.y?mod(turns,8.):floor(turns*.125);
-            white=max(white,laneArrow(incoming,nearEnd-15.,lane,lanes,exits,pixel));
-          }
-          tar*=1.-.14*stripe(wear-.88,.32,pixel)-.21*stripe(kerb+.27,.2,pixel);
-          gutter=stripe(kerb+.45,.35,pixel)*openRoad;
-          if(fidelityTier>1.5&&pixel<1.&&id>=0.){
-            // Rubber accumulates just before a stop. Worn paint reveals
-            // the same asphalt as the unmarked part of that lane.
-            float brake=step(.16,incoming)*smoothstep(3.,5.,nearEnd)*
-              (1.-smoothstep(6.,23.+11.*stain.g,nearEnd));
-            float tread=stripe(wear-.81,.21,pixel);
-            float resolved=1.-smoothstep(.16,1.,pixel);
-            enamel*=1.-resolved*clamp(.51*brake*tread+.81*smoothstep(.69,.97,grit.r),0.,.86);
-            tar*=1.-resolved*(.39*brake*tread*(.52+.67*grit.y)+.18*gutter);
-            if(fidelityTier>2.5){
-              // Lengthwise utility repairs with a bitumen edge. Vary the
-              // repair interval and length independently on either side.
-              float slot=s+id*3.4+sign(route.x)*19.;
-              float section=floor(slot/53.);
-              float seed=fract((section+id*1.72)*.618034);
-              float cut=max(abs(mod(slot,53.)-27.)-3.-12.*seed,
-                abs(kerb+1.7+seed)-.53)+.12*(grit.g-.5);
-              float repair=(1.-smoothstep(-pixel,pixel,cut))*openRoad*resolved;
-              tar*=1.-repair*(.13+.25*stain.r)-.41*stripe(cut,.066,pixel)*openRoad*resolved;
-              // Cast iron covers occupy a subset of the repaired trenches.
-              // Keep lifting slots and the diamond tread off the paint.
-              if(seed>.42&&kind<1.5&&nearEnd>19.&&pixel<.46){
-                vec2 lid=vec2(kerb+1.7+seed,mod(slot,53.)-27.);
-                float radius=length(lid);
-                if(radius<.72){
-                  vec2 mesh=abs(mod(vec2(lid.x+lid.y,lid.x-lid.y),.121)-.0605);
-                  float ridges=stripe(min(mesh.x,mesh.y),.015,pixel);
-                  float ring=stripe(radius-.32,.028,pixel);
-                  float key=stripe(abs(lid.x)-.22,.045,pixel)*stripe(lid.y,.063,pixel);
-                  vec3 iron=vec3(.063,.065,.066)*(.69+.58*ridges+.94*ring-.59*key);
-                  tar=mix(tar,iron,stripe(radius,.39,pixel)*(1.-smoothstep(.08,.46,pixel)));
+          // Sidewalk and carriageway share a batch and lamp stations.
+          // Only the asphalt needs lane masks, markings and repair detail.
+          paint=stone;
+          if(id>=0.){
+            float lanes=halfRoad>=10.?3.:halfRoad>=7.?2.:1.;
+            float lane=(halfRoad-.6)/lanes;
+            float wear=abs(mod(a,lane)-lane*.5);
+            float dash=stripe(mod(s+5.,10.)-5.,1.65,pixel);
+            float divider=stripe(a-lane,.09,pixel)*step(2.,lanes);
+            divider+=stripe(a-2.*lane,.09,pixel)*step(3.,lanes);
+            float trim=stripe(kerb+.61,.085,pixel)*step(7.,halfRoad);
+            float centre=halfRoad>=10.?stripe(a-.17,.075,pixel):
+              stripe(a,.085,pixel)*step(6.,halfRoad);
+            // The stop bar faces incoming traffic only, on opposite
+            // halves of the road at the two ends of the block.
+            float incoming=crossing.x<crossing.y?route.x:-route.x;
+            float stopBar=stripe(nearEnd-4.65,.23,pixel)*step(.16,incoming);
+            float zebra=stripe(nearEnd-2.05,1.4,pixel)*stripe(mod(a,1.2)-.6,.3,pixel);
+            float white=max(stopBar,zebra)*step(a,halfRoad-.55)*(1.-step(1.5,kind));
+            white=max(white,max(trim,divider*dash)*openRoad);
+            if(turns>0.&&incoming>0.&&kerb<-.6&&abs(nearEnd-15.)<3.5&&pixel<1.4){
+              float exits=crossing.x<crossing.y?mod(turns,8.):floor(turns*.125);
+              white=max(white,laneArrow(incoming,nearEnd-15.,lane,lanes,exits,pixel));
+            }
+            float track=stripe(wear-.88,.32,pixel);
+            tar*=1.-.14*track-.21*stripe(kerb+.27,.2,pixel);
+            // Stagger resurfacing by lane. Weathered lifts fade to warm grey,
+            // with an irregular sealed joint where the next pour starts.
+            if(fidelityTier>1.5&&kind<1.5&&pixel<4.){
+              float strip=min(lanes-1.,floor(a/lane))+id*3.+step(0.,route.x)*.73;
+              float run=s*.014+fract(strip*.382)+.013*(grit.y-.5)+.031*(stain.x-.5);
+              float age=fract(strip*.7549+floor(run)*.618);
+              float blend=(1.-smoothstep(.6,4.,pixel))*openRoad;
+              float jointDist=min(abs(fract(run+.5)-.5)/.014,lane*.5-wear);
+              float seal=stripe(jointDist,.044,pixel);
+              tar*=1.+blend*((age-.5)*vec3(.32,.24,.15)-.49*seal);
+              rut=blend*track*(.31+.69*age);
+            }
+            gutter=stripe(kerb+.45,.35,pixel)*openRoad;
+            if(fidelityTier>1.5&&pixel<1.){
+              // Rubber accumulates just before a stop. Worn paint reveals
+              // the same asphalt as the unmarked part of that lane.
+              float brake=step(.16,incoming)*smoothstep(3.,5.,nearEnd)*
+                (1.-smoothstep(6.,23.+11.*stain.g,nearEnd));
+              float tread=stripe(wear-.81,.21,pixel);
+              float resolved=1.-smoothstep(.16,1.,pixel);
+              enamel*=1.-resolved*clamp(.51*brake*tread+.81*smoothstep(.69,.97,grit.r),0.,.86);
+              tar*=1.-resolved*(.39*brake*tread*(.52+.67*grit.y)+.18*gutter);
+              if(fidelityTier>2.5){
+                // Lengthwise utility repairs with a bitumen edge. Vary the
+                // repair interval and length independently on either side.
+                float slot=s+id*3.4+sign(route.x)*19.;
+                float section=floor(slot/53.);
+                float seed=fract((section+id*1.72)*.618034);
+                float cut=max(abs(mod(slot,53.)-27.)-3.-12.*seed,
+                  abs(kerb+1.7+seed)-.53)+.12*(grit.g-.5);
+                float repair=(1.-smoothstep(-pixel,pixel,cut))*openRoad*resolved;
+                tar*=1.-repair*(.13+.25*stain.r)-.41*stripe(cut,.066,pixel)*openRoad*resolved;
+                // Cast iron covers occupy a subset of the repaired trenches.
+                // Keep lifting slots and the diamond tread off the paint.
+                if(seed>.42&&kind<1.5&&nearEnd>19.&&pixel<.46){
+                  vec2 lid=vec2(kerb+1.7+seed,mod(slot,53.)-27.);
+                  float radius=length(lid);
+                  if(radius<.72){
+                    vec2 mesh=abs(mod(vec2(lid.x+lid.y,lid.x-lid.y),.121)-.0605);
+                    float ridges=stripe(min(mesh.x,mesh.y),.015,pixel);
+                    float ring=stripe(radius-.32,.028,pixel);
+                    float key=stripe(abs(lid.x)-.22,.045,pixel)*stripe(lid.y,.063,pixel);
+                    vec3 iron=vec3(.063,.065,.066)*(.69+.58*ridges+.94*ring-.59*key);
+                    tar=mix(tar,iron,stripe(radius,.39,pixel)*(1.-smoothstep(.08,.46,pixel)));
+                  }
                 }
               }
             }
+            tar=mix(tar,vec3(.78,.48,.10),centre*enamel*openRoad);
+            tar=mix(tar,vec3(.66,.65,.59),white*enamel);
+            // Raised reflectors sit in the gaps in the dashed lines.
+            // The amber pair follows the double yellow down the avenue.
+            if(halfRoad>=7.&&pixel<.65){
+              float bead=stripe(mod(s,10.)-5.,.105,pixel)*openRoad*(1.-smoothstep(.16,.65,pixel));
+              float amber=stripe(a-.36,.074,pixel)*step(10.,halfRoad);
+              float lens=max(amber,divider)*bead;
+              tar=mix(tar,mix(vec3(.72,.72,.68),vec3(.84,.42,.055),amber),lens);
+              glow+=.25*night*lens;
+            }
+            // Saw-cut induction loops sit behind the incoming stop line.
+            if(pixel<.45&&incoming>0.&&lanes>=2.&&nearEnd<10.&&kerb<-.6){
+              float loopEdge=max(wear-.31*lane,abs(nearEnd-7.6)-1.65);
+              tar*=1.-.63*stripe(loopEdge,.042,pixel)*(1.-smoothstep(.18,.45,pixel));
+            }
+            paint=tar;
           }
-          tar=mix(tar,vec3(.78,.48,.10),centre*enamel*openRoad);
-          tar=mix(tar,vec3(.66,.65,.59),white*enamel);
-          // Raised reflectors sit in the gaps in the dashed lines.
-          // The amber pair follows the double yellow down the avenue.
-          if(halfRoad>=7.&&id>=0.&&pixel<.65){
-            float bead=stripe(mod(s,10.)-5.,.105,pixel)*openRoad*(1.-smoothstep(.16,.65,pixel));
-            float amber=stripe(a-.36,.074,pixel)*step(10.,halfRoad);
-            float lens=max(amber,divider)*bead;
-            tar=mix(tar,mix(vec3(.72,.72,.68),vec3(.84,.42,.055),amber),lens);
-            glow+=.25*night*lens;
-          }
-          paint=id<0.?stone:tar;
           paint+=.10*stripe(kerb-.17,.18,pixel);
           // Warmer pools on side streets. Vary spacing, side, brightness
           // and unlit stretches instead of drawing a continuous row of dots.
           id=id<0.?-id-3.:id;
           float period=halfRoad>9.?39.:51.+mod(id*13.,16.);
           float phase=s+id*13.4+step(0.,route.x)*period*.43;
-          float lamp=floor(phase/period);
-          float bulb=fract(sin(lamp*31.72+id*5.62+cityStyle+sign(route.x))*820.16);
           vec2 gap=vec2(kerb-.75,mod(phase,period)-period*.5);
-          float dist=length(gap);
           // Road coordinates stay in metres round bends. Share the light
           // spacing with the pole sockets and the adjacent gutter inlets.
           if(pixel<1.&&abs(kerb)<2.&&kind<1.5){
@@ -690,13 +735,8 @@ export function createStreets(parent,city,uniforms,common,buildings){
               paint=mix(paint,caution,detail*apron*stripe(kerb-.73,.36,pixel));
               float flange=max(abs(gap.x),abs(gap.y));
               paint=mix(paint,vec3(.072,.083,.09),detail*openRoad*stripe(flange,.29,pixel));
-              paint+=detail*openRoad*.13*stripe(dist-.16,.044,pixel);
+              paint+=detail*openRoad*.13*stripe(length(gap)-.16,.044,pixel);
             }
-          }
-          // Saw-cut induction loops sit behind the incoming stop line.
-          if(pixel<.45&&incoming>0.&&lanes>=2.&&nearEnd<10.&&kerb<-.6){
-            float loopEdge=max(wear-.31*lane,abs(nearEnd-7.6)-1.65);
-            paint*=1.-.63*stripe(loopEdge,.042,pixel)*(1.-smoothstep(.18,.45,pixel));
           }
           if(kind>.5){
             // A narrow pavement beside the houses. Farther out the
@@ -705,10 +745,15 @@ export function createStreets(parent,city,uniforms,common,buildings){
             float verge=kind>1.5?smoothstep(-.63,1.78,edge):smoothstep(1.38,1.92,edge);
             paint=mix(paint,lawn,verge);
           }
-          float power=smoothstep(.08,.38,bulb)*(halfRoad>9.?.68:.84);
-          if(kind>1.5)power*=.16*smoothstep(.52,.78,bulb);
-          glow+=night*power*smoothstep(1.,5.,nearEnd)*(.23*exp(-.015*dist*dist)+
-            .98*exp(-dist*dist/(2.+.3*pixel*pixel))/(1.+.11*pixel*pixel));
+          if(night>0.){
+            float lamp=floor(phase/period);
+            float bulb=fract(sin(lamp*31.72+id*5.62+cityStyle+sign(route.x))*820.16);
+            float power=smoothstep(.08,.38,bulb)*(halfRoad>9.?.68:.84);
+            if(kind>1.5)power*=.16*smoothstep(.52,.78,bulb);
+            float radius2=dot(gap,gap);
+            glow+=night*power*smoothstep(1.,5.,nearEnd)*(.23*exp(-.015*radius2)+
+              .98*exp(-radius2/(2.+.3*pixel*pixel))/(1.+.11*pixel*pixel));
+          }
         }
         // Spall the painted surface down to aggregate at the torn edge.
         // The same disturbance field extinguishes lights inside the scar.
@@ -724,7 +769,7 @@ export function createStreets(parent,city,uniforms,common,buildings){
         vec3 eye=normalize(cameraPosition-worldPoint);
         bool hard=halfRoad>0.||(halfRoad<0.&&route.w<4.);
         float water=hard?surfaceFilm(worldPoint):0.;
-        float basin=water*smoothstep(.48,.77,.7*stain.g+.3*grit.x+.28*gutter);
+        float basin=water*smoothstep(.48,.77,.7*stain.g+.3*grit.x+.28*gutter+.17*rut);
         paint*=1.-.24*water-.12*basin;
         float shine=(.012+.056*water+.115*basin)*pow(max(0.,normalize(sun+eye).y),16.);
         vec3 lit=paint*ambient*(.88-.2*shade)
@@ -749,6 +794,7 @@ export function createStreets(parent,city,uniforms,common,buildings){
   const mesh=new T.Mesh(pavement(city),material);
   mesh.name='Downtown streets';
   mesh.position.set(city.x,city.y,city.z);
+  mesh.updateMatrix();mesh.matrixAutoUpdate=false;
   mesh.userData.update=update;
   parent.add(mesh);
   return mesh;

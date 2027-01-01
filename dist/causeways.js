@@ -409,6 +409,34 @@ function abutment(layer,line,index,dir,ground){
   }
 }
 
+// Each road is one indexed draw in route order. Bound consecutive groups
+// of complete triangles before damage can blank their indices. A replay
+// restores the original indices, and wrecks have separate geometry.
+function cullRoadEnds(mesh){
+  const g=mesh.geometry,indices=g.index.array,position=g.attributes.position;
+  const stride=3*1024,boxes=[],point=new T.Vector3();
+  for(let start=0;start<indices.length;start+=stride){
+    const box=new T.Box3(),end=min(indices.length,start+stride);
+    for(let i=start;i<end;i++)box.expandByPoint(point.fromBufferAttribute(position,indices[i]));
+    boxes.push(box.expandByScalar(1));
+  }
+  const clip=new T.Matrix4(),view=new T.Frustum();
+  const {start,count}=g.drawRange;
+  mesh.onBeforeRender=(_renderer,_scene,camera)=>{
+    // The road shader reads world positions directly. Use the actual
+    // camera for each pass and keep a small margin around the viewport.
+    clip.makeScale(.99,.99,1).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
+    view.setFromProjectionMatrix(clip);
+    let first=0,end=boxes.length;
+    while(first<end&&!view.intersectsBox(boxes[first]))first++;
+    if(first===end){g.setDrawRange(0,0);return}
+    while(end>first+1&&!view.intersectsBox(boxes[end-1]))end--;
+    g.setDrawRange(first*stride,min(indices.length,end*stride)-first*stride);
+  };
+  // The shadow proxy uses the same geometry with a different camera.
+  mesh.onAfterRender=()=>g.setDrawRange(start,count);
+}
+
 export function createCauseways(parent,ground,uniforms,common,batch,register,addSolids){
   const roadMat=material(uniforms,common),pieces=[];
   for(const [style,road] of routes.entries()){
@@ -454,7 +482,9 @@ export function createCauseways(parent,ground,uniforms,common,batch,register,add
       const g=b.geometry();if(!g)continue;
       if(b===spans)addSolids(g);
       const mesh=new T.Mesh(g,roadMat);
+      cullRoadEnds(mesh);
       mesh.name=road.name+(b===spans?' · viaducts':' · highway');
+      mesh.matrixAutoUpdate=false;
       parent.add(mesh);pieces.push(mesh);
     }
   }

@@ -11,29 +11,32 @@ const vertexShader=`
   varying vec2 coords,across;
   varying vec4 state;
   void main(){
-    vec4 p=projectionMatrix*modelViewMatrix*vec4(head.xyz,1.);
-    vec4 q=projectionMatrix*modelViewMatrix*vec4(tail.xyz,1.);
-    if(p.w<.018||(flow.x<0.&&q.w<.018)){gl_Position=vec4(2.,2.,2.,1.);return;}
-    vec2 delta=(p.xy/p.w-q.xy/q.w)*pixels;
-    vec2 axis=delta/max(.00001,length(delta));
-    vec2 n=vec2(axis.y,-axis.x);
+    vec4 eye=modelViewMatrix*vec4(head.xyz,1.);
+    vec4 p=projectionMatrix*eye;
+    if(p.w<.018){gl_Position=vec4(2.,2.,2.,1.);return;}
     vec2 xy=position.xy;
-    bool line=flow.x<0.;
-    float t=line?xy.y*.5+.5:1.;
-    vec4 samplePoint=mix(q,p,t);
-    float size=mix(tail.w,head.w,t);
-    float radius=clamp(size*projectionMatrix[1][1]*pixels.y/samplePoint.w,line?1.68:2.15,line?4.1:15.);
-    if(line){
-      samplePoint.xy+=(n*xy.x*radius+axis*xy.y*.75)/pixels*samplePoint.w;
+    float scale=projectionMatrix[1][1]*pixels.y;
+    if(flow.x<0.){
+      vec4 q=projectionMatrix*(modelViewMatrix*vec4(tail.xyz,1.));
+      if(q.w<.018){gl_Position=vec4(2.,2.,2.,1.);return;}
+      vec2 delta=(p.xy*q.w-q.xy*p.w)*pixels;
+      vec2 axis=delta*inversesqrt(max(1.e-16,dot(delta,delta)));
+      across=vec2(axis.y,-axis.x);
+      float t=xy.y*.5+.5;
+      p=mix(q,p,t);
+      float radius=clamp(mix(tail.w,head.w,t)*scale/p.w,1.68,4.1);
+      p.xy+=(across*xy.x*radius+axis*xy.y*.75)/pixels*p.w;
     }else{
       // Flatten an impact ring by the local viewing angle on the bubble.
+      across=vec2(0.);
+      float radius=clamp(head.w*scale/p.w,2.15,15.);
       vec3 normal=mat3(viewMatrix)*tail.xyz;
       vec2 incline=normalize(normal.xy+vec2(.0001));
-      vec2 offset=xy-incline*dot(incline,xy)*(1.-max(.39,abs(dot(normal,normalize((modelViewMatrix*vec4(head.xyz,1.)).xyz)))));
-      samplePoint.xy+=offset*radius*samplePoint.w/pixels;
+      vec2 offset=xy-incline*dot(incline,xy)*(1.-max(.39,abs(dot(normal,normalize(eye.xyz)))));
+      p.xy+=offset*radius*p.w/pixels;
     }
-    gl_Position=samplePoint;
-    coords=xy;across=n;state=flow;
+    gl_Position=p;
+    coords=xy;state=flow;
   }`;
 const fragmentShader=`
   varying vec2 coords,across;
@@ -54,15 +57,11 @@ const fragmentShader=`
       alpha=thickness*rim;
     }else{
       float r=length(q);
-      float theta=atan(q.y,q.x);
-      float drop=1.-smoothstep(.7,1.,r);
-      float spec=1.-smoothstep(.045,.31,length(q-vec2(.27,-.54)));
-      float rim=smoothstep(.54,.9,r);
-      normal=q;
-      shine=.024+spec*.86+rim*max(0.,dot(vec2(-.21,.73),q))*.79;
+      float drop;
       if(age<1.){
         // Ring, crown fingers and the small satellite droplets they shed.
         float s=sqrt(age);
+        float theta=atan(q.y,q.x+.00001);
         float fingers=sin(theta*9.+seed)+.63*cos(theta*13.-seed);
         float distanceToRim=abs(r-(.18+.56*s)*(1.+.111*fingers));
         float ring=(1.-smoothstep(.018,.13,distanceToRim))*(1.-age);
@@ -71,6 +70,15 @@ const fragmentShader=`
         drop=clamp(core+.97*ring+splinters*(1.-s)*1.73,0.,1.);
         shine=.045+ring*.49+splinters*.84+core*.12;
         normal=q*(1.15+.4*fingers);
+      }else{
+        // Curvature increases toward the meniscus. Leave the centre clearer
+        // and give each bead a compact glint opposite the broad sky reflection.
+        float rim=smoothstep(.45,.92,r);
+        vec2 glint=q-vec2(.21+.02*seed,-.54);
+        float spec=1.-smoothstep(.002,.072,dot(glint,glint));
+        drop=1.-smoothstep(.7,1.,r);
+        normal=q*(.68+.44*rim);
+        shine=.024+spec*.88+rim*max(0.,dot(vec2(-.21,.73),q))*.79;
       }
       alpha*=drop;
     }
@@ -80,6 +88,21 @@ const fragmentShader=`
 
 const N=1640,history=8,tick=1/60;
 const axis=new T.Vector3(1,0,0);
+function record(d){
+  const i=d.index=(d.index+4)%d.path.length;
+  d.path[i]=d.x;d.path[i+1]=d.y;d.path[i+2]=d.z;
+  // Each ripple stays attached to its deposit as the bead moves on.
+  d.path[i+3]=.84+.16*Math.cos(d.seed+d.age*61);
+  d.length=Math.min(history,d.length+1);
+}
+// Intersect clip masks along the trail. An off-screen head can still leave
+// a visible tail, especially while the pilot is turning to look sideways.
+function outside(x,y,z,e,sx,sy){
+  const depth=-(x*e[2]+y*e[6]+z*e[10]+e[14]);
+  const u=x*e[0]+y*e[4]+z*e[8]+e[12],v=x*e[1]+y*e[5]+z*e[9]+e[13];
+  return (depth<.018?1:0)|(u>depth*sx?2:0)|(u< -depth*sx?4:0)|
+    (v>depth*sy?8:0)|(v< -depth*sy?16:0);
+}
 // The spray gripped by a surface survives the plume. Use flight time so
 // pausing, replaying and high-refresh playback share the same runoff.
 export function sprayFilm(){
@@ -112,7 +135,7 @@ export function windshield(renderer){
   }));
   mesh.frustumCulled=false;
   const data=attr.array;
-  const drops=Array.from({length:N},()=>({path:new Float32Array(history*3),age:10}));
+  const drops=Array.from({length:N},()=>({path:new Float32Array(history*4),age:10,lifetime:0}));
   let seed=156724,prev=null,last=-1,acc=0,spawn=0,next=0;
   const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
   const down=new T.Vector3(),incident=down.clone(),air=down.clone(),inv=new T.Quaternion();
@@ -120,13 +143,14 @@ export function windshield(renderer){
   function advance(speed,rain,mist,wet){
     // Flux is highest at the stagnation region. At rest the roof catches
     // most of the rain. In flight, slip and downwash move the impact zone.
-    spawn+=(rain*(1490+5400*speed)+mist*615+wet*187)*tick;
+    const flux=rain*(1490+5400*speed),total=flux+mist*615+wet*187;
+    spawn+=total*tick;
     while(spawn>=1){
       spawn--;
       const u=(random()-.5)*3.03,z=-5.405+2.41*random();
       const p=canopyPoint(hit,u,z);
       const incidence=-(p.nx*incident.x+p.ny*incident.y+p.nz*incident.z);
-      const fog=random()*(rain*(1490+5400*speed)+mist*615+wet*187)>=rain*(1490+5400*speed);
+      const fog=random()*total>=flux;
       if(!fog&&random()>.091+1.53*incidence)continue;
       const d=drops[next];next=(next+1)%N;
       d.u=u;d.station=z;d.age=0;d.length=0;d.index=0;d.du=0;d.dz=0;
@@ -142,18 +166,20 @@ export function windshield(renderer){
     for(const d of drops){
       if(!(d.age<d.lifetime))continue;
       d.age+=tick;
+      if(d.age<=d.hold&&d.length)continue;
       if(d.age>d.hold){
-        const p=slip(canopyPoint(hit,d.u,d.station),air);
+        // Reuse the last surface normal and tangents until the bead moves.
+        const du=d.du,dz=d.dz;
+        const p=slip(d,air);
         const drift=.14*Math.sin(d.seed+d.station*122)+.086*Math.cos(d.seed*6+d.u*69);
-        d.du+=(d.mobility*(p.du+p.dz*drift)-d.du)*.27;
-        d.dz+=(d.mobility*(p.dz-.064*p.du*drift)-d.dz)*.27;
+        const targetZ=p.dz-.064*p.du*drift;
+        d.du=du+(d.mobility*(p.du+p.dz*drift)-du)*.27;
+        d.dz=dz+(d.mobility*targetZ-dz)*.27;
         d.u+=tick*d.du;d.station+=tick*d.dz;
         if(Math.abs(d.u)>1.542||d.station<-5.486||d.station>-2.926){d.age=10;continue}
       }
-      const p=canopyPoint(d,d.u,d.station);
-      const i=d.index=(d.index+3)%d.path.length;
-      d.path[i]=p.x;d.path[i+1]=p.y;d.path[i+2]=p.z;
-      d.length=d.age<=d.hold?1:Math.min(history,d.length+1);
+      canopyPoint(d,d.u,d.station);
+      record(d);
     }
   }
   // On the chase camera the glass is a much smaller round lens. Beads
@@ -181,9 +207,7 @@ export function windshield(renderer){
         d.y+=drive*(d.y+.115+.03*Math.cos(d.seed+d.age*27));
       }
       if(Math.abs(d.x)>.61*aspect||Math.abs(d.y)>.61){d.age=10;continue}
-      const i=d.index=(d.index+3)%d.path.length;
-      d.path[i]=d.x;d.path[i+1]=d.y;d.path[i+2]=d.z;
-      d.length=d.age<=d.hold?1:Math.min(history,d.length+1);
+      if(d.age>d.hold||!d.length)record(d);
     }
   }
   let lens=false;
@@ -216,23 +240,29 @@ export function windshield(renderer){
       acc-=tick;
     }
     let k=0;
+    const e=camera.matrixWorldInverse.elements,proj=camera.projectionMatrix.elements;
+    const sx=(1+16/pixels.x)/proj[0],sy=(1+16/pixels.y)/proj[5],coverage=clamp(wet*5);
     for(const d of drops){
       if(!(d.age<d.lifetime))continue;
-      // Reject points outside the pilot's current hemisphere.
-      const e=camera.matrixWorldInverse.elements;
-      if(d.x*e[2]+d.y*e[6]+d.z*e[10]+e[14]>.14)continue;
-      const fade=d.strength*clamp((d.lifetime-d.age)*9)*clamp(wet*5);
+      const fade=d.strength*clamp((d.lifetime-d.age)*9)*coverage;
+      if(fade<.008)continue;
+      const b=d.path;
+      let mask=outside(d.x,d.y,d.z,e,sx,sy);
+      for(let i=d.index,j=1;mask&&j<d.length;j++){
+        i=(i+b.length-4)%b.length;
+        mask&=outside(b[i],b[i+1],b[i+2],e,sx,sy);
+      }
+      if(mask)continue;
       const radius=1.28*d.r*(1-.32*d.age/d.lifetime);
       if(d.length>1){
-        const b=d.path;
         let i=d.index;
         for(let j=1;j<d.length;j++){
-          const h=(i+b.length-3)%b.length;
+          const h=(i+b.length-4)%b.length;
           const u=1-(j-1)/history,v=1-j/history;
-          const dep=.84+.16*Math.cos(j*1.7+d.seed+d.age*61);
+          if(fade*u*u*.79<.008)break;
           data[k++]=b[i];data[k++]=b[i+1];data[k++]=b[i+2];data[k++]=radius*.51*u;
           data[k++]=b[h];data[k++]=b[h+1];data[k++]=b[h+2];data[k++]=radius*.51*v;
-          data[k++]=-1;data[k++]=d.seed;data[k++]=fade*u*u*.79*dep;data[k++]=fade*v*v*.79*dep;i=h;
+          data[k++]=-1;data[k++]=d.seed;data[k++]=fade*u*u*.79*b[i+3];data[k++]=fade*v*v*.79*b[h+3];i=h;
         }
       }
       const phase=d.burst>0?Math.min(1,d.age/d.burst):1;

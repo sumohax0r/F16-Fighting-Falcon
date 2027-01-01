@@ -47,6 +47,16 @@ export function solanaTower(layer,b,city,design,trim=layer){
     }
     trim.face(stone,[wall(-6.4,0,5.94),wall(6.4,0,5.94),wall(6.4,1.17,5.72),wall(-6.4,1.17,5.72)]);
     panel(wall,-6.4,6.4,5.43,5.72,1.17,cloth);
+
+    // A glazed sunrise over the marquee echoes the sun in the paving.
+    // Set the fan between the awning and the first balcony soffit.
+    panel(wall,-3.75,3.75,5.96,7.04,.06,shade);
+    const fan=(i,r)=>wall(3.6*r*Math.cos(i*Math.PI/7),.11,6+.96*r*Math.sin(i*Math.PI/7));
+    for(let i=0;i<7;i++){
+      const a=fan(i,.36),c=fan(i+1,.36);
+      trim.face(0xffb53a,[fan(0,0),a,c]);
+      trim.face(i%2?lagoon[design]:stone,[a,fan(i,1),fan(i+1,1),c]);
+    }
   }
 
   // Offset loggias migrate along the facade a little each floor. Chamfered
@@ -71,10 +81,11 @@ export function solanaTower(layer,b,city,design,trim=layer){
     band(high,lip,lagoon[design],glass);
     band(lip,rail,teak);
     band(rail,edge(1.31,.19),sand);
-    const bays=Math.round(2*run/4.1);
+    // Fewer, wider bays leave room in the near batch for the fabric.
+    const bays=Math.round(2*run/4.95);
     for(let i=1;i<bays;i++){
       const a=run*(2*i/bays-1);
-      panel(point,a-.076,a+.076,.29,1.18,reach+.026,stone);
+      panel(point,a-.09,a+.09,.29,1.18,reach+.026,stone);
     }
     // Tapered slab brackets sit beneath each suite partition. Leave a
     // passage between the timber screens and the outside rail.
@@ -90,20 +101,33 @@ export function solanaTower(layer,b,city,design,trim=layer){
     // Alternate occupied suites. Skip plant floors, the roof fascia and
     // the projecting limestone blades on the two short ends.
     const key=glassId+Math.round(y/3.8)+2*sign+(turn?3:0);
-    if(y>h-14||key%5>1||y>42&&(y-42)%57<8)return;
+    if(y>h-14||key%5>2||y>42&&(y-42)%57<8)return;
+    if(key%5===2){
+      // A striped beach towel turns over the rail between two posts.
+      // Keep the drape tight to the glass, inside the chamfered ends.
+      const a=run*((2*(key%bays)+1)/bays-1),drop=.48+.09*(key%4);
+      const linen=(s,t)=>point(a+s*(.61-.05*t),reach+.026-.009*t,1.28-t*(drop+s*.053));
+      trim.face(cloth,[point(a-.61,reach,1.31),point(a+.61,reach,1.31),linen(1,0),linen(-1,0)]);
+      for(const [lo,hi] of [[0,.66],[.66,.83],[.83,1]])
+        trim.face(lo===.66?stone:cloth,[linen(-1,lo),linen(1,lo),linen(1,hi),linen(-1,hi)]);
+      return;
+    }
     const dir=mid>0?-1:1;
     const spanLimit=Math.min(run*.39,key%5===0?4.6:3.4);
     const a=turn?dir*run*.54:-spanLimit;
     const c=turn?dir*Math.min(run*.92,Math.abs(mid)+.54*d):spanLimit;
     if(Math.abs(c-a)<2)return;
     if(key%5===0){
-      // Three canvas panels share a sloping frame and a turned-down hem.
+      // Sew the three drops separately so the centre of the canvas
+      // sags between the folding arms. Match the stripes on the hem.
       const r=.86*reach;
+      const hem=(i,t)=>point(a+(c-a)*i/3,r,(i===1||i===2?2.49:2.63)-t);
       for(let i=0;i<3;i++){
         const l=a+(c-a)*i/3,t=a+(c-a)*(i+1)/3;
-        trim.face(i===1?stone:cloth,[point(l,r,2.63),point(t,r,2.63),point(t,0,3.42),point(l,0,3.42)]);
+        const stripe=i===1?stone:cloth;
+        trim.face(stripe,[hem(i,0),hem(i+1,0),point(t,0,3.42),point(l,0,3.42)]);
+        trim.face(stripe,[hem(i,.29),hem(i+1,.29),hem(i+1,0),hem(i,0)]);
       }
-      panel(point,a,c,2.39,2.63,r,cloth);
       for(const t of [a,c])
         trim.face(sand,[point(t,0,1.86),point(t,r,2.63),point(t,r,2.51),point(t,0,1.74)]);
     }else{
@@ -171,12 +195,26 @@ export function solanaTower(layer,b,city,design,trim=layer){
         // Stop before the narrow mast collar where the seams converge.
         if(i<16)for(const face of [-1,1]){
           const edge=face<0?0:4;
-          const rib=(section,f)=>{
+          // Fan the ribs out from the mast foot like battens sewn into
+          // a sail. The same station belongs to both adjoining panels.
+          const rib=(section,f,t)=>{
             const a=section[edge],c=section[edge-face];
-            return [a[0]+f*(c[0]-a[0]),a[1],a[2]+f*(c[2]-a[2])+face*.065];
+            const sweep=f+(1-f)*.57*t*t;
+            return [a[0]+sweep*(c[0]-a[0]),a[1],a[2]+sweep*(c[2]-a[2])+face*.065];
           };
-          for(const f of [.1,.35,.6,.85])
-            trim.face(stone,[rib(lower,f),rib(lower,f+.021),rib(upper,f+.021),rib(upper,f)]);
+          const start=(i-1)/16,end=i/16;
+          for(const f of [.06,.29,.55,.83])
+            trim.face(f===.06?sand:stone,[rib(lower,f,start),rib(lower,f+.028,start),
+              rib(upper,f+.028,end),rib(upper,f,end)]);
+          // A two-colour pennant curves up the limestone nose. Tuck its
+          // point into the collar instead of crossing the mast.
+          const ribbon=(section,t,f)=>{
+            const a=section[edge-face],b=section[2],k=.13+.62*t+f*(1-t);
+            return [a[0]+k*(b[0]-a[0])+s*.06,a[1],a[2]+k*(b[2]-a[2])];
+          };
+          for(const [a,c] of [[0,.38],[.38,.49]])
+            trim.face(a?0xe7a444:0x197b8a,[ribbon(lower,start,a),ribbon(lower,start,c),
+              ribbon(upper,end,c),ribbon(upper,end,a)]);
         }
         const width=Math.abs(lower[2][0]-x);
         cap(s*(width+.9)/2,h+7+(i-1)*height/16,0,width-.9,height/16,2*(z-lower[0][2]));

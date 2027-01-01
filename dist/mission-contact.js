@@ -1,4 +1,5 @@
 import * as T from './three.module.js';
+import {craterUniforms} from './craters.js';
 
 // A single ground-following mesh. Local coordinates stay in metres so both
 // vehicle models share the same six tire patches, even on a sloping road.
@@ -56,8 +57,21 @@ export function createMissionContact(scene,ground){
   mesh.visible=mesh.frustumCulled=false;
   mesh.renderOrder=-1;
   scene.add(mesh);
+  // Cache by draw slot, including a copy of the pose. Replay may reuse an
+  // actor object, or replace one entirely without moving its footprint.
+  const slots=Array.from({length:capacity},()=>({}));
+  let used=0;
+  function upload(attr,count){
+    attr.clearUpdateRanges();
+    attr.addUpdateRange(0,count*vertices*attr.itemSize);
+    attr.needsUpdate=true;
+  }
   return (actors,camera)=>{
-    let count=0;
+    let count=0,moved=false,changed=false;
+    // Seeking before the first impact empties the bounds without writing
+    // the atlas. Treat that undamaged surface as its own revision.
+    const bounds=craterUniforms.craterBounds.value;
+    const revision=bounds.x>bounds.z?0:craterUniforms.craterAtlas.value.version;
     if(actors)for(const actor of actors){
       const {kind,pos,hidden}=actor,beacon=kind==='beacon';
       if(hidden||!pos||(!beacon&&kind!=='truck'&&kind!=='launcher'))continue;
@@ -66,22 +80,34 @@ export function createMissionContact(scene,ground){
       const floor=ground(pos.x,pos.z),gap=Math.abs(pos.y-floor);
       if(floor<=0||gap>=1)continue;
       const fade=(1-T.MathUtils.smoothstep(Math.sqrt(d2),220,520))*(1-T.MathUtils.smoothstep(gap,.25,1));
-      const h=actor.hdg||0,c=Math.cos(h),s=Math.sin(h);
-      let i=count*vertices;
-      for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
-        const u=(2*col/(cols-1)-1)*(beacon?3.4:2.5),v=(2*row/(rows-1)-1)*(beacon?3.4:5);
-        const x=pos.x+c*u-s*v,z=pos.z+s*u+c*v;
-        position.setXYZ(i,x,ground(x,z)+Math.min(.25,gap+.025),z);
-        footprint.setXYZW(i++,u,v,beacon?1:0,fade);
+      const h=actor.hdg||0,slot=slots[count],first=count*vertices;
+      const resize=slot.beacon!==beacon;
+      if(resize||slot.fade!==fade){
+        let i=first;
+        for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+          const u=(2*col/(cols-1)-1)*(beacon?3.4:2.5),v=(2*row/(rows-1)-1)*(beacon?3.4:5);
+          footprint.setXYZW(i++,u,v,beacon?1:0,fade);
+        }
+        slot.beacon=beacon;slot.fade=fade;changed=true;
+      }
+      if(resize||slot.x!==pos.x||slot.z!==pos.z||slot.h!==h||slot.gap!==gap||slot.floor!==floor||slot.revision!==revision){
+        const c=Math.cos(h),s=Math.sin(h),lift=Math.min(.25,gap+.025);
+        for(let i=first;i<first+vertices;i++){
+          const u=footprint.getX(i),v=footprint.getY(i);
+          const x=pos.x+c*u-s*v,z=pos.z+s*u+c*v;
+          position.setXYZ(i,x,(u||v?ground(x,z):floor)+lift,z);
+        }
+        slot.x=pos.x;slot.z=pos.z;slot.h=h;slot.gap=gap;slot.floor=floor;slot.revision=revision;
+        moved=true;
       }
       if(++count===capacity)break;
     }
+    // Slots can be compacted before the renderer consumes a pending upload.
+    for(let i=count;i<used;i++)slots[i].beacon=undefined;
+    used=count;
     mesh.visible=count>0;
     geometry.setDrawRange(0,count*(rows-1)*(cols-1)*6);
-    if(count)for(const attr of [position,footprint]){
-      attr.clearUpdateRanges();
-      attr.addUpdateRange(0,count*vertices*attr.itemSize);
-      attr.needsUpdate=true;
-    }
+    if(moved)upload(position,count);
+    if(changed)upload(footprint,count);
   };
 }

@@ -38,7 +38,11 @@ function batch(shared) {
   }
   function patch(x,z,w,d,color,block) {
     patches.push([positions.length/3,panelUV(block)]);
-    rect(x,z,w,d,color);
+    // A dim glint survives when the socket artwork fades into its mip.
+    if(block===coupling){
+      const l=x-w/2,r=x+w/2,a=z-d/2,b=z+d/2;
+      face([l,0,a],[l,0,b],[r,0,b],[r,0,a],color,color===dark?0x5c676c:lip);
+    }else rect(x,z,w,d,color);
   }
   function line(x,z,x1,z1,w,color) {
     const k=.5*w/Math.hypot(x1-x,z1-z),dx=(z1-z)*k,dz=(x-x1)*k;
@@ -269,7 +273,11 @@ function buildHull(b,lights,detail) {
     for(let i=0;i<18;i++) {
       const z=-74+i*9.7,low=-10.99-3.9*Math.sin(51*i+s)**2;
       const slot=(a,y0,y1,d,c,k)=>b.face(wall(y0,a-d,k),wall(y0,a+d,k),wall(y1,a+d,k),wall(y1,a-d,k),c);
-      b.face(wall(low-.4,z-.04),wall(-10,z-.26),wall(-10,z+.23),null,hull,0x394e5b);
+      // Streaks start under the two corners of each chute. Vary both
+      // length and oxidation so the hull doesn't read as a picket fence.
+      const rust=(i+(s>0?2:0))%5===1;
+      b.face(wall(low-.4,z-.32),wall(-10,z-.76),wall(-10,z+.23),null,hull,rust?0x66534a:0x394e5b);
+      detail.face(wall(low+.31,z+.67),wall(-10,z+.43),wall(-10,z+.81),null,hull,rust?0x624f48:0x485762);
       slot(z,-10.17,-9.63,.97,lip,.067);
       slot(z,-10.09,-9.72,.86,soot,.09);
       // Turn the lower sill out into a short discharge chute, with
@@ -317,8 +325,21 @@ function buildHull(b,lights,detail) {
     aft(s*5,-12.81,157.96,9.94,.4,dark,detail);
     aft(s*10.5,-12.83,157.96,1.01,.44,gold,detail);
     b.box(s*2.32,-5.88,154.62,.65,.38,5.3,lip);
+    // Hoisting falls terminate at the launch cradles. Twin cheeks wrap
+    // around each sheave, with the pin and the line visible from astern.
     aft(s*2.32,-11.38,155.76,.076,5.33,light);
     aft(s*2.32,-6.46,155.8,.48,.54,gold);
+    const sheave=(z,r)=>Array.from({length:8},(_,j)=>[
+      s*2.32+r*Math.cos(j*Math.PI/4),-6.19+r*Math.sin(j*Math.PI/4),z]);
+    const wheel=sheave(155.94,.195);
+    detail.skin(sheave(155.81,.195),wheel,dark);
+    detail.cap(wheel,steel);
+    detail.cap(sheave(155.96,.084),soot);
+    for(const t of sides)aft(s*2.32+t*.203,-6.98,155.84,.048,.76,lip,detail);
+    // A waist rail protects the outer storage bins. Stop at the two
+    // ladder exits and leave the boat's path clear in the middle.
+    for(const y of [-11.7,-11.19])aft(s*7.61,y,157.71,4.64,.059,y> -11.5?lip:steel,detail);
+    for(let k=0;k<4;k++)aft(s*(5.34+1.51*k),-12.23,157.74,.069,1.1,steel,detail);
     b.face([s*8,-12.9,157.9],[s*8,-15.68,152],[s*8,-12.9,152],null,dark);
     for(let i=0;i<3;i++){
       b.box(s*(6+i*1.55),-11.75,156.1,1.3,.96,1.84,0x516270);
@@ -375,6 +396,14 @@ function buildDeck(b,p,l,close,fine,cables) {
       const a=x-.88,d=x+.88;
       l.face([a,-.88,front],[d,-.88,front],[d,-.61,front],[a,-.61,front],lamp);
       l.face([a,-.61,front],[d,-.61,front],[d,-.51,back],[a,-.51,back],lamp);
+      // Close the three exposed edges of each protruding lens without
+      // covering the coloured face or the sloping approach cue.
+      const outer=back+s*.008;
+      fine.b.face([a,-.88,front],[d,-.88,front],[d+.07,-.96,outer],[a-.07,-.96,outer],dark);
+      for(const t of sides){
+        const u=x+t*.88,r=u+t*.07;
+        fine.b.face([u,-.88,front],[u,-.61,front],[r,-.5,outer],[r,-.96,outer],hull,lip);
+      }
     }
   }
 
@@ -397,12 +426,12 @@ function buildDeck(b,p,l,close,fine,cables) {
   const [first]=wires,last=wires.at(-1);
   const chalk=[white,0xd7d7c8,0xcdcfc4,0xc4c6b9];
   for(const s of sides) {
-    // Outboard padeyes have a dark recess and a worn steel shoulder.
+    // Use the recessed socket artwork on the outboard padeyes too.
+    // At distance each patch reduces to one dark fastener footprint.
     for(let j=0;j<36;j++) {
       const z=-140+j*8;
-      p.rect(22.5*s,z,.34,.25,soot);
-      p.rect(22.5*s,z+.17,.34,.09,lip);
-      if(z<last-5||z>first+5)p.rect(15.8*s,z+2,.28,.28,dark);
+      p.patch(22.5*s,z,.34,.34,dark,coupling);
+      if(z<last-5||z>first+5)p.patch(15.8*s,z+2,.28,.28,dark,coupling);
     }
     p.rect(24*s,0,.24,318,white);
     // The broad foul line is repainted a section at a time.
@@ -590,12 +619,10 @@ function deckFittings(b,p,l) {
 
     const {x:rail,z:start}=catapults[s<0?0:1],blast=start+17;
     for(const edge of sides){
-      // Paired fasteners on the catapult plate flanges. The bolt row
-      // ends just ahead of the shuttle, clear of its white alignment V.
+      // A single keyed plug replaces each pair of flat bolt decals.
+      // Keep the row clear of the white shuttle alignment V.
       for(let z=-146;z<start-6;z+=2.4){
-        const x=rail+edge*.63;
-        p.rect(x,z,.087,.08,soot);
-        p.rect(x,z+.065,.078,.05,lip);
+        p.patch(rail+edge*.63,z,.145,.145,dark,coupling);
       }
       for(const wire of wires){
         p.rect(17.08*s,wire+edge*1.68,1.1,.12,steel);
@@ -931,15 +958,17 @@ function buildIsland(b,p,l,detail) {
     // Separate bearing collar, equatorial seam and curved radome shell.
     const shell=(y,r)=>Array.from({length:16},(_,k)=>
       [x+r*Math.cos(k*Math.PI/8),y,-4.1+r*Math.sin(k*Math.PI/8)]);
+    // Bake the deck bounce and sky-facing crown into the shell rings,
+    // leaving the narrow equatorial band a separate metal finish.
     let prev=shell(20.95,1.04);
-    for(const [h,r,c] of [[22.38,1.04,hull],[22.57,1.37,dark],[22.72,1.37,steel],
-      [23.12,1.51,lip],[23.45,1.56,light],[23.51,1.56,lip],[24,1.46,light],
-      [24.46,1.19,light],[24.82,.77,light],[25,.28,light]]){
+    for(const [h,r,c,top] of [[22.38,1.04,dark,hull],[22.57,1.37,dark],[22.72,1.37,steel],
+      [23.12,1.51,0x78868a,0xa5b0b3],[23.45,1.56,0xa5b0b3,light],[23.51,1.56,lip],[24,1.46,light,0xd2d7d4],
+      [24.46,1.19,0xd2d7d4,0xdde0d9],[24.82,.77,0xdde0d9,0xe2e4de],[25,.28,0xe2e4de]]){
       const row=shell(h,r);
-      b.skin(prev,row,c);
+      b.skin(prev,row,c,top);
       prev=row;
     }
-    b.cap(prev,light);
+    b.cap(prev,0xe2e4de);
     b.post(x,20.9,-18.5,.12,8,lip,.06,5);
     // Halyards descend from the forward spreaders to paired cleats.
     detail.box(x,27.36,-18.5,.14,.13,2,lip);
@@ -997,6 +1026,13 @@ function buildIsland(b,p,l,detail) {
       detail.post(x,y+.16,-12,.21,.27,dark,.19,6);
       detail.post(x,y+.43,-12,.19,.11,lip,.16,6);
       for(const j of sides){
+        // Paired swept radials above the aerial's dark insulator.
+        // Fold each into two planes to keep it visible edge-on.
+        const root=[x,y+.65,-12],tip=[x+s*.48,y+.34,-12+j*.63];
+        for(const p of [[0,.064,0],[.052,0,0]]){
+          const shift=q=>q.map((v,k)=>v+p[k]);
+          detail.face(root,shift(root),shift(tip),tip,steel,light);
+        }
         const r=1.82-(y+1.3-28)*.12;
         const a=[35+s*w*.44,y+.16,-12+j*.19],d=[35+s*(r-.08),y+1.3,-12+j*r];
         detail.face(a,d,[d[0]+s*.082,d[1],d[2]],[a[0]+s*.082,a[1],a[2]],steel);
@@ -1014,6 +1050,16 @@ function buildIsland(b,p,l,detail) {
     panel((u,v)=>scanner(u,v,.16*s),0,31.51,7.28,2.22,dark);
     for(let i=0;i<10;i++)panel((u,v)=>scanner(u,v,.19*s),.7*(i-4.5),31.51,.65,1.89,
       s===port?0x455968:i%4===2?0x8e9fa6:lip);
+    // Turned aluminium flanges cap the array. The two angled stays on
+    // the mast side converge on the heavier pivot beam.
+    const y=31.51+s*1.11;
+    detail.face(scanner(-3.68,y,-.22),scanner(3.68,y,-.22),
+      scanner(3.68,y,.31),scanner(-3.68,y,.31),steel,lip);
+    for(const t of sides){
+      const foot=[35+s*1.21,31,-11.06],head=scanner(s*3.37,31.51+t*.91,-.19);
+      detail.face(foot,head,[head[0]-s*.15,head[1],head[2]],
+        [foot[0]-s*.15,foot[1],foot[2]],hull,lip);
+    }
   }
   b.post(35,39.86,-12,.66,.36,dark,.54);
   b.post(35,40,-12,.21,5.6,steel,.1);
@@ -1133,7 +1179,7 @@ function deckGrain(){
 }
 
 function deckFinish(material,grain,paint,uniforms){
-  material.customProgramCacheKey=()=>'carrier surface 7';
+  material.customProgramCacheKey=()=>'carrier surface 8';
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
     shader.uniforms.deckGrain={value:grain};
@@ -1259,6 +1305,16 @@ function deckFinish(material,grain,paint,uniforms){
           if(plan.y> -148. && stationZ<2.){
             smoothness=rail*.88;
             tone+=vec3(.10,.11,.12)*rail;
+            // Inside the polished rails, slope the lips into a dark
+            // launch slot. The shuttle fills that recess at the stop.
+            if(track<.24 && abs(stationZ)>.7 && pixel<.13){
+              float fade=1.-smoothstep(.024,.13,pixel);
+              float lip=1.-smoothstep(.002,.031+.35*pixel,abs(track-.135));
+              float score=lip*fade*(.9+.37*brush.r);
+              tone*=1.-.54*fade*(1.-smoothstep(.045,.128,track));
+              tone+=vec3(.12,.13,.14)*score;
+              bump.x-=sign(abs(plan.x)-8.22)*sign(plan.x)*score*.85;
+            }
           }
           // Sample only marked panels. Fade before the mip footprint
           // reaches adjacent artwork or highlights become subpixel.
@@ -1327,10 +1383,11 @@ function deckFinish(material,grain,paint,uniforms){
           // the long footprint when the pilot looks up the deck.
           vec2 plate=deckPos/vec2(3.18,9.3);
           plate.y+=.5*mod(floor(plate.x+.5),2.);
-          vec2 edge=(abs(fract(plate+.5)-.5)-.5)*vec2(3.18,9.3);
+          vec2 edge=(fract(plate)-.5)*vec2(3.18,9.3);
           vec2 seam=(1.-smoothstep(vec2(.003),.016+span*.65,abs(edge)))*
                     (1.-smoothstep(vec2(.016),vec2(.11),span));
           tone*=1.-.55*max(seam.x,seam.y);
+          bump-=sign(edge)*seam*.17;
           float stainMask=smoothstep(.08,.45,stain.g+scuff.r*.46+brush.b*.29);
           tone*=mix(vec3(1.),vec3(.83,.8,.76),stainMask);
           smoothness=.41*stainMask;
@@ -1352,13 +1409,20 @@ function deckFinish(material,grain,paint,uniforms){
             float radius=length(q),aa=max(.002,pixel*.45);
             float cup=(1.-smoothstep(.133-aa,.133+aa,radius))*
                       (1.-smoothstep(.053,.21,pixel));
-            float well=1.-smoothstep(.104-aa,.104+aa,radius);
-            float crossbar=1.-smoothstep(.013-aa,.013+aa,min(abs(q.x),abs(q.y)));
-            float steelPart=1.-well*(1.-crossbar);
-            vec3 fitting=mix(vec3(.009,.012,.015),vec3(.16,.18,.19),steelPart);
-            tone=mix(tone,fitting,cup);
-            smoothness=mix(smoothness,steelPart,cup);
-            bump-=cup*q*(1.-well)*3.;
+            if(cup>0.){
+              float well=1.-smoothstep(.104-aa,.104+aa,radius);
+              float crossbar=1.-smoothstep(.013-aa,.013+aa,min(abs(q.x),abs(q.y)));
+              float steelPart=1.-well*(1.-crossbar);
+              // A burnished outer shoulder rolls down to a shaded bore.
+              // Reuse the local grain for small pits in the bare metal.
+              float roll=smoothstep(.108-aa,.125+aa,radius);
+              float rim=1.-smoothstep(.002,.009+aa,abs(radius-.119));
+              vec3 metal=vec3(.16,.18,.19)*(.74+.5*roll+.57*rim+.25*grain.r);
+              vec3 fitting=mix(vec3(.009,.012,.015),metal,steelPart);
+              tone=mix(tone,fitting,cup);
+              smoothness=mix(smoothness,steelPart,cup);
+              bump=mix(bump,q*(roll*5.-3.)*(1.-well),cup);
+            }
           }
         }
         // Contact darkening at the bevelled foot of the island, plus

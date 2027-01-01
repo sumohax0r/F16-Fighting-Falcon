@@ -6,7 +6,7 @@ import {lampBlend} from './airborne.js';
 import {belowRunway} from './roads.js';
 import {expressway,deckHeight} from './gateway.js';
 import {vehicleView} from './vehicle-damage.js';
-const {min,max,abs,hypot,floor}=Math;
+const {min,max,abs,floor}=Math;
 const sides=[-1,1],V=(x=0,y=0,z=0)=>new T.Vector3(x,y,z);
 
 function circuit(segments,curve,speed){
@@ -36,11 +36,22 @@ function circuit(segments,curve,speed){
   path.arcLengthDivisions=spine.length*3;
   const n=Math.ceil(path.getLength()/2.45),p=path.getSpacedPoints(n);
   const stamp=new Float32Array(n+1),speed2=new Float32Array(n),length=new Float32Array(n);
+  // A signed approach for each direction of travel. The lights start
+  // before the apex and cancel as that lane exits the turn.
+  const inbound=new Int8Array(n),outbound=new Int8Array(n);
   const a=V(),b=V();
   for(let i=0;i<n;i++){
     a.subVectors(p[i],p[(i+n-6)%n]).normalize();
     b.subVectors(p[(i+6)%n],p[i]).normalize();
-    const velocity=speed/(1+2.48*(1-a.dot(b)));
+    const bend=1-a.dot(b);
+    const velocity=speed/(1+2.48*bend);
+    if(bend>.35){
+      const side=a.x*b.z>a.z*b.x?1:-1;
+      for(let k=0;k<=6;k++){
+        inbound[(i+n-k)%n]=side;
+        outbound[(i+k)%n]=-side;
+      }
+    }
     speed2[i]=velocity*velocity;
     length[i]=p[i].distanceTo(p[i+1]);
   }
@@ -57,7 +68,7 @@ function circuit(segments,curve,speed){
     stamp[i+1]=stamp[i]+2*length[i]/(Math.sqrt(speed2[i])+Math.sqrt(speed2[(i+1)%n]));
   }
   const brake=i=>speed2[(i+n-2)%n]-speed2[(i+2)%n];
-  return (time,phase,lane,point,forward)=>{
+  return (time,phase,lane,point,forward,vehicle)=>{
     const z=time*lane+phase*stamp[n];
     const sec=z-stamp[n]*floor(z/stamp[n]);
     let i=0,j=n;
@@ -70,6 +81,7 @@ function circuit(segments,curve,speed){
     a.subVectors(p[i+1],p[(i+n-1)%n]);
     b.subVectors(p[(i+2)%n],p[i]);
     forward.lerpVectors(a,b,u).normalize().multiplyScalar(lane);
+    vehicle.signal=lane>0?inbound[i]:outbound[i];
     // Signed change of speed over ~10 metres lights only the slowing lane.
     return min(1,max(0,(lane*(brake(i)*(1-u)+brake(i+1)*u)-5)/39));
   };
@@ -245,21 +257,56 @@ export function parkedTrim({face}){
 const tyreProfile=[[-.33,-.137],[-.33,.137],[-.137,.33],[.137,.33],
   [.33,.137],[.33,-.137],[.137,-.33],[-.137,-.33]];
 
-// Each wheel uses the same axle and contact patch at both distances.
+// At a distance the tyres cover just a few pixels. Keep their contact
+// patches, the cabin silhouette, sunroof and lit clusters in the same
+// locations as the close model, without sending the tread or door trim.
+function distantTrim(face,x,z,sill,van){
+  const white=0xffffff,glass=0x1f3344;
+  for(const side of sides)for(const end of sides){
+    const axle=end*(z-.71);
+    const edge=(h,v,d=.047)=>[side*(x+d),h,axle+v];
+    face(0x171a1d,[edge(0,-.14),edge(0,.14),edge(.33,.33),edge(.33,-.33)]);
+    face(0x23262a,[edge(.33,-.33),edge(.33,.33),edge(.66,.14),edge(.66,-.14)]);
+    face(0x80878b,[edge(.16,0,.06),edge(.33,.17,.06),edge(.5,0,.06),edge(.33,-.17,.06)]);
+    const u=side*.61;
+    const light=(a,b)=>[u+a,sill+b,end*(z-.025)];
+    face(end>0?0xce2116:0xffedc5,[light(-.188,-.269),light(.188,-.269),
+      light(.188,-.145),light(-.188,-.145)],end>0?9:10);
+  }
+  const rect=(w,y,a,b)=>[[-w,y,a],[w,y,a],[w,y,b],[-w,y,b]];
+  function shell(lower,upper,color,kind){
+    for(let i=0;i<4;i++){
+      const j=(i+1)%4;
+      face(color,[lower[i],lower[j],upper[j],upper[i]],kind);
+    }
+    face(white,upper,7);
+  }
+  shell(rect(x-.055,sill,van?-2.43:-1.29,van?-.53:1.78),
+    rect(x-.19,van?2.14:1.52,van?-1.82:-.48,van?-.6:1.09),glass,8);
+  for(const end of sides){
+    const w=x-.216;
+    face(0x181d22,[[-w,.155,end*(z-.1)],[w,.155,end*(z-.1)],[w,.31,end*z],[-w,.31,end*z]]);
+  }
+  face(0x181d22,[[-.385,.39,-z],[.385,.39,-z],[.385,sill-.12,-z+.04],[-.385,sill-.12,-z+.04]]);
+  if(van){
+    shell(rect(1,sill,-.64,z-.104),rect(.96,2.3,-.56,z-.16),white,7);
+    for(const s of sides){
+      const rear=(u,y)=>[s*u,y,z-.09];
+      face(glass,[rear(.09,1.4),rear(.82,1.4),rear(.82,2),rear(.09,2)],8);
+      const flank=(v,y)=>[s*1.005,y,v];
+      face(0x2f4857,[flank(1,1.04),flank(2.46,2.04),flank(2.46,2.13),flank(1,1.13)]);
+    }
+  }else face(0x273846,rect(.49,1.527,-.38,.26),8);
+}
+
 // Give the close tyre a rounded shoulder, a turned rim and recessed spokes.
-function wheels(face,x,z,van,close){
-  const n=close?20:10,step=2*Math.PI/n;
+function wheels(face,x,z,van){
+  const n=20,step=2*Math.PI/n;
   for(const side of sides)for(const end of sides){
     const axle=end*(z-.71);
     const point=(r,i,depth=.047)=>[side*(x+depth),.329+r*Math.sin(step*i),axle+r*Math.cos(step*i)];
     const band=(i,r,d,R,D,c,kind=0)=>face(c,[point(r,i,d),point(r,i+1,d),point(R,i+1,D),point(R,i,D)],kind);
     for(let i=0;i<n;i++){
-      if(!close){
-        band(i,.33,.047,.33,-.135,0x131518);
-        band(i,.33,.047,.173,.047,0x23262a);
-        face(i%2?0xabb0b4:0x555d61,[point(.173,i),point(.173,i+1),point(0,0)]);
-        continue;
-      }
       band(i,.33,-.135,.33,.023,0x131518);
       band(i,.33,.023,.303,.053,0x1b1f21);
       band(i,.303,.053,.211,.049,0x25272a);
@@ -271,7 +318,6 @@ function wheels(face,x,z,van,close){
         band(i,.372,.046,.402,-.011,van?0x4c5055:0xffffff,van?0:7);
       }
     }
-    if(!close)continue;
     const spokes=van?8:5;
     for(let j=0;j<spokes;j++){
       const i=j*n/spokes;
@@ -391,13 +437,13 @@ function fittings(face,solid,P,x,z,sill,van,endPanel){
   }
 }
 
-// Far wheels, common body and close fittings are contiguous ranges within
+// Far trim, common body and close fittings are contiguous ranges within
 // one immutable index. Either range takes a single draw for the whole class.
 export function chassis(batch,van=false){
   const g=batch(),{face,solid}=g,white=0xffffff,black=0x181d22;
   const x=van?1.01:.91,z=van?2.76:2.21,sill=van?1.04:.87;
   const P=(...p)=>p;
-  wheels(face,x,z,van,false);
+  distantTrim(face,x,z,sill,van);
   const closeStart=g.cursor;
   const ring=(w,y,a,b,r)=>[
     [-w+r,y,a],[w-r,y,a],[w,y,a+r],[w,y,b-r],
@@ -420,8 +466,9 @@ export function chassis(batch,van=false){
   const valance=ring(x-.036,.31,-z,z,.18);
   const shoulder=ring(x,sill-.145,-z+.05,z-.04,.14);
   const bonnet=ring(x-.055,sill,-z+.21,z-.15,.15);
-  strip(ring(x-.077,.155,-z+.1,z-.09,.15),valance,black,0);
   strip(valance,shoulder,white,7);strip(shoulder,bonnet,white,7);cap(bonnet);
+  const far=g.cursor;
+  strip(ring(x-.077,.155,-z+.1,z-.09,.15),valance,black,0);
   const cowl=ring(x-.055,sill,van?-2.43:-1.29,van?-.53:1.78,.112);
   const roof=ring(x-.156,van?2.08:1.45,van?-1.88:-.57,van?-.53:1.18,.102);
   strip(cowl,roof,0x1f3344,8);
@@ -483,13 +530,21 @@ export function chassis(batch,van=false){
     solid(P,side*x,sill-.198,van?-.88:.05,.037,.058,.22,0x7d8184);
     if(!van)solid(P,side*x,sill-.198,1.29,.037,.058,.22,0x7d8184);
   }
-  const far=g.cursor;
-  wheels(face,x,z,van,true);
+  wheels(face,x,z,van);
   fittings(face,solid,P,x,z,sill,van,endPanel);
   const geometry=g.geometry();
   geometry.userData.closeStart=closeStart;
   geometry.setDrawRange(0,far);
   return geometry;
+}
+
+// The visible prefix also contains the vehicles reserved for a second
+// camera. Leave the unused capacity on the GPU untouched.
+function upload(attribute,count){
+  if(!count)return;
+  attribute.clearUpdateRanges();
+  attribute.addUpdateRange(0,count*attribute.itemSize);
+  attribute.needsUpdate=true;
 }
 
 function glows(scene,uniforms,count){
@@ -502,16 +557,17 @@ function glows(scene,uniforms,count){
     vertexShader:`
       attribute vec3 lamp;
       varying vec3 light;
-      uniform float gold,storm,fog;
+      uniform float gold,storm,fog,night;
       void main(){
         vec3 eye=cameraPosition-position;
         float r=length(eye);
         float stretch=clamp(dot(lamp.xy,eye.xz/max(1.,r)),0.,1.);
-        bool pole=lamp.z>1.5;
-        vec3 col=pole?vec3(1.,.608,.253):lamp.z<.5?vec3(1.,.035,.006):vec3(.92,.92,.79);
-        float dusk=max(gold,storm);
+        bool signal=lamp.z>2.5,pole=lamp.z>1.5&&!signal;
+        vec3 col=signal?vec3(1.,.29,.008):pole?vec3(1.,.608,.253):lamp.z<.5?vec3(1.,.035,.006):vec3(.92,.92,.79);
+        float dusk=max(night,max(gold,storm));
         float brake=max(0.,-lamp.z);
         float on=pole?dusk*.56:(.11+.73*dusk+brake*1.6)*(.22+.78*stretch);
+        if(signal)on=.65+1.4*stretch;
         light=col*on*exp(-r*fog)*(1.-smoothstep(1100.,1970.,r));
         gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
         gl_PointSize=clamp(2240./r,3.,pole?18.:13.);
@@ -533,7 +589,7 @@ function glows(scene,uniforms,count){
     },
     finish(){
       lights.visible=n>0;g.setDrawRange(0,n);
-      points.needsUpdate=tint.needsUpdate=true;n=0;
+      upload(points,n);upload(tint,n);n=0;
     }
   };
 }
@@ -555,10 +611,10 @@ function lowBeams(scene,uniforms,count,ground){
     vertexShader:`
       varying vec2 coord;
       varying float gain;
-      uniform float gold,storm;
+      uniform float gold,storm,night;
       void main(){
         coord=uv;
-        gain=max(gold,storm)*(1.-smoothstep(390.,680.,distance(cameraPosition,position)));
+        gain=max(night,max(gold,storm))*(1.-smoothstep(390.,680.,distance(cameraPosition,position)));
         gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
       }`,
     fragmentShader:`
@@ -566,9 +622,13 @@ function lowBeams(scene,uniforms,count,ground){
       varying float gain;
       void main(){
         float spread=abs(coord.x);
-        float pair=1.-smoothstep(.03,.39,abs(spread-.52));
-        float lobe=exp(-2.9*coord.y)*(1.-smoothstep(.33,.92,spread));
-        gl_FragColor=vec4(1.,.84,.56,gain*lobe*(.092+.13*pair*(1.-coord.y)));
+        // The two hotspots converge as the cones widen. A shorter
+        // cutoff on the driver's side keeps glare out of the other lane.
+        float pair=1.-smoothstep(.04,.4,abs(spread-.61/(1.15+2.95*coord.y)));
+        float reach=.78+.19*smoothstep(-.25,.18,coord.x);
+        float lobe=exp(-2.45*coord.y)*(1.-smoothstep(.33,.92,spread));
+        lobe*=1.-smoothstep(reach-.3,reach,coord.y);
+        gl_FragColor=vec4(1.,.84,.56,gain*lobe*(.086+.16*pair*(1.-coord.y)));
         #include <colorspace_fragment>
       }`
   }));
@@ -583,7 +643,7 @@ function lowBeams(scene,uniforms,count,ground){
       }
     },
     finish(){
-      beams.visible=!!n;g.setDrawRange(0,n/12*30);points.needsUpdate=true;n=0;
+      beams.visible=!!n;g.setDrawRange(0,n/12*30);upload(points,n);n=0;
     }
   };
 }
@@ -620,7 +680,7 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
       // would shift every subsequent vehicle's timing and lane assignment.
       const color=new T.Color(van?commercial[(seed>>>9)%commercial.length]:paint[floor(rand()*paint.length)]);
       const body=van?damage.body('car',2.02,2.3,5.52,surface):damage.body('car',1.82,1.52,4.42,surface);
-      vehicles.push({body,route,lane,phase:(i+.67*rand())/count,color,van,offset:bypass&&i%2?8.9:offset,bypass,outerArc});
+      vehicles.push({body,route,lane,phase:(i+.67*rand())/count,color,van,offset:bypass&&i%2?8.9:offset,bypass,outerArc,signal:0});
     }
   }
   const r=(n,i,j)=>[roads[n],i,j],l=(n,i,j)=>[lanes[n],i,j];
@@ -670,12 +730,12 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
     mesh.instanceColor.setUsage(T.DynamicDrawUsage);
     scene.add(mesh);return {mesh,prepare:vehicleView(mesh,4,210)};
   });
-  const glow=glows(scene,uniforms,4*vehicles.length+poles.length);
+  const glow=glows(scene,uniforms,6*vehicles.length+poles.length);
   const beams=lowBeams(scene,uniforms,vehicles.length,ground);
   const deck=(x,z)=>deckHeight(x,z,ground);
   const p=V(),f=V(),right=V(),back=V(),up=V();
   return (camera,time)=>{
-    const eye=camera.position,quality=uniforms.quality.value,dusk=max(uniforms.gold.value,uniforms.storm.value);
+    const eye=camera.position,quality=uniforms.quality.value,dusk=max(uniforms.night?.value??0,uniforms.gold.value,uniforms.storm.value);
     const range=quality===0?1060:1950;
     for(const {mesh} of fleet)mesh.count=0;
     if(dusk>.035)for(const [x,y,z] of poles){
@@ -685,7 +745,7 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
       const {body}=v;
       body.ready=false;
       if(time>=body.hit)continue;
-      const brake=v.route(time,v.phase,v.lane,p,f);
+      const brake=v.route(time,v.phase,v.lane,p,f,v);
       const merge=v.bypass?max(0,min(1,(p.x-2606)/28)):0;
       // Airport drivers use the outside lane of the wide perimeter road.
       // The express loop exits into its own inner lane. Vesterport's two
@@ -709,6 +769,14 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
       const {mesh}=fleet[v.van?1:0];
       mesh.setMatrixAt(mesh.count,matrix);mesh.setColorAt(mesh.count++,v.color);
       const len=v.van?2.76:2.21;
+      // Use the replay clock and the existing phase for the relay. Only
+      // add the two corner bulbs on the active side, in the same draw.
+      if(v.signal&&d<480**2&&(floor(time*3+v.phase*13)&1))for(const sign of sides){
+        const s=v.signal*.76,along=sign*len,h=v.van?.913:.743;
+        glow.add(x+right.x*s-back.x*along+up.x*h,
+          level+right.y*s-back.y*along+up.y*h,z+right.z*s-back.z*along+up.z*h,
+          sign*f.x,sign*f.z,3);
+      }
       if(d<(dusk>.04?range*range:950**2))for(const side of sides)for(const sign of sides){
         const s=side*.61,along=sign*(len+.06),h=v.van?.884:.7;
         glow.add(x+right.x*s-back.x*along+up.x*h,
@@ -721,7 +789,7 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
       mesh.visible=mesh.count>0;
       if(mesh.visible){
         prepare(camera);
-        mesh.instanceColor.needsUpdate=mesh.instanceMatrix.needsUpdate=true;
+        upload(mesh.instanceColor,mesh.count);upload(mesh.instanceMatrix,mesh.count);
       }
     }
     glow.finish();beams.finish();

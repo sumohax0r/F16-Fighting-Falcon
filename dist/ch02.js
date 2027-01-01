@@ -7,11 +7,11 @@ import {createBattery,tickBatteries} from './batteries.js';
 const spec={
   name:'Listening Posts',call:'',order:'',icon:'eye',duration:'5–9 min',mode:'Signal survey',weather:3,
   brief:'Record three false beacons across Cedar Range and relay the tapes to the listening boat.',
-  story:'Someone has been broadcasting approach clearances from forest towers. Sato needs the original carrier noise before the transmitters change frequency.',
+  story:'Mercy heard Mina Sato order a descent. Sato had unplugged her microphone. Three masts are still playing the order. Record what happens just before the first word.',
   lesson:'Descend below 2,500 ft MSL for Fir Hill. Tap Scan or press Space at 1.5–3 NM. Keep the mast ahead and bank under 25° to 0.9 NM.',
-  detail:'Climb to 4,000 ft for Cedar Ridge. Stay below 4,200 ft to scan. Once clear, drop below 2,500 ft to evade shore radar even though South Bluff scans up to 3,000 ft. Over water, stay below 900 ft. In island radar range, point at the boat for 8 seconds or pass within 1 NM. Avoid damage and finish every scan you start to pinpoint the Port Alder battery.',
+  detail:'Circle before you start a scan if the approach looks wrong. Once recording, you have 1 second to correct a wobble. South Bluff scans up to 3,000 ft, but shore radar sees you at 2,500 ft. Over water, a close pass within 1 NM also sends the tapes. Finish every scan you start and avoid damage for Full signal. The boat will mark the Port Alder guns before Chapter 3.',
   facts:[['Scan','1.5–3 NM'],['Bank','Under 25°'],['Sea exit','Below 900 ft']],
-  steps:['Scan Fir Hill below 2,500 ft','Climb for Cedar Ridge, then descend for South Bluff','Relay the tapes below 900 ft'],
+  steps:['Scan Fir Hill below 2,500 ft. Hold steady to 0.9 NM.','Scan Cedar Ridge at 4,000 ft, below the 4,200 ft limit. Clear the ridge and descend below 2,500 ft for South Bluff.','Over the sea, fly below 900 ft. Face the boat for 8 seconds in island radar range or pass within 1 NM.'],
   outcome:'Three recordings carry the same sound from Sato’s old approach desk.',
   start:{pos:[-34500,1140,-42500],hdg:142,speed:161,throttle:.44},
   route:[[-24200,236,-29450],[-21375,702,-23700],[-17000,588,-17250],[-22200,15,2500]]
@@ -44,7 +44,7 @@ function survey(f,m,s,dt,ground,play,toast){
   // actual closure from the first bearing, never time spent on target.
   if(s.scanning){
     s.gap=clear?0:s.gap+dt;
-    if(s.gap>1||d>s.startRange+300){
+    if(s.gap>1+1e-8||d>s.startRange+300){
       s.scanning=false;s.drops++;
       if(!m.warning)toast('Tape interrupted · Rescan at 1.5–3 NM',3);
     }else if(clear&&d<=.9*NM){
@@ -65,8 +65,9 @@ function survey(f,m,s,dt,ground,play,toast){
   }
   const cue=d>3*NM?['Below 2,500 ft MSL · Scan at 3 NM','Climb to 4,000 ft MSL','Clear ridge · below 2,500 ft'][m.index]:
     !s.scanning&&d<1.5*NM?'Circle back to 1.5–3 NM':
-    !low?'Below '+ceiling.toLocaleString('en-US')+' ft MSL':!inView?'Face mast · clear ridge':!level?'Level wings':
+    !low?'Below '+ceiling.toLocaleString('en-US')+' ft MSL':!inView?'Face mast · clear ridge':!level?'Bank under 25°':
     s.scanning?'Hold to 0.9 NM':'Scan now';
+  if(m.action&&!s.scanning&&!m.warning)toast(cue,1.5);
   m.aim=s.scanning?clamp((s.startRange-d)/(s.startRange-.9*NM))*clamp(1-s.gap):0;
   m.text=cue+' · '+nm(d);
 }
@@ -97,24 +98,34 @@ function tick(f,m,dt,play,toast,ground,s){
     // The boat heads north to meet the flight, then holds offshore.
     s.boat.pos.z=m.target.z=Math.max(1100,m.target.z-10*dt);
     const d=f.pos.distanceTo(m.target),low=f.pos.y*FT<900;
-    const safe=low&&!f.grounded&&!m.incoming&&!m.batteryState?.volley;
+    const underFire=m.incoming||m.batteryState?.volley;
+    const safe=low&&!f.grounded&&!underFire;
     const covered=f.pos.distanceTo(island.actor.pos)<island.range;
     const aligned=facing(f,m.target)>.95&&visible(f.pos,m.target,ground);
-    s.link=safe&&covered&&aligned?s.link+dt:0;
+    const close=safe&&d<NM;
+    const linked=safe&&covered&&aligned;
+    if(s.link>=1&&!linked&&!close&&!m.warning)toast('Link lost · Restart 8 s or pass within 1 NM',3);
+    s.link=linked?s.link+dt:0;
+    // Whole seconds may land just shy of the threshold at 60 or 120 Hz.
+    if(s.link>=8-1e-8)s.link=8;
     m.aim=clamp(s.link/8);
-    m.text=(d>9*NM?'Clear bluff · then below 900 ft':!low?'Below 900 ft over sea':
+    m.text=(underFire?'Evade fire · Relay blocked':d>9*NM?'Clear bluff · then below 900 ft':!low?'Below 900 ft over sea':
       !covered?'Fly low to the boat':!aligned?'Face boat or pass within 1 NM':
       'Hold heading · Link '+Math.ceil(8-s.link)+' s')+' · '+nm(d);
-    if(safe&&(d<NM||s.link>=8)){
+    if(close||s.link===8){
       m.done=true;s.clean=!s.drops&&!f.damage;
-      s.reward=s.clean?'Three intact sweeps pinpoint the Port Alder battery.':'The voice survived. Port Alder will need a fresh bearing.';
+      m.text='Boat received all three tapes';
+      const loss=s.drops&&f.damage?'Interrupted scan and jet damage':s.drops?'Interrupted scan':'Jet damage';
+      s.reward='The same squeak precedes Sato’s voice on all three tapes. '+(s.clean?
+        'The boat marked the Port Alder battery. You can target it from the start of Chapter 3.':
+        loss+' cost the early fix. Fly within 3.3 NM of the white pennant in Chapter 3.');
       play('roomReady');
     }
   }
   if(f.pos.distanceTo(m.target)>13*NM&&!m.warning)m.warning='RETURN • LIMIT 15 NM';
   m.code=m.index===3?'BOAT':s.scanning?'REC':'SCAN';
-  s.status=s.scanning&&s.gap?'Signal '+Math.ceil(100*clamp(1-s.gap))+'%':
-    m.index+' / 3 tapes'+(s.drops||f.damage?' · No early fix':'');
+  s.status=s.scanning&&s.gap?'Signal fading · '+(Math.ceil(10*clamp(1-s.gap))/10).toFixed(1)+' s':
+    m.index+'/3 tapes · '+(s.drops||f.damage?'No early fix':'Full signal');
   m.ratio=m.done?1:(m.index+m.aim)/4;
 }
 

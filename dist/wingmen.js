@@ -4,9 +4,9 @@ import {formationJet,retract} from './formation-jet.js';
 
 // Nine other pilots plus 25 interceptors. Reuse the same batches
 // across matches, even if the entire formation shares a detail level.
-const capacity=9+25;
-function batch(scene,name,geometry,material){
-  const mesh=new T.InstancedMesh(geometry,material,capacity);
+const capacity=9+25,passLimit=4;
+function batch(scene,name,geometry,material,slots=capacity){
+  const mesh=new T.InstancedMesh(geometry,material,slots);
   mesh.name=name;mesh.count=0;mesh.visible=false;
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   // Updating an old aggregate bounding sphere can hide an entire flight
@@ -54,7 +54,7 @@ function build(scene,jet){
     if(!fine[i]){
       const title=down?'Interceptor · gear down':'Interceptor';
       fine[i]=formationJet(jet).map(({name,geometry,material,renderOrder})=>{
-        const mesh=batch(scene,name==='hardware'?title:title+' · '+name,geometry[i],material);
+        const mesh=batch(scene,name==='hardware'?title:title+' · '+name,geometry[i],material,1);
         mesh.renderOrder=renderOrder??0;
         all.push(mesh);
         return mesh;
@@ -67,7 +67,7 @@ function build(scene,jet){
     if(!passes[i]){
       const copy=airframe(jet);
       if(!down)retract(copy);
-      passes[i]=batch(scene,down?'Formation · gear down':'Formation',simplify(copy,.05),paint);
+      passes[i]=batch(scene,down?'Formation · gear down':'Formation',simplify(copy,.05),paint,passLimit);
       all.push(passes[i]);
     }
     return passes[i];
@@ -127,7 +127,7 @@ export function createTrafficLayer(scene,jet){
   const pos=new T.Vector3(),rot=new T.Quaternion(),scale=new T.Vector3(),matrix=new T.Matrix4();
   const blue=new T.Color(.82,.92,1),red=new T.Color(1,.85,.78);
   const visible=new Array(capacity),ranges=new Float64Array(capacity);
-  const nearest=new Int8Array(4);
+  const nearest=new Int8Array(passLimit);
   function pose(mesh,color){
     mesh.setColorAt(mesh.count,color);
     mesh.setMatrixAt(mesh.count++,matrix);

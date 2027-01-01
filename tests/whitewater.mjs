@@ -18,7 +18,7 @@ before(async()=>{
   try{await createTerrain(new Scene()).ready}finally{globalThis.fetch=original}
 });
 
-function start(plan=race,difficulty=3,play=quiet){
+function start(plan=race,difficulty=3,play=quiet,toast=quiet){
   const s={actors:[]},m={id:plan===race?25:18,index:0,done:false,difficulty,path:plan.spec.route.map(p=>position(...p))};
   m.target=m.path[0];
   const f=new Flight(plan.spec.start,ground,quiet);
@@ -27,7 +27,7 @@ function start(plan=race,difficulty=3,play=quiet){
   function step(dt,action=false){
     m.button='';m.ready=false;m.aim=0;m.action=action;
     assert.equal(crossingImpact(f,dt),null);
-    plan.tick(f,m,dt,play,quiet,ground,s);
+    plan.tick(f,m,dt,play,toast,ground,s);
   }
   return {f,m,s,step};
 }
@@ -40,7 +40,7 @@ function fly(plan,take,offCourse=false){
     if(i%6===0)input=passPilot(f,m);
     if(i%6===0&&offCourse&&m.station<3100)input=passPilot(f,{...m,lead:m.lead.clone().setY(m.lead.y+100)});
     f.step(1/120,input);f.step(1/120,input);
-    if(!f.failure)step(1/60,m.ready&&take(m.index+1));
+    if(!f.failure)step(1/60,m.ready&&take(m.index+1,m));
   }
   return {f,m,s};
 }
@@ -49,9 +49,66 @@ test('Whitewater photos can be taken on three separate approaches in real flight
   const {f,m,s}=fly(race,()=>true);
   assert.ok(m.done,f.failure||m.text);
   assert.equal(s.photos,3);
+  assert.equal(s.closeUps,0);
   assert.equal(s.penalty,0);
   assert.ok(s.clean);
   assert.equal(m.index,16);
+});
+
+test('waiting for all three close-up cues works in real flight on Certain Death',()=>{
+  const {f,m,s}=fly(race,(_,mission)=>/Close-up( ·|$)/.test(mission.text));
+  assert.ok(m.done,f.failure||m.text);
+  assert.equal(s.closeUps,3);
+  assert.equal(s.penalty,0);
+  assert.ok(s.clean);
+  assert.match(s.reward,/Perfect set/);
+});
+
+test('a close-up halves focus only for the next timing board, even across a tour survey',()=>{
+  const messages=[];
+  const {f,m,s,step}=start(race,3,quiet,text=>messages.push(text));
+  m.order={code:'survey',progress:0};
+  function approach(gate,distance){
+    while(m.index<gate-1){
+      along(gateStations[m.index],f.pos);step(.1);
+    }
+    along(gateStations[m.index]-distance,f.pos);
+    f.forward.subVectors(m.target,f.pos).normalize();f.bank=0;
+  }
+  approach(3,1000);step(.8);
+  assert.match(m.text,/Take photo · Close-up in \d+ m/);
+  approach(3,700);step(.1,true);step(.9,true);
+  assert.equal(s.photos,1);
+  assert.equal(s.closeUps,1);
+  assert.match(messages.at(-1),/Half focus time at gate 10/);
+  approach(5,650);step(.4,true);
+  assert.equal(m.aim,.5);
+  step(.4,true);
+  assert.equal(m.order.progress,1);
+  assert.equal(s.closeUps,1);
+  approach(10,1000);step(.4,true);
+  assert.equal(s.photos,2);
+  assert.equal(s.closeUps,1);
+  approach(15,1000);step(.4,true);
+  assert.equal(m.aim,.5);
+  assert.equal(s.photos,2);
+});
+
+test('banking out of a ready shot while waiting for a close-up risks the full penalty',()=>{
+  const {f,m,s,step}=start();
+  for(const at of gateStations.slice(0,2)){along(at,f.pos);step(.1)}
+  along(gateStations[2]-950,f.pos);
+  f.forward.subVectors(m.target,f.pos).normalize();f.bank=0;
+  step(.8);
+  assert.ok(m.ready);
+  along(gateStations[2]-650,f.pos);f.bank=.6;
+  step(.1,true);
+  assert.equal(m.aim,0);
+  along(gateStations[2],f.pos);step(.1);
+  assert.deepEqual(s.missed,[3]);
+  assert.equal(s.penalty,12);
+  assert.equal(s.closeUps,0);
+  assert.equal(s.fastBoard,0);
 });
 
 test('the same race without shutter presses expires early on photo penalties',()=>{

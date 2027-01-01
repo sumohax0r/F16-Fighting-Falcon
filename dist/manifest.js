@@ -3,7 +3,7 @@ import {clamp,position,NM} from './flight.js';
 import {aimAt,transmit,visible} from './operations.js';
 import {actor,burst,clock,facing,nm} from './story-tools.js';
 
-const mouth=3500,crossings=[11400,17000],copyTime=20;
+const mouth=3500,crossings=[11400,17000],copyTime=20,coverTime=20;
 const tangent=position();
 function bank(station,p,offset=52){
   const d=direction(station,tangent);
@@ -16,7 +16,7 @@ const spec={
   brief:'Cover a maintenance truck through Glacier Pass. Copy both halves of the original log.',
   story:'Rusk has started erasing the evacuation archive. One field terminal still has access. It’s in the back of a truck.',
   order:'Join the truck at the river mouth. Keep the receiver in range.',
-  detail:'Circle within 2 NM of the truck. Intercept incoming patrols or stay within 1 NM to draw them off. At each crossing, maintain the link for 20 seconds. When jammed, mark cover or draw the radar beyond 2.5 NM. If the truck is hit, fly level passes toward the terminal within 2 NM. Each pass adds to the copy.',
+  detail:'Circle within 2 NM of the truck. Intercept patrols or hold within 1 NM for 20 seconds to draw them off early. If you break away, get back within 1 NM before the hit. At each crossing, maintain the link for 20 seconds. When jammed, mark cover or draw the radar beyond 2.5 NM. If the truck is hit, fly level passes toward the terminal within 2 NM. Each pass adds to the copy.',
   outcome:'The missing transmission is on tape.',
   facts:[['Route','Glacier Pass'],['Receiver','R-3 link'],['Escort','2 × AIM-9']],
   lesson:'Fly within 1 NM of the truck to start the escort.',
@@ -52,6 +52,7 @@ function patrol(f,m,s,dt,play,range,ground){
   if(!s.jet&&s.station>=s.patrols[0]){
     s.patrols.shift();
     s.jet=actor(s,'fighter','Patrol',s.truck.pos.clone().add(position(6400,1850,-4800)),true);
+    s.jet.cover=0;
     s.approach=50-5*m.difficulty;
     transmit(m,f,'Kite · Patrol diving on the road. Take the shot or draw them off within one mile of the truck.',6);
   }
@@ -61,21 +62,30 @@ function patrol(f,m,s,dt,play,range,ground){
   jet.hdg=Math.atan2(t.x-p.x,p.z-t.z);
   p.lerp(t,clamp(dt/s.approach));s.approach-=dt;
   p.y=Math.max(p.y,t.y+300,ground(p.x,p.z)+180);
-  m.target=p;s.label='Patrol';
   m.button=s.missiles>0?'Fire':'';
   m.aim=jet.lock??0;
   aimAt(f,m,dt,s.missiles>0&&f.pos.distanceTo(p)<5200&&facing(f,p)>.94&&visible(f.pos,p,ground),.85,play);
   jet.lock=m.aim;
-  m.text=m.ready?'Fire or stay within 1 NM of truck':'Face patrol or stay within 1 NM of truck';
-  s.status='Truck '+nm(range)+' · '+Math.ceil(s.approach)+' s';
+  // Continuous cover can end the encounter early. The original last-second
+  // save still counts at the strike, three seconds before the jet reaches us.
+  const covered=range<=NM,untilHit=s.approach-3;
+  jet.cover=covered?jet.cover+dt:0;
   const fired=m.ready&&m.action;
-  if(!fired&&s.approach>3)return;
+  if(!fired&&untilHit>1e-8&&jet.cover<coverTime-1e-8){
+    m.target=p;s.label='Patrol';
+    m.text=m.ready?'Fire or stay within 1 NM of truck':'Face patrol or stay within 1 NM of truck';
+    const remaining=covered?Math.min(untilHit,coverTime-jet.cover):untilHit;
+    s.status='Truck '+nm(range)+(covered?' · Clear in ':' · Hit in ')+Math.ceil(remaining-1e-8)+' s';
+    return;
+  }
   jet.hidden=true;s.jet=null;m.target=t;m.ready=false;m.button='';m.aim=0;
   if(fired){
     s.missiles--;burst(m,f,p);play('gate');
     transmit(m,f,'Kite · Patrol down. Back to the truck.');
-  }else if(range<=NM)transmit(m,f,'Driver · They followed you out. Road’s clear.');
-  else disable(f,m,s,play);
+  }else if(covered){
+    play('gate');
+    transmit(m,f,'Driver · They followed you out. Road’s clear.');
+  }else disable(f,m,s,play);
 }
 
 function tick(f,m,dt,play,toast,ground,s){

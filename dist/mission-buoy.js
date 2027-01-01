@@ -32,6 +32,20 @@ export function buoy(){
   for(let i=0;i<24;i++){
     const a=tau*i/24;
     const plate=(c,y,w,h,d,r)=>box(c,...radial(a,r,y),w,h,d,0,a);
+    // Irregular salt crust over the tide stain, with dark weed caught
+    // under the lower belt. Follow each facet instead of floating decals.
+    const stain=(u,h)=>radial(a+Math.atan(u),2.11*Math.cos(tau/48)*Math.hypot(1,u)+.006,.09+.08*h);
+    const peak=.36+.071*((i*13)%9);
+    gear.panel(0x544735,stain(-.13,.02),stain(.13,.02),stain(.096,peak*.51),stain(-.12,peak),0x83754b);
+    gear.panel(0xc88e60,stain(-.12,peak),stain(.096,peak*.51),
+      stain(.067,peak*.51+.085),stain(-.058,peak+.06),0xad6941);
+    // A faded sector and a chipped paint edge beside each lifting eye.
+    if(i%3===2){
+      strip(a,-.126,.126,.824,2.038,1.043,1.691,
+        0xe2561b,0xf98538,gear.panel,.005);
+      const u=.017*((i*7)%10-5);
+      strip(a,u-.018,u+.031,.853,1.992,.89,1.933,0x974426,0xf5a95f,gear.panel,.009);
+    }
     // Eight wedge-shaped foam sections under the skin. Keep the lifting
     // eyes clear and mark the intervening footholds with abrasive tread.
     if(i%3===0){
@@ -126,10 +140,22 @@ export function buoy(){
     }
     cell(zinc,0,0,0,1.205,.9,.069);
     cell(iron,0,0,.037,1.147,.846,.012);
+    // Fine silver conductors and sky glare over the existing cell faces.
+    const glass=(x,y,d)=>[s*x,2.62+y*Math.cos(tilt)+d*Math.sin(tilt),
+      s*(.798-y*Math.sin(tilt)+d*Math.cos(tilt))];
     for(let i=0;i<6;i++)for(let j=0;j<4;j++){
       const x=(i-2.5)*.187,y=(j-1.5)*.205;
+      const p=(u,v,d=.054)=>glass(x+u,y+v,d);
       cell([0x193556,0x22466b,0x275375,0x326187][j],x,y,.047,.174,.193,.014);
       cell(0x81999e,x,y,.055,.008,.19,.003);
+      for(const u of [-.041,.041])
+        gear.panel(0x789aa9,p(u-.003,-.095,.058),p(u+.003,-.095,.058),
+          p(u+.003,.095,.058),p(u-.003,.095,.058));
+      if(i+j===4||i+j===5){
+        const h=i+j===4?.054:-.054;
+        gear.panel(0x497696,p(-.086,h+.004,.056),p(.086,h-.039,.056),
+          p(.086,h-.017,.056),p(-.086,h+.036,.056),0x38668a);
+      }
     }
     // Clamped corners and the narrow return bus along each side of the array.
     const frame=(c,x,y,w,h,d)=>cell(c,x,y,d,w,h,.014,gear.box);
@@ -243,6 +269,17 @@ export function buoy(){
     gear.line(gasket,.031,radial(a,.413,4.193),radial(a+tau/8,.413,4.193));
     gear.line(zinc,.017,radial(a,.37,4.819),radial(a,.12,4.986));
   }
+  // Offset radio whip and its insulated feed-through. The short bracket
+  // keeps the lead outside the lens cage, clear of the service ladder.
+  gear.box(iron,-.524,3.817,0,.414,.061,.172);
+  gear.line(steel,.046,[-.38,3.51,0],[-.69,3.809,0]);
+  gear.line(gasket,.026,[-.38,3.582,0],[-.659,3.72,0]);
+  gear.line(gasket,.026,[-.659,3.72,0],[-.659,3.815,0]);
+  gear.post(zinc,-.659,3.881,0,.067,.094);
+  gear.post(iron,-.659,4.007,0,.046,.171);
+  for(const y of [3.963,4.011,4.059])gear.post(rubber,-.659,y,0,.058,.023);
+  gear.line(ivory,.028,[-.659,4.072,0],[-.704,5.32,0]);
+  gear.line(enamel,.036,[-.704,5.32,0],[-.707,5.404,0]);
   const model=finish(),mesh=gear.finish().children[0];
   mesh.userData.closeFittings=true;
   model.add(mesh);

@@ -5,14 +5,8 @@ import {weather} from './atmosphere.js';
 // Keep just the last 45 seconds of poses and weather, never video or input.
 // Snapshots exclude GPU objects, channels, canvases and the simulation itself.
 const limit=45,capacity=1200;
-const discrete=['boomArmed','waveOrigin','waveTime','wavePower','novaTime','novaKick','gearFailure','gearSide','rebound','deckDeparture','surface','failure','crashed','grounded','gearTarget','hook','caughtWire','arrest','panels','skinSeed','skinMask','brakeMask','losses','flameout','dry'];
-const continuous=('strut time speed g aoa pitch roll yaw gear hookExtension brake stall vapor fuel sonicBuild '+
-  'distance climb alt agl ias mach burner throttle engine damage roughness impact buffet touch '+
-  'density steer skinWear lever crashTime pressure strain gDose greyout overG load pull breakup relight').split(' ');
 const colors=['sun','sunlight','haze','ambient','zenith'];
 const weatherValues=['base','gold','mist','rain','wet','storm','cloud','fog','variable','night'];
-const missionValues=['id','text','warning','code','index','shots','lock','armed','phase','active','ready','aim','weather','cue','ratio','exposure','tracking','track','data','stage','radar','button','focus','hold','turn','station','riverHeight','offset',
-  'sandbox','enemies','targets','air','targetId','wingman','threat','flares','kills','hits','tags','dodges','groundBlast','blastStore','burstStore','burstTime','bombMiss','burstGround','burstWater','freeAim','cooldown','wrecks','surfaceLabel','practiceFires','novaBlasts'];
 const blend=(a,b,t)=>a+(b-a)*t;
 const timeAt=f=>f.time+f.crashTime;
 // Once the aircraft breaks up its flight clock freezes. The pilot keeps
@@ -116,9 +110,23 @@ function sampleActors(a,b,t){
   return out;
 }
 function snapshot(f,m,w,flash){
-  const jet={pos:f.pos.clone(),rot:f.rot.clone(),ground:f.ground,boomAge:f.boomAge};
-  for(const k of discrete)jet[k]=f[k];
-  for(const k of continuous)jet[k]=f[k]||0;
+  // Construct the complete frame in one pass. Adding dozens of properties
+  // by name made every retained snapshot a pair of large hash tables.
+  const jet={pos:f.pos.clone(),rot:f.rot.clone(),ground:f.ground,boomAge:f.boomAge,
+    boomArmed:f.boomArmed,waveOrigin:f.waveOrigin,waveTime:f.waveTime,wavePower:f.wavePower,
+    novaTime:f.novaTime,novaKick:f.novaKick,gearFailure:f.gearFailure,gearSide:f.gearSide,rebound:f.rebound,
+    deckDeparture:f.deckDeparture,surface:f.surface,failure:f.failure,crashed:f.crashed,grounded:f.grounded,
+    gearTarget:f.gearTarget,hook:f.hook,caughtWire:f.caughtWire,arrest:f.arrest,panels:f.panels,
+    skinSeed:f.skinSeed,skinMask:f.skinMask,brakeMask:f.brakeMask,losses:f.losses,flameout:f.flameout,
+    dry:f.dry,
+    strut:f.strut||0,time:f.time||0,speed:f.speed||0,g:f.g||0,aoa:f.aoa||0,pitch:f.pitch||0,roll:f.roll||0,
+    yaw:f.yaw||0,gear:f.gear||0,hookExtension:f.hookExtension||0,brake:f.brake||0,stall:f.stall||0,
+    vapor:f.vapor||0,fuel:f.fuel||0,sonicBuild:f.sonicBuild||0,distance:f.distance||0,climb:f.climb||0,
+    alt:f.alt||0,agl:f.agl||0,ias:f.ias||0,mach:f.mach||0,burner:f.burner||0,throttle:f.throttle||0,
+    engine:f.engine||0,damage:f.damage||0,roughness:f.roughness||0,impact:f.impact||0,buffet:f.buffet||0,
+    touch:f.touch||0,density:f.density||0,steer:f.steer||0,skinWear:f.skinWear||0,lever:f.lever||0,
+    crashTime:f.crashTime||0,pressure:f.pressure||0,strain:f.strain||0,gDose:f.gDose||0,greyout:f.greyout||0,
+    overG:f.overG||0,load:f.load||0,pull:f.pull||0,breakup:f.breakup||0,relight:f.relight||0};
   const tankers=m.tankers?.map(t=>({pos:t.pos.clone(),rot:t.rot.clone(),nozzle:t.nozzle.clone(),boom:t.boom,connected:t.connected}));
   const foes=m.foes?.map(pair);
   // Lock state survives target changes, without retaining live actors or
@@ -130,12 +138,62 @@ function snapshot(f,m,w,flash){
     storyFlight:actorFrame(m.storyFlight),opposition:actorFrame(m.opposition),
     rescue:recovery(m.rescue),incoming:incoming(m.incoming),manualShots:m.manualShots?.map(pair),impacts:m.impacts?.slice(),
     loadout:m.loadout&&{...m.loadout},foe:foes?foes[0]:pair(m.foe),tower:pair(m.tower),
-    path:m.path.map(v=>v.clone()),rotation:m.rotation.clone(),ships:m.ships?.map(pair),rockets:m.rockets.map(pair),bomb:pair(m.bomb)};
-  for(const k of missionValues)op[k]=m[k];
-  const sky={};
-  for(const k of colors)sky[k]=w[k].clone();
-  for(const k of weatherValues)sky[k]=w[k]||0;
+    path:m.path.map(v=>v.clone()),rotation:m.rotation.clone(),ships:m.ships?.map(pair),rockets:m.rockets.map(pair),bomb:pair(m.bomb),
+    id:m.id,text:m.text,warning:m.warning,code:m.code,index:m.index,shots:m.shots,lock:m.lock,armed:m.armed,
+    phase:m.phase,active:m.active,ready:m.ready,aim:m.aim,weather:m.weather,cue:m.cue,ratio:m.ratio,
+    exposure:m.exposure,tracking:m.tracking,track:m.track,data:m.data,stage:m.stage,radar:m.radar,
+    button:m.button,focus:m.focus,hold:m.hold,turn:m.turn,station:m.station,riverHeight:m.riverHeight,
+    offset:m.offset,sandbox:m.sandbox,enemies:m.enemies,targets:m.targets,air:m.air,targetId:m.targetId,
+    wingman:m.wingman,threat:m.threat,flares:m.flares,kills:m.kills,hits:m.hits,tags:m.tags,dodges:m.dodges,
+    groundBlast:m.groundBlast,blastStore:m.blastStore,burstStore:m.burstStore,burstTime:m.burstTime,
+    bombMiss:m.bombMiss,burstGround:m.burstGround,burstWater:m.burstWater,freeAim:m.freeAim,
+    cooldown:m.cooldown,wrecks:m.wrecks,surfaceLabel:m.surfaceLabel,practiceFires:m.practiceFires,
+    novaBlasts:m.novaBlasts};
+  const sky={
+    sun:w.sun.clone(),sunlight:w.sunlight.clone(),haze:w.haze.clone(),ambient:w.ambient.clone(),
+    zenith:w.zenith.clone(),
+    base:w.base||0,gold:w.gold||0,mist:w.mist||0,rain:w.rain||0,wet:w.wet||0,storm:w.storm||0,
+    cloud:w.cloud||0,fog:w.fog||0,variable:w.variable||0,night:w.night||0};
   return {jet,op,sky,flash,t:timeAt(f)};
+}
+// Keep direct field access here and in snapshot so the engine can use
+// stable property offsets on both sides of the replay.
+function sampleJet(f,a,b,t){
+  f.boomArmed=a.boomArmed;f.waveOrigin=a.waveOrigin;f.waveTime=a.waveTime;f.wavePower=a.wavePower;
+  f.novaTime=a.novaTime;f.novaKick=a.novaKick;f.gearFailure=a.gearFailure;f.gearSide=a.gearSide;
+  f.rebound=a.rebound;f.deckDeparture=a.deckDeparture;f.surface=a.surface;f.failure=a.failure;
+  f.crashed=a.crashed;f.grounded=a.grounded;f.gearTarget=a.gearTarget;f.hook=a.hook;f.caughtWire=a.caughtWire;
+  f.arrest=a.arrest;f.panels=a.panels;f.skinSeed=a.skinSeed;f.skinMask=a.skinMask;f.brakeMask=a.brakeMask;
+  f.losses=a.losses;f.flameout=a.flameout;f.dry=a.dry;
+  f.strut=blend(a.strut,b.strut,t);f.time=blend(a.time,b.time,t);f.speed=blend(a.speed,b.speed,t);
+  f.g=blend(a.g,b.g,t);f.aoa=blend(a.aoa,b.aoa,t);f.pitch=blend(a.pitch,b.pitch,t);
+  f.roll=blend(a.roll,b.roll,t);f.yaw=blend(a.yaw,b.yaw,t);f.gear=blend(a.gear,b.gear,t);
+  f.hookExtension=blend(a.hookExtension,b.hookExtension,t);f.brake=blend(a.brake,b.brake,t);
+  f.stall=blend(a.stall,b.stall,t);f.vapor=blend(a.vapor,b.vapor,t);f.fuel=blend(a.fuel,b.fuel,t);
+  f.sonicBuild=blend(a.sonicBuild,b.sonicBuild,t);f.distance=blend(a.distance,b.distance,t);
+  f.climb=blend(a.climb,b.climb,t);f.alt=blend(a.alt,b.alt,t);f.agl=blend(a.agl,b.agl,t);
+  f.ias=blend(a.ias,b.ias,t);f.mach=blend(a.mach,b.mach,t);f.burner=blend(a.burner,b.burner,t);
+  f.throttle=blend(a.throttle,b.throttle,t);f.engine=blend(a.engine,b.engine,t);
+  f.damage=blend(a.damage,b.damage,t);f.roughness=blend(a.roughness,b.roughness,t);
+  f.impact=blend(a.impact,b.impact,t);f.buffet=blend(a.buffet,b.buffet,t);f.touch=blend(a.touch,b.touch,t);
+  f.density=blend(a.density,b.density,t);f.steer=blend(a.steer,b.steer,t);
+  f.skinWear=blend(a.skinWear,b.skinWear,t);f.lever=blend(a.lever,b.lever,t);
+  f.crashTime=blend(a.crashTime,b.crashTime,t);f.pressure=blend(a.pressure,b.pressure,t);
+  f.strain=blend(a.strain,b.strain,t);f.gDose=blend(a.gDose,b.gDose,t);f.greyout=blend(a.greyout,b.greyout,t);
+  f.overG=blend(a.overG,b.overG,t);f.load=blend(a.load,b.load,t);f.pull=blend(a.pull,b.pull,t);
+  f.breakup=blend(a.breakup,b.breakup,t);f.relight=blend(a.relight,b.relight,t);
+}
+function sampleMission(m,a){
+  m.id=a.id;m.text=a.text;m.warning=a.warning;m.code=a.code;m.index=a.index;m.shots=a.shots;m.lock=a.lock;
+  m.armed=a.armed;m.phase=a.phase;m.active=a.active;m.ready=a.ready;m.aim=a.aim;m.weather=a.weather;
+  m.cue=a.cue;m.ratio=a.ratio;m.exposure=a.exposure;m.tracking=a.tracking;m.track=a.track;m.data=a.data;
+  m.stage=a.stage;m.radar=a.radar;m.button=a.button;m.focus=a.focus;m.hold=a.hold;m.turn=a.turn;
+  m.station=a.station;m.riverHeight=a.riverHeight;m.offset=a.offset;m.sandbox=a.sandbox;m.enemies=a.enemies;
+  m.targets=a.targets;m.air=a.air;m.targetId=a.targetId;m.wingman=a.wingman;m.threat=a.threat;
+  m.flares=a.flares;m.kills=a.kills;m.hits=a.hits;m.tags=a.tags;m.dodges=a.dodges;m.groundBlast=a.groundBlast;
+  m.blastStore=a.blastStore;m.burstStore=a.burstStore;m.burstTime=a.burstTime;m.bombMiss=a.bombMiss;
+  m.burstGround=a.burstGround;m.burstWater=a.burstWater;m.freeAim=a.freeAim;m.cooldown=a.cooldown;
+  m.wrecks=a.wrecks;m.surfaceLabel=a.surfaceLabel;m.practiceFires=a.practiceFires;m.novaBlasts=a.novaBlasts;
 }
 function transition(out,a,b,t){
   if(!a)return null;
@@ -249,8 +307,7 @@ function recording(frames){
     }
     const a=get(low),b=get(Math.min(n-1,low+1)),t=clamp((now-a.t)/Math.max(.0001,b.t-a.t));
     const {jet:f,op:m,sky:w}=movie;
-    for(const k of discrete)f[k]=a.jet[k];
-    for(const k of continuous)f[k]=blend(a.jet[k],b.jet[k],t);
+    sampleJet(f,a.jet,b.jet,t);
     // The next snapshot can already contain the expanding shockwave.
     // Keep the cone intact right up to that event, including slow replays.
     if(b.jet.boomAge<a.jet.boomAge&&a.jet.sonicBuild>0)f.sonicBuild=blend(a.jet.sonicBuild,1,t);
@@ -266,7 +323,7 @@ function recording(frames){
     for(const k of colors)w[k].copy(a.sky[k]).lerp(b.sky[k],t);
     for(const k of weatherValues)w[k]=blend(a.sky[k],b.sky[k],t);
     w.sun.normalize();
-    for(const k of missionValues)m[k]=a.op[k];
+    sampleMission(m,a.op);
     if(a.op.tankers){
       m.tankers??=[];
       m.tankers.length=a.op.tankers.length;

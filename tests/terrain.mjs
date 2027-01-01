@@ -28,6 +28,37 @@ function view(yaw,pitch=0,roll=0,aspect=16/9,height=3600){
 
 function count(g){return Math.min(g.index.count,g.drawRange.count)}
 
+test('level-zero surveys do not allocate unused mip chains',()=>{
+  const maps=land.material.uniforms;
+  for(const name of ['runoff','biomes']){
+    const texture=maps[name].value;
+    assert.equal(texture.generateMipmaps,false);
+    assert.equal(texture.minFilter,texture.magFilter);
+  }
+  assert.equal(maps.relief.value.generateMipmaps,true);
+});
+
+test('road culling restores the full range between the pilot, sensor and shadow views',()=>{
+  const routes=[];
+  scene.traverse(o=>{if(o.isMesh&&/ · (highway|viaducts)$/.test(o.name))routes.push(o)});
+  assert.ok(routes.length>0);
+  let skipped=0;
+  for(const mesh of routes){
+    const g=mesh.geometry,original={...g.drawRange};
+    for(const yaw of [0,Math.PI,.9]){
+      mesh.onBeforeRender(null,scene,view(yaw));
+      const {start,count}=g.drawRange;
+      assert.ok(start>=0&&count>=0&&start+count<=g.index.count);
+      assert.equal(start%3,0);
+      assert.equal(count%3,0);
+      skipped+=g.index.count-count;
+      mesh.onAfterRender();
+      assert.deepEqual(g.drawRange,original);
+    }
+  }
+  assert.ok(skipped>0);
+});
+
 test('one coastal survey continues into deep water on all four sides',()=>{
   const maps=land.material.uniforms;
   for(const name of ['relief','breakers','biomes']){

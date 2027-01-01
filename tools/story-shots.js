@@ -20,11 +20,12 @@ export function compose(name,g,settings){
   const site=cities[['alder','summit','solana'].indexOf(name.split('-')[0])];
   const demo={tug:3,buoy:3,cutter:3,station:4,launcher:4,airlift:1,interceptor:7,rescue:6,convoy:4,gate:14,kite:8};
   const n=site||name==='cover'?1:name==='inquiry'?15:demo[name]||parseInt(name,10);
-  const id=n+25,m=sortie(id,{storyFlags:{boat:'people',c08:true}}),s=m.storyFlight;
+  const id=name.startsWith('sortie-')?Number(name.slice(7)):n+25;
+  const m=sortie(id,{storyFlags:{boat:'people',c08:true}}),s=m.storyFlight;
   const spec=missions[id];
   const f=new Flight({...spec.start,skinSeed:317},ground,()=>{});
   attach(f,m,{});
-  f.time=42+n*13;
+  f.time=id<=25?55:42+n*13;
   let eye,aim,lens,roll,hdg=0,flash=0,show=true;
   function place(x,y,z,h=0,bank=0,pitch=0,burn=0){
     f.pos.set(x,y,z);hdg=h*RAD;
@@ -118,6 +119,41 @@ export function compose(name,g,settings){
     else cutaway([site.x,site.y,site.z],...(views[view]??[[-272,1490,1950],[0,0,0],27]));
     cover=.12;
   }else switch(name){
+    // Mission board key art. Use the same actors, stores and weather as
+    // each independent sortie, with the subject centered for narrow crops.
+    case 'sortie-21':
+      cutaway([-18900,0,8300],[-19,7,-21],[0,3,1],32,-4);
+      pose(s.tug,0,0,0,-8);
+      pose(s.tanker,52,0,79,41);cover=.26;
+      break;
+    case 'sortie-20':
+      place(-20100,1800,13800,6,12,0,.7);
+      shot([12,4,19],[-6,1,-2],36,4);
+      pose(s.two,-35,0,-54,-4,9);pose(s.one,-6,5,-111,-4,11);
+      cover=.33;break;
+    case 'sortie-22':{
+      const z=-26650;
+      cutaway([convoyLane,convoyDeck(z,ground),z],[-7.4,3.3,-13],[0,2.3,0],28,2);
+      pose(s.actors[0],0,.16,0);
+      break;
+    }
+    case 'sortie-23':
+      place(-23000,2850,37000,21,-34,8,.89);
+      shot([-10,7,15],[3,1,-3],36,-15);
+      pose(s.finch,19,-2,-29,-15,40,7);cover=.29;
+      break;
+    case 'sortie-24':
+      place(-9800,3400,22800,30,20,-6);
+      shot([11,-3,-10],[0,0,0],38,10);cover=.24;
+      break;
+    case 'sortie-18':
+      place(14540,390,2183,-25,43,1,.8);
+      shot([8,4,18],[-1,0,-3],33,-9);cover=.28;
+      break;
+    case 'sortie-25':
+      place(14244,244,-325,9,-48,-3,.94);
+      shot([-13,4,-13],[0,0,0],35,5);cover=.2;
+      break;
     case 'tug':case 'cutter':case 'buoy':{
       const buoy=name==='buoy';
       cutaway([-35100,0,-32400],buoy?[-7,4,-9]:[-11,6,-15],[0,buoy?2.1:2,0],32);

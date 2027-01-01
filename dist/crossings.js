@@ -40,6 +40,7 @@ const orange=0xff5110, dark=0x26262b, white=0xfffae8;
 // thin line cores. The latter keep the wires readable at subpixel widths.
 function fabricate(s,draw=true){
   const group=new T.Group(),solids=[],lights=[],lines=[],hits=[],obstacles=[];
+  const trim=[],cores=[];
   const [left,right]=s.spans,wire=s.kind==='power lines';
   const length=right-left-28,bays=2*Math.round(length/23),step=length/bays;
   // One bay per truss, plus an independent stone portal at each end.
@@ -47,8 +48,8 @@ function fabricate(s,draw=true){
   const span=s.sections??=wire?
     breakableSpan(left,right,32,x=>s.height+15*((2*x-left-right)/(right-left))**2):
     breakableSpan(left+14-step,right-14+step,bays+2,()=>s.height,1);
-  const cube=new T.BoxGeometry(),sphere=new T.SphereGeometry(1,10,6);
-  const lamp=new T.SphereGeometry(1,5,3);
+  const cube=draw&&new T.BoxGeometry(),sphere=draw&&new T.SphereGeometry(1,10,6);
+  const lamp=draw&&new T.SphereGeometry(1,5,3);
   const yAxis=V(0,1,0),color=new T.Color(),p=V(),n=V(),a=V(),b=V(),q=new T.Quaternion();
   let seed=239;
   function mark(batch,x,start,count){
@@ -56,7 +57,7 @@ function fabricate(s,draw=true){
     if(last?.batch===batch&&last.start+last.count===start)last.count+=count;
     else piece.parts.push({batch,start,count});
   }
-  function add(batch,g,center,scale,c,rot,firstFace=0,endFace=6){
+  function add(batch,g,center,scale,c,rot,firstFace=0,endFace=6,detail=false){
     if(!draw)return;
     const base=batch.length/9;
     const attrs=g.attributes;
@@ -64,15 +65,22 @@ function fabricate(s,draw=true){
     mark(batch,center.x,base,end-first);
     const patina=.87+.21*((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
     color.setHex(c);
+    const oxide=c===rust||c===primer;
+    const masonry=c===stone||c===0x69675e||c===0x555653||c===0x57554d;
     for(let i=first;i<end;i++){
       p.fromBufferAttribute(attrs.position,i).multiply(scale);
       n.fromBufferAttribute(attrs.normal,i);
       if(rot){p.applyQuaternion(rot);n.applyQuaternion(rot)}
       p.add(center);
-      const k=patina*(n.y<-.4?.61:1);
-      batch.push(p.x,p.y,p.z,n.x,n.y,n.z,k*color.r,k*color.g,k*color.b);
+      // Damp plinths, sun-bleached upper edges and oxidised lower flanges.
+      // Bake the gradient once, so the finish follows a falling span.
+      const exposure=g===cube?min(1,max(0,.5+(p.y-center.y)/max(1,scale.y))):.5;
+      const wear=masonry?.65+.43*exposure:oxide?.74+.38*exposure:1;
+      const k=patina*wear*(n.y<-.4?.61:1);
+      const stain=oxide?.75+.25*exposure:1;
+      batch.push(p.x,p.y,p.z,n.x,n.y,n.z,k*color.r,k*color.g*stain,k*color.b*stain);
     }
-    const indices=batch.indices??=[];
+    const indices=detail?trim:(batch.indices??=[]);
     const stop=g===cube?endFace*6:g.index.count;
     for(let i=firstFace*6;i<stop;i++)indices.push(g.index.array[i]+base-first);
   }
@@ -112,7 +120,8 @@ function fabricate(s,draw=true){
     // Keep the slab ends but omit hidden interfaces between adjacent
     // strips of trim. Road paint and asphalt only expose their upper face.
     const paint=!wire&&!physical&&h<=.14&&abs(y-s.height)<=.1;
-    add(solids,cube,V(x,y,z),V(w,h,d),c,null,paint||joined&&d<11?2:0,paint?3:6);
+    if(draw)add(solids,cube,V(x,y,z),V(w,h,d),c,null,paint||joined&&d<11?2:0,paint?3:6,
+      !physical&&min(w,h,d)<.24&&max(w,h,d)<4);
     if(!paint)block(x,y,z,w,h,d,physical);
   }
   function rod(from,to,width,c,physical=false){
@@ -120,7 +129,8 @@ function fabricate(s,draw=true){
     const l=a.distanceTo(b);
     if(l<.001)return;
     q.setFromUnitVectors(yAxis,b.sub(a).normalize());
-    add(solids,cube,a.addScaledVector(b,l*.5),V(width,l+.03,width),c,q);
+    a.addScaledVector(b,l*.5);
+    if(draw)add(solids,cube,a,V(width,l+.03,width),c,q,0,6,!physical&&width<.22);
     const r=width*.5;
     // Keep the square beam's local frame so a diagonal brace doesn't
     // block an entire truss opening. a now contains the beam centre.
@@ -133,12 +143,12 @@ function fabricate(s,draw=true){
     obstacles.push(shape);
   }
   function orb(x,y,z,r,c,light=false){
-    add(light?lights:solids,light?lamp:sphere,V(x,y,z),V(r,r,r),c);
+    if(draw)add(light?lights:solids,light?lamp:sphere,V(x,y,z),V(r,r,r),c);
     const shape={piece:span.at(x),x0:x-r,x1:x+r,y0:y-r,y1:y+r,z0:z-r,z1:z+r};
     if(!light)hits.push(shape);
     obstacles.push(shape);
   }
-  const tools={box,rod,orb,lines,panel,block};
+  const tools={box,rod,orb,lines,panel,block,cores};
   if(s.kind==='bridge')viaduct(s,tools);
   else transmission(s,tools);
   s.hits=hits;s.obstacles=obstacles;
@@ -151,14 +161,20 @@ function fabricate(s,draw=true){
     g.setIndex(data.indices);g.computeBoundingSphere();
     group.add(new T.Mesh(g,mat));
   }
+  // Order only the indices. Vertex ownership and replay ranges stay fixed.
+  const coarse=solids.indices.length;
+  for(const index of trim)solids.indices.push(index);
   surface(solids,new T.MeshLambertMaterial({vertexColors:true}));
   const beacon=new T.MeshBasicMaterial({vertexColors:true});
   surface(lights,beacon);
   if(lines.length){
+    const offset=lines.length;
+    for(const value of cores)lines.push(value);
     const g=new T.BufferGeometry();
     g.setAttribute('position',new T.Float32BufferAttribute(lines,3));
     for(let i=0;i<lines.length;i+=6)mark(lines,lines.owner?.[i]??(lines[i]+lines[i+3])*.5,i/3,2);
     lines.position=g.attributes.position;
+    g.userData.coreStart=offset/3;
     group.add(new T.LineSegments(g,new T.LineBasicMaterial({color:0x3c4244})));
   }
   for(const piece of span.pieces)for(const part of piece.parts){
@@ -167,7 +183,13 @@ function fabricate(s,draw=true){
   }
   group.name='Glacier Pass '+s.kind;
   group.rotation.y=s.yaw;group.position.copy(s.origin);group.updateMatrix();group.matrixAutoUpdate=false;
-  return {group,beacon};
+  const [body,,seams]=group.children;
+  function detail(close){
+    body.geometry.setDrawRange(0,close?Infinity:coarse);
+    seams.visible=close||wire;
+    seams.geometry.setDrawRange(close?0:seams.geometry.userData.coreStart,Infinity);
+  }
+  return {group,beacon,detail};
 }
 
 // A deck truss with a shallow rise in its lower chord. Bearing shoes sit
@@ -415,7 +437,7 @@ function viaduct(s,{box,rod,orb,lines,panel,block}){
 
 // Two circuits on lattice pylons. Conductor heights and the sagging
 // shield wire are shared by every rendered segment and its impact capsule.
-function transmission(s,{rod,box,orb,lines}){
+function transmission(s,{rod,box,orb,lines,cores}){
   const [a,b]=s.spans,span=b-a,H=s.height,sag=15;
   const wireZ=(j,d)=>d*(j===1?9:7.2);
   const wireY=(j,u)=>H+(j===3?14:5*j)+sag*(2*u-1)**2;
@@ -514,7 +536,7 @@ function transmission(s,{rod,box,orb,lines}){
     const z=wireZ(j,d),point=u=>[a+span*u,wireY(j,u),z];
     function run(p,q){
       rod(p,q,j===3?.15:.107,dark,true);
-      lines.push(...p,...q);
+      cores.push(...p,...q);
     }
     for(let k=0;k<32;k++)run(point(k/32),point((k+1)/32));
     // Continue both three-phase circuits and the shield into each ridge.
@@ -641,14 +663,19 @@ export function buildCrossings(scene){
       const s=crossingLayout(spec);
       if(!s)continue;
       let obj=active.get(s);
-      const near=camera.position.distanceToSquared(s.origin)<6700**2;
+      const distance=camera.position.distanceToSquared(s.origin);
+      const near=distance<6700**2;
       if(!obj){
         if(!near)continue;
         obj=build(s);
       }
       s.sections.update(time);
       obj.group.visible=near;
-      if(near)obj.beacon.color.setScalar(1.18+5*max(0,cos(4.65*time))**11);
+      if(near){
+        const close=distance<1150**2;
+        if(close!==obj.close)obj.detail(obj.close=close);
+        obj.beacon.color.setScalar(1.18+5*max(0,cos(4.65*time))**11);
+      }
     }
   };
 }

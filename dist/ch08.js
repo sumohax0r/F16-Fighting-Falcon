@@ -11,13 +11,13 @@ const radius=2700,arc=radius*Math.PI/2,end=arc+6500;
 const cape=[-12100,285,9600];
 const spec={
   name:'One Engine',call:'',order:'',icon:'flight',mode:'Emergency diversion',weather:2,duration:'5–7 min',
-  brief:'Break the pursuit and lead Kite through the rain to North Coast.',
-  story:'Kite is losing power over the western sea. Her only way home runs under a Palisade launcher and around a blind turn into the bay.',
-  lesson:'Lock Raider 1 and fire. Close on the cape at 320 kt. Destroy the SAM before Kite gets within 2 NM of it.',
-  detail:'Follow the cue east at 220 kt, 1 NM ahead of Kite. Beyond 2 NM, guidance pauses. Turn left onto 36. Guide her for 10 km, including 5 km from the turn. Fly north over the threshold on the centerline, wings level at 350–1,000 ft, below 300 kt. For cover in Chapter 13, protect Kite from every hit, guide her for 16 km including 8.5 km from the turn and cross less than 1.5 NM ahead.',
-  outcome:'Kite makes the field. For the first time she tells you who she lost on the ferry.',
+  brief:'Clear the cape and lead Kite to runway 36. She can still see your lights through the rain.',
+  story:'Kite flew last to get Lev home. Now her engine is fading and North Coast is the only field in reach. The rain hides the runway until you’re around the cape.',
+  lesson:'Fire on Raider 1 at lock. Race to the cape at 320 kt. Your shot must hit the SAM before Kite closes to 2 NM. Once fired, its missile keeps tracking her.',
+  detail:'Follow the cue east at 220 kt, 1 NM ahead of Kite. Only new ground counts. Guide her for 10 km, including 5 km from the left turn. Stay ahead within 2 NM and below 300 kt. Fly north over 36 at 350–1,000 ft, wings level. Leave the runway for Kite. For cover in Chapter 13, keep her unhurt, guide her for 16 km including 8.5 km from the turn and cross less than 1.5 NM ahead.',
+  outcome:'Kite makes the field. In the shelter she waits for Sato to write her brother’s name, then checks the spelling.',
   facts:[['Diversion','North Coast 36'],['Lead','1 NM'],['Speed','220 kt']],
-  steps:['Stop the pursuer','Destroy SAM before Kite closes to 2 NM','Lead Kite over runway 36'],
+  steps:['Stop Raider 1','Destroy the SAM before Kite closes to 2 NM','Lead Kite around the bay and fly over runway 36'],
   start:{pos:[-30300,1300,10800],hdg:90,speed:170,throttle:.41},
   route:[[-23100,1400,10460],cape,[-7200,830,12150],[-700,720,10800],[2000,600,8100],[2000,180,1600]]
 };
@@ -76,7 +76,8 @@ function inletShot(f,s,m,dt,play,ground){
   missile.hidden=true;
   if(result==='hit'){
     burst(m,f,target);s.kite.hidden=true;play('impact');
-    f.failure='Kite was shot down. Destroy the SAM before she closes to 2 NM.';
+    f.failure=s.site.dead?'Kite was shot down by the missile already in flight. Hit the SAM before she closes to 2 NM.':
+      'Kite was shot down. Destroy the SAM before she closes to 2 NM.';
   }
 }
 
@@ -103,6 +104,9 @@ function capeStatus(f,m,s,range){
   return label+' · '+(margin>0?'~'+Math.floor(margin)+'s spare':'Impact late');
 }
 
+// The same stretch around the bay counts toward both distance goals.
+// Round up so the display never promises a crossing a few metres early.
+const kmLeft=meters=>Math.ceil(meters/100)/10+' km';
 function lead(f,m,s,dt,toast){
   const d=along(f.pos),gap=d-s.station;
   const line=route(s.line,d);
@@ -121,29 +125,36 @@ function lead(f,m,s,dt,toast){
     s.tracked+=credit;
     if(d>0)s.finalTrack+=credit;
   }
-  const guided=Math.min(s.tracked,5000+Math.min(s.finalTrack,5000));
+  const needed=Math.max(0,10000-s.tracked,5000-s.finalTrack);
+  const forCover=Math.max(0,16000-s.tracked,8500-s.finalTrack);
+  const canCover=!s.battle.escortHits&&forCover<end+450-s.furthest;
   m.index=d< -6500?2:d<0?3:d<arc?4:5;
   m.target=route(s.cue,d+1300);
   s.label='Lead · 36';
-  const progress=d<0&&guided>=5000?'Turn in '+nm(-d):Math.floor(guided/100)+'% guided';
+  const progress=d<0&&s.tracked>=5000?'Turn in '+nm(-d):
+    needed?'Guide '+kmLeft(needed):!canCover?'Guided':
+    forCover?'Cover · Guide '+kmLeft(forCover):'Cover <1.5 NM';
   s.status=(gap<0?'Behind ':'Lead ')+nm(Math.abs(gap))+' · '+progress;
   m.ratio=.45+.55*clamp((d+11000)/(end+11000));
-  if(final){
-    s.status+=' · ±'+Math.round(width)+' m';
-  }
   const wanted=gap>2700?185:gap<700?270:220;
-  const correction=offset>120?(f.pos.x>line.x?'Left ':'Right ')+Math.round(offset)+' m':'36 · Level wings';
+  const correction=offset>120?(f.pos.x>line.x?'Left ':'Right ')+Math.round(offset)+' m':
+    f.alt>305?'Descend':f.alt<106?'Climb':f.ias>=300?'Slow down':
+    Math.cos(f.heading)<=.93?'Turn north':'36 · Level wings';
   m.text=final?correction+' · 350–1,000 ft · <300 kt':
-    (!onCourse?'Return to cue':gap>2700?'Slow for Kite':gap<700?'Move ahead':'Follow cue')+' · '+wanted+' kt';
+    (!onCourse?'Return to cue':gap>2700?'Slow for Kite':f.ias>=300?'Slow to guide':
+      gap<700?'Move ahead':d>=0&&d<arc?'Follow left turn':'Follow cue')+' · '+wanted+' kt';
   if(final&&!close)m.warning=gap>0?'SLOW FOR KITE':'PASS KITE';
-  if(!s.battle.escortHits&&!s.warnedWide&&gap>=1.5*NM){
+  if(!needed&&!s.guided){
+    s.guided=true;
+    toast(canCover?'Guidance complete · Keep leading for cover':'Guidance complete · Fly over 36',4);
+  }else if(canCover&&!s.warnedWide&&gap>=1.5*NM){
     toast('Lead too wide for cover · Slow to 185 kt',4);
     s.warnedWide=true;
-  }else if(s.warnedWide&&gap<1.3*NM&&!s.recovered){
+  }else if(canCover&&s.warnedWide&&gap>=700&&gap<1.3*NM&&!s.recovered){
     toast('Kite back in position · Hold 220 kt',3);
     s.recovered=true;
   }
-  if(s.station<end&&d>=end&&d<end+450&&close&&guided>=10000&&offset<415&&f.alt>=106&&f.alt<=305&&
+  if(s.station<end&&d>=end&&d<end+450&&close&&!needed&&offset<415&&f.alt>=106&&f.alt<=305&&
       Math.cos(f.heading)>.93&&f.ias<300&&Math.abs(f.bank)<.55&&!f.grounded){
     m.done=true;m.ratio=1;
     const missed=[];
@@ -152,12 +163,15 @@ function lead(f,m,s,dt,toast){
     if(s.finalTrack<8500)missed.push('under 8.5 km from the turn');
     if(gap>=1.5*NM)missed.push('lead of 1.5 NM or more');
     s.clean=!missed.length;
-    s.reward=s.clean?'Kite saved the jet. She can fly cover at the lease line.':
-      'Kite is safe. No cover during depot repairs ('+missed.join(', ')+').';
+    s.reward=s.clean?'Kite lands on 36. Her jet clears inspection. She’ll take the far fighter for you in Chapter 13.':
+      'Kite lands safely. Her jet goes to the depot ('+missed.join(', ')+'). Both fighters are yours in Chapter 13.';
   }else if(s.station>=end||d>=end+450){
     f.failure=d>=end&&offset>=415?'You crossed '+(f.pos.x>line.x?'east':'west')+' of 36. Stay within 415 m of centerline.':
-      guided<10000?'Kite lost your lead. Fly the cue 0–2 NM ahead below 300 kt through the turn and final.':
-      !close?'Cross the threshold ahead of Kite, within 2 NM.':
+      needed?'Kite needed '+kmLeft(needed)+' more guidance'+(needed===5000-s.finalTrack?' from the turn':'')+'. Follow the cue 1 NM ahead at 220 kt.':
+      !close?gap<=0?'Kite reached 36 first. Move ahead at 270 kt, then hold 220 kt.':'You lost Kite. Slow to 185 kt until she’s within 2 NM.':
+      f.alt>305?'Too high over 36. Descend to 350–1,000 ft before the numbers.':
+      f.alt<106||f.grounded?'Too low over 36. Fly over the numbers at 350–1,000 ft and leave the strip for Kite.':
+      f.ias>=300?'Too fast over 36. Slow to 220 kt before the runway.':
       'Cross 36 northbound, wings level at 350–1,000 ft and below 300 kt.';
   }
 }

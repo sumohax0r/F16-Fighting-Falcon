@@ -32,10 +32,10 @@ export function addTractors(base,lamps,extra,begin) {
     ];
     const cap=(mesh,a,q,color)=>{mesh.skin(a,q,color); mesh.cap(q,color)};
     // Stacked sections share a rim. Only the final section needs a lid.
-    const sleeve=(mesh,u,y,v,r,h,color,r1)=>{
+    const sleeve=(mesh,u,y,v,r,h,color,r1,rim)=>{
       const ring=(height,radius)=>Array.from({length:10},(_,i)=>
         P(u+radius*Math.cos(i*Math.PI/5),height,v+radius*Math.sin(i*Math.PI/5)));
-      mesh.skin(ring(y,r),ring(y+h,r1),color);
+      mesh.skin(ring(y,r),ring(y+h,r1),color,rim);
     };
 
     // Deeply undercut chassis, fenders and sloped windscreen. The wheel
@@ -62,6 +62,18 @@ export function addTractors(base,lamps,extra,begin) {
       const n=(i+1)%8;
       b.face(a[i],a[n],q[n],q[i],c);
     }
+    // Two sky streaks follow the rake above the wiper's swept area.
+    const wind=(u,t)=>P(u,1.009+.751*t,-1.777+.18*t);
+    for(const [u,w] of [[-.92,.137],[-.751,.039]]){
+      fade(wind(u,.57),wind(u+w,.57),wind(u+w+.164,.858),wind(u+.164,.858),0x57798c,.94,.44);
+    }
+    // Outboard grab handle, bolted through the rear window post. The
+    // centre grip stands clear of the sliding rail.
+    for(const h of [1.18,1.59]){
+      box(-1.156,h,-.554,.162,.043,.056,metal);
+      side(-1.241,h-.012,-.567,.024,.026,silver);
+    }
+    box(-1.217,1.385,-.554,.04,.39,.042,charcoal);
     for(const s of [-1,1]){
       const u=-.48+s*.664;
       b.face(P(u,1.02,-.59),P(u,1.02,-.54),P(u-s*.039,1.76,-.54),P(u-s*.039,1.76,-.59),charcoal);
@@ -73,7 +85,9 @@ export function addTractors(base,lamps,extra,begin) {
       // External mirrors, rub rail, front clearance lights, grille and step.
       box(-.48+.7*s,1.49,-1.24,.22,.041,.056,charcoal);
       box(-.48+.827*s,1.51,-1.24,.111,.206,.09,metal);
-      end(-.48+.827*s-.049,1.43,-1.188,.098,.16,0x64818d);
+      const mirror=-.48+.827*s;
+      fade(P(mirror-.049,1.43,-1.188),P(mirror+.049,1.43,-1.188),
+        P(mirror+.049,1.59,-1.188),P(mirror-.049,1.59,-1.188),0x8aabba,.14,1.15);
       const rail=(y,v)=>P((1.276-.074*(y-.74))*s,y,v);
       for(const [h,h1,color,lo,hi] of [
         [.74,.841,shade,.56,1],[.841,.888,c===yellow?0x693e21:0x933b22,1,.7],
@@ -81,12 +95,19 @@ export function addTractors(base,lamps,extra,begin) {
       ]){
         fade(rail(h,-2.14),rail(h,2.14),rail(h1,2.14),rail(h1,-2.14),color,lo,hi);
       }
+      // Short bare-steel scrapes break through the painted rub strip.
+      for(let j=0;j<3;j++){
+        const v=-.71+((id*5+j*11+3*s)%17)*.076,y=.85+j*.012;
+        const chip=(dv,dy)=>P((1.274-.074*(y-.74))*s,y+dy,v+dv);
+        fade(chip(0,0),chip(.22,0),chip(.14,.011),chip(.037,.008),silver,.44,1);
+      }
       box(1.041*s,.545,0,.31,.44,1.74,c);
       side(1.204*s,.382,-.80,.287,1.6,0x404949);
+      // One deep intake behind all the overlapping louvres.
+      side(1.21*s,.418,-.74,.207,.823,0x11171b);
       for(let i=0;i<9;i++){
         const v=-.74+.095*i;
-        side(1.21*s,.418,v,.207,.063,0x11171b);
-        fade(P(1.228*s,.418,v),P(1.228*s,.418,v+.026),P(1.212*s,.625,v+.044),P(1.212*s,.625,v),metal,.44,1);
+        fade(P(1.228*s,.418,v),P(1.228*s,.418,v+.044),P(1.212*s,.625,v+.061),P(1.212*s,.625,v+.017),metal,.44,1);
       }
       side(1.22*s,.418,.284,.186,.432,ivory);
       side(1.23*s,.469,.35,.043,.264,charcoal);
@@ -142,18 +163,21 @@ export function addTractors(base,lamps,extra,begin) {
         const a=Math.PI*i/8;
         return P(s*u,Math.max(0,.409+r*Math.cos(a)),t*1.524+r*Math.sin(a));
       };
-      const ring=(u,r)=>Array.from({length:16},(_,i)=>point(u,r,i));
+      const ring=(u,r,n=16)=>Array.from({length:n},(_,i)=>point(u,r,16*i/n));
       const shoulder=ring(1.268,.419);
       cap(base,ring(.915,.419),shoulder,rubber);
       const cheek=ring(1.326,.356),flange=ring(1.32,.236),dish=ring(1.289,.178);
-      b.skin(shoulder,cheek,0x292a29);
+      b.skin(shoulder,cheek,0x393835,0x222425);
       const ridge=ring(1.337,.303);
       b.skin(cheek,ridge,0x1a1c1e);
       b.skin(ridge,flange,0x252729);
-      cap(b,flange,dish,metal);
-      b.skin(flange,ring(1.333,.217),silver);
-      const hub=ring(1.35,.088);
-      b.skin(ring(1.289,.108),hub,charcoal);
+      b.skin(flange,dish,metal,0x343e44);
+      b.cap(dish,metal);
+      b.skin(flange,ring(1.333,.217),metal,silver);
+      // An octagonal drive cap inside the circular dish. Darken the
+      // root of the shaft where the retaining grease collects.
+      const hub=ring(1.35,.088,8);
+      b.skin(ring(1.289,.108,8),hub,0x141b20,metal);
       b.cap(hub,shade);
       for(let j=1;j<=6;j++){
         const theta=Math.PI*j/3;
@@ -179,7 +203,7 @@ export function addTractors(base,lamps,extra,begin) {
       for(let k=1;k<arch.length;k++){
         const [v,y]=arch[k-1],[v1,y1]=arch[k],cz=1.524*t;
         b.face(P(1.15*s,y,cz+v),P(1.38*s,y,cz+v),P(1.38*s,y1,cz+v1),P(1.15*s,y1,cz+v1),c);
-        b.face(P(1.38*s,y,cz+v),P(1.38*s,y-.038,cz+v),P(1.38*s,y1-.038,cz+v1),P(1.38*s,y1,cz+v1),metal);
+        b.face(P(1.38*s,y,cz+v),P(1.38*s,y-.038,cz+v),P(1.38*s,y1-.038,cz+v1),P(1.38*s,y1,cz+v1),silver,metal);
       }
     }
 
@@ -187,7 +211,7 @@ export function addTractors(base,lamps,extra,begin) {
     // and a recessed tow coupling below each striped buffer.
     const hood=(y,w,t)=>shell(.682,y,-.875,w,t,.053);
     b.skin(hood(1.01,.46,.854),hood(1.025,.452,.846),charcoal);
-    b.skin(hood(1.025,.452,.846),hood(1.051,.429,.823),shade);
+    b.skin(hood(1.025,.452,.846),hood(1.051,.429,.823),shade,lip);
     b.cap(hood(1.051,.429,.823),c);
     top(.682,-1.119,.736,.774,charcoal,1.054);
     for(let j=0;j<7;j++){
@@ -264,10 +288,10 @@ export function addTractors(base,lamps,extra,begin) {
     if(c===ivory){
       box(.645,.986,.701,.886,.179,.746,metal);
       for(const u of [.452,.82]){
-        sleeve(b,u,1.072,.695,.15,.461,red,.15);
+        sleeve(b,u,1.072,.695,.15,.461,0x691c16,.15,red);
         b.post(...P(u,1.533,.695),.15,.098,red,.081,10);
         b.post(...P(u,1.628,.695),.064,.105,charcoal,.064,6);
-        b.post(...P(u,1.271,.695),.16,.075,ivory,.16,8);
+        sleeve(b,u,1.271,.695,.155,.075,0x9a9c98,.155,ivory);
         box(u,1.718,.695,.236,.045,.058,silver);
         // Squeeze lever, safety pin and inspection tag on the valve.
         top(u,.695,.183,.034,red,1.742);
@@ -285,7 +309,7 @@ export function addTractors(base,lamps,extra,begin) {
       for(const u of [.343,.937])end(u-.04,1.157,1.009,.08,.123,charcoal);
       for(const r of [.189,.269]){
         const loop=(w,y)=>Array.from({length:16},(_,i)=>P(.648+w*Math.cos(i*Math.PI/8),y,.694+w*Math.sin(i*Math.PI/8)));
-        b.skin(loop(r,1.296),loop(r-.009,1.353),rubber);
+        b.skin(loop(r,1.296),loop(r-.009,1.353),0x0c1012,0x393d3e);
         b.skin(loop(r-.009,1.353),loop(r-.062,1.347),charcoal);
       }
       box(.405,1.357,.854,.311,.072,.058,0x232626);

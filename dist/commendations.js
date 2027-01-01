@@ -1,3 +1,5 @@
+import {insignia,tourProgress,tourXP,settleOrder} from './wing-tour.js';
+
 // Local career progression. A pilot's best flying on each course counts
 // once. Repeating an easy flight cannot outrank improving another skill.
 const ranks=[
@@ -175,7 +177,7 @@ function best(settings,id){
   return {score:score>=400?score:0,ribbon,xp:credit+(ribbon?100:0)};
 }
 export function careerSummary(settings){
-  let xp=0,ribbons=0;
+  let xp=tourXP(settings),ribbons=0;
   for(const id of ids){
     const record=best(settings,id);
     xp+=record.xp;
@@ -210,6 +212,12 @@ function progress(c){
   return '<progress aria-label="Progress to '+(c.next||'Ace')+'" value="'+(c.next?step:1)+
     '" max="'+(c.next?step+c.remaining:1)+'"></progress>';
 }
+export function pilotStrip(settings){
+  const c=careerSummary(settings),pairs=insignia(settings);
+  return '<div><b>'+wings(c.level)+c.rank+'</b><span>'+points(c.xp)+' XP</span></div>'+
+    progress(c)+'<div><span>'+(c.next?points(c.remaining)+' XP to '+c.next:'Top rank reached')+
+    '</span>'+(pairs.length?'<span title="'+pairs.join(' · ')+'">✦ '+pairs.length+' / 7</span>':'')+'</div>';
+}
 export function careerHeader(settings,campaign=[]){
   const c=careerSummary(settings);
   // Saved legacy clears keep their XP. Only the courses on this board
@@ -219,10 +227,11 @@ export function careerHeader(settings,campaign=[]){
   const complete=campaign.length>0&&board.every(id=>best(settings,id).xp);
   const completion=board.some(id=>id>=26)?'Campaign complete':
     board.some(id=>id>=20)?'All missions clear':'Northstar complete';
-  return '<div class="pilotCareer" title="Rank counts your best score on each course plus 100 XP per ribbon.">'+
+  return '<div class="pilotCareer" title="Rank counts your best score on each course plus 100 XP per ribbon and Wing Tour star.">'+
     '<div><b>'+wings(c.level)+c.rank+'</b><span>'+points(c.xp)+' XP</span></div>'+
     progress(c)+'<div><span>'+(complete?completion:c.next?points(c.remaining)+' to '+c.next:'Top rank')+
-    '</span><span>'+ribbons+' / '+board.length+' ribbons</span></div></div>';
+    '</span><span>'+ribbons+' / '+board.length+' ribbons</span></div>'+
+    (campaign.includes(21)?tourProgress(settings,true):'')+'</div>';
 }
 export function sortieBadge(id,settings){
   if(!awards[id])return '';
@@ -264,6 +273,7 @@ export function settleSortie(f,m,settings){
   const precision=scoreInt(fraction*350),score=400+control+precision;
   if(!settings.career||typeof settings.career!=='object'||Array.isArray(settings.career))settings.career={};
   settings.career[id]={score:Math.max(prior.score,score),ribbon:prior.ribbon||!!earned};
+  const order=settleOrder(m,settings);
   const now=careerSummary(settings),gain=now.xp-before.xp;
   const promoted=now.level>before.level;
   const first=earned&&!prior.ribbon;
@@ -280,6 +290,6 @@ export function settleSortie(f,m,settings){
     '<div class="pilotParts">'+breakdown('Objective',400,400)+breakdown('Handling',control,250)+breakdown('Skill',precision,350)+'</div>'+
     '<div class="pilotGoal'+(first?' firstRibbon':'')+'">'+ribbon(id,earned)+'<div>'+
       '<b>'+title+' · '+result+'</b><span>'+measure+'</span>'+(retry?'<small>'+retry+'</small>':'')+
-    '</div></div></section>';
+    '</div></div>'+order+'</section>';
   return s.report;
 }

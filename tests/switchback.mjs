@@ -47,16 +47,90 @@ test('Switchback times out missed calls and the battery independently',()=>{
 
 function approach(index){
   const s={actors:[]},m={index,difficulty:3,path:relay.spec.route.map(p=>position(...p))};
-  const f={speed:155,ias:296,time:0,pos:position()},sounds=[];
+  const f={speed:155,ias:296,time:0,pos:position()},sounds=[],notices=[];
   relay.prepare(m,s);
   m.target=m.path[index];
   function step(at,height,dt=.1){
     f.time+=dt;
     along(at,f.pos).setY(passFloor(at)+height);
-    relay.tick(f,m,dt,name=>sounds.push(name),()=>{},()=>0,s);
+    relay.tick(f,m,dt,name=>sounds.push(name),text=>notices.push(text),()=>0,s);
   }
-  return {s,m,f,sounds,step};
+  return {s,m,f,sounds,notices,step};
 }
+
+test('a centered window shields one second of partial reception, even across separate drifts',()=>{
+  const {s,m,sounds,notices,step}=approach(0);
+  step(2070,110,.35);
+  assert.match(s.status,/Center 50%/);
+  step(2300,110,1.3);
+  assert.match(notices.at(-1),/Centered ×1.*Shield ready/);
+  step(3100,180,2);
+  assert.equal(s.shield,1);
+  step(4710,135,.5);
+  step(4770,190,.4);
+  assert.equal(s.packet,.5);
+  assert.match(m.text,/Shielded .*Descend/);
+  step(4800,135,.25);
+  step(4940,190,.8);
+  assert.ok(Math.abs(s.packet-(.75-.2*.55))<1e-8);
+  assert.match(m.text,/Fading/);
+  assert.deepEqual(sounds,['gate','menu']);
+  step(5210,155,1.2);
+  assert.equal(m.index,2);
+  assert.equal(s.streak,0);
+  assert.equal(s.bestStreak,1);
+  assert.equal(s.shield,0);
+  assert.equal(s.reserve,1);
+});
+
+test('partial center holds cannot stack and a missed window still needs Boost',()=>{
+  const {s,m,step}=approach(0);
+  step(2050,110,.6);
+  step(2160,140,.5);
+  assert.match(s.status,/Aim 361 ft/);
+  step(2250,110,.6);
+  assert.equal(s.shield,0);
+  step(4850,135,1.7);
+  assert.equal(s.shield,1);
+  step(8800,105,.8);
+  step(9240,105,.1);
+  assert.equal(m.button,'Boost');
+  assert.equal(s.shield,0);
+  assert.equal(s.streak,0);
+  m.action=true;
+  step(9270,105);
+  assert.equal(m.index,3);
+  assert.equal(s.reserve,0);
+  assert.equal(s.shield,0);
+});
+
+test('weather sampling needs a full extra hold and never costs the saved packet',()=>{
+  for(const finish of [true,false]){
+    const {s,m,step}=approach(1);
+    m.order={code:'relay',progress:0};
+    step(4750,135,1.75);
+    assert.ok(Math.abs(s.extra-1.4)<1e-8);
+    step(5550,135,1.35);
+    assert.match(m.text,/Packet safe/);
+    step(finish?5580:5650,135,.1);
+    assert.equal(m.order.progress,Number(finish));
+    assert.equal(m.index,2);
+    assert.equal(s.boosts,0);
+    assert.equal(s.shield,1);
+  }
+});
+
+test('the debrief records a perfect streak independently of the no-Boost ribbon',()=>{
+  const {s,m,step}=approach(0);
+  for(const [at,h] of [[2440,110],[5150,135],[8750,105],[11440,84],[14400,115],
+                       [17040,144],[20500,125],[24600,108],[29000,132],[33300,105]])
+    step(at,h,3);
+  assert.equal(m.done,true);
+  assert.equal(s.clean,true);
+  assert.equal(s.bestStreak,10);
+  assert.match(s.reward,/10 of 10/);
+  assert.equal(s.shield,0);
+});
 
 test('braking remains visible through reception and clears independently of the cable warning',()=>{
   const {m,f,sounds,step}=approach(3);

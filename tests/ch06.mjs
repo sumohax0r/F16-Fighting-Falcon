@@ -45,10 +45,27 @@ test('cross-bearing search and rescue flown from spawn over Frost Crown',async()
   assert.ok(f.time>300&&f.time<600);
   assert.equal(s.clean,true);
   assert.equal(s.flags.c06,true);
+  assert.match(s.reward,/24 seconds in Chapter 10/);
   assert.equal(s.aboard,3);
   assert.equal(s.battle.kills,2);
   assert.ok(s.battle.launches);
   assert.deepEqual(phases,['listen','cross','pass','protect','relay']);
+});
+
+test('the second marker follows either arc without jumping near the original bearing',()=>{
+  for(const side of [-1,1]){
+    const {f,m,s,tick}=rescue(()=>2700);
+    f.pos.set(33175,4600,-29000);tick(6);
+    const initial=m.path[1].clone();
+    f.pos.x-=500;tick(.1);
+    assert.ok(m.target.equals(initial));
+    f.pos.x=33175+side*5000;tick(.1);
+    assert.equal(Math.sign(m.target.x-33175),side);
+    assert.match(m.text,/Circle peak/);
+    assert.equal(s.hold,0);
+    f.pos.copy(m.target);tick(6);
+    assert.equal(s.phase,'pass');
+  }
 });
 
 test('steep bank and reciprocal bearings cannot resolve a crew before freeze',()=>{
@@ -104,7 +121,11 @@ test('Mercy support speeds the winch and surviving damage costs later help',()=>
     s.battle.jets.forEach(j=>j.hidden=true);
     s.battle.escortHits=1;
     f.pos.set(51100,3000,-34300);
-    for(let i=0;i<41;i++)tick(1);
+    tick(1);
+    assert.match(s.status,/Winch down in/);
+    for(let i=1;i<26;i++)tick(1);
+    assert.match(s.status,helped?/Next lift 3 s/:/Next lift 6 s/);
+    for(let i=26;i<41;i++)tick(1);
     assert.equal(s.aboard,helped?3:2);
     assert.equal(s.beat,2);
     assert.match(m.transmission,/winch down/);

@@ -1,11 +1,48 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {PerspectiveCamera,Scene,Vector3} from '../dist/three.module.js';
+import {Group,Matrix4,PerspectiveCamera,Scene,Vector3} from '../dist/three.module.js';
+import {windFarm} from '../dist/coast.js';
 import {createTerrain} from '../dist/terrain.js';
 import {weather} from '../dist/atmosphere.js';
 import {traceBuildings,damageScenery,resetScenery} from '../dist/settlements.js';
 import {windSites,lighthouseSites} from '../dist/vessels.js';
+
+test('offshore batches reuse static piles and swept rotor bounds across frames',()=>{
+  const farm=new Group(),update=windFarm(farm),camera=new PerspectiveCamera();
+  const [x,z]=windSites[0];
+  camera.position.set(x,103,z);
+  const [tower,blade,gallery,hub]=farm.children;
+  const versions=()=>farm.children.map(m=>m.instanceMatrix.version);
+  update(0,0,camera);
+  const first=versions(),bounds=blade.boundingSphere.clone();
+  update(0,0,camera);
+  assert.deepEqual(versions(),first);
+  const point=new Vector3(),matrix=new Matrix4();
+  for(let time=1;time<=5;time++){
+    update(time,time,camera);
+    assert.equal(tower.instanceMatrix.version,first[0]);
+    assert.equal(gallery.instanceMatrix.version,first[2]);
+    assert.equal(blade.instanceMatrix.version,first[1]+time);
+    assert.equal(hub.instanceMatrix.version,first[3]+time);
+    assert.deepEqual(blade.boundingSphere,bounds);
+    for(const m of [blade,hub]){
+      const attr=m.geometry.attributes.position;
+      for(let i=0;i<m.count;i++){
+        m.getMatrixAt(i,matrix);
+        for(let j=0;j<attr.count;j++)
+          assert.ok(m.boundingSphere.containsPoint(point.fromBufferAttribute(attr,j).applyMatrix4(matrix)));
+      }
+    }
+  }
+  // Seek to the other array at the same time and ensure the batch moves.
+  const [a,b]=windSites[2];
+  camera.position.set(a,103,b);
+  update(5,5,camera);
+  assert.ok(tower.instanceMatrix.version>first[0]);
+  gallery.getMatrixAt(0,matrix);
+  assert.ok(point.setFromMatrixPosition(matrix).equals(new Vector3(a,0,b)));
+});
 
 test('coastal detail follows the camera, local rig and reversible damage spans',async()=>{
   const scene=new Scene(),camera=new PerspectiveCamera(68,1,.1,30000),sky=weather(0);

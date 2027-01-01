@@ -1,0 +1,99 @@
+/* Shade the controls at the edges and keep the aircraft's orbit clear. */
+#shade.bayMode{
+  --bay-rule:rgb(217 232 245 / .24);
+  --bay-panel:rgb(var(--slate)/.9);
+  --bay-selected:linear-gradient(rgb(var(--swatch)/.11),rgb(var(--swatch)/.05)),rgb(var(--slate)/.96);
+  color:#f3f7fa;
+  background:
+    radial-gradient(ellipse 48% 50% at left top,rgb(var(--slate)/.95),transparent),
+    linear-gradient(rgb(var(--slate)/.76),transparent 29% 74%,rgb(var(--slate)/.86));
+}
+#shade.bayMode .baySpec{letter-spacing:.055em;text-shadow:0 1px 4px #000}
+#shade.bayMode :is(#kitSpec dt,.baySpec small,.liveryPicker div){color:#c8d6e1}
+#shade.bayMode #customKit{border-color:var(--bay-rule)}
+/* The gauge retains the handling thresholds and matching color bands. */
+#shade.bayMode .loadScale{transform:none;box-shadow:none}
+#shade.bayMode .kitNote span{
+  border:0;color:#d3dfe8;background:rgb(var(--slate)/.82);letter-spacing:.012em;
+}
+#shade.bayMode #undoFit{
+  background:var(--bay-panel);border:1px solid var(--bay-rule);letter-spacing:.04em;
+}
+#shade.bayMode #undoFit:hover{color:var(--accent);border-color:currentColor}
+#shade.bayMode .liveryPicker button{background:var(--bay-panel)}
+#shade.bayMode .liveryPicker button span{box-shadow:inset 0 0 0 1px var(--bay-rule)}
+
+/* Done is the only solid action. The open station and fitted store share a line. */
+#shade.bayMode :is(#presets,#parts,#choices) button{
+  background:var(--bay-panel);color:inherit;border:0;border-top:1px solid var(--bay-rule);
+  text-shadow:none;min-width:0;
+}
+#shade.bayMode #parts small{color:#bdcbd7}
+#shade.bayMode #parts button:disabled{background:rgb(var(--slate)/.8);color:#d3dfe8}
+#shade.bayMode #parts button:disabled small{color:var(--text)}
+#shade.bayMode :is(#presets,#parts,#choices) button:where(:enabled):is(:hover,:focus-visible){
+  background:rgb(var(--cool)/.98);border-color:currentColor;
+}
+#shade.bayMode :is(#presets,#parts,#choices) button:is([aria-expanded=true],[aria-pressed=true]){
+  color:var(--accent);background:var(--bay-selected);border-color:currentColor;
+  box-shadow:inset 0 2px currentColor;
+}
+#shade.bayMode #parts button[aria-expanded=true] small{color:inherit}
+#shade.bayMode #choices .storeDetail{
+  color:var(--text);text-shadow:none;text-wrap:balance;
+  background:linear-gradient(90deg,transparent,var(--bay-panel) 13% 87%,transparent);
+}
+#shade.bayMode #choices .storeDetail[data-store=bombNova]{background:var(--ink);color:var(--accent)}
+#shade.bayMode #kitDone{color:var(--ink);background:var(--accent)}
+#shade.bayMode #bayControls button:focus-visible{outline:2px solid var(--text);outline-offset:-4px}
+#shade.bayMode #bayControls .liveryPicker button:focus-visible{outline-offset:0}
+#shade.bayMode #bayControls #kitDone:focus-visible{outline-color:var(--ink)}
+
+/* Line up the two weights at desktop sizes. Keep the compact meter below them on phones. */
+@media (min-width:761px) and (min-height:561px){
+  #shade.bayMode #kitSpec .fitWeight b{order:1}
+  #shade.bayMode .loadScale{order:2}
+  #shade.bayMode #presets button{min-height:clamp(44px,4.6vh,78px)}
+}
+@media (min-width:651px) and (max-width:920px) and (min-height:561px) and (orientation:landscape){
+  #shade.bayMode .baySpec{max-width:calc(100% - 295px)}
+  #shade.bayMode #presets{grid-template-columns:repeat(2,1fr)}
+}
+@media (pointer:coarse) and (min-height:561px){
+  #shade.bayMode #bayControls #undoFit{min-height:44px}
+}
+@media (max-width:600px) and (orientation:portrait){
+  #shade.bayMode .baySpec{gap:6px 10px;grid-template-columns:minmax(0,1fr) auto}
+  #shade.bayMode .bayModel{align-items:flex-start;flex-direction:column;gap:3px}
+  #shade.bayMode #customKit{border:0;padding:0}
+  #shade.bayMode #presets{grid-template-columns:repeat(4,minmax(0,1fr))}
+  #shade.bayMode #presets button{padding-inline:2px;letter-spacing:.025em;font-size:clamp(13px,3.6vw,16px)}
+  #shade.bayMode #parts button{grid-template-rows:auto 1fr minmax(2.2em,auto)}
+  #shade.bayMode #parts .storeName{text-wrap:balance;overflow-wrap:anywhere}
+  #shade.bayMode #choices [data-option=tankLite]{font-size:clamp(12px,3.4vw,15px)}
+}
+@media (max-width:760px),(max-height:560px){
+  #shade.bayMode #choices .storeDetail{background:var(--bay-panel);padding:.25em .4em}
+  #shade.bayMode #choices [aria-pressed=true]::before{left:.27em;top:.36em;font-size:.75em}
+}
+/* Short phones use the existing livery select beside the drag hint. */
+@media (max-width:600px) and (max-height:630px) and (orientation:portrait){
+  #shade.bayMode .baySpec{margin-top:2px;row-gap:4px}
+  #shade.bayMode .baySpec small{grid-column:1;font-size:12px;letter-spacing:.015em}
+  #shade.bayMode .liveryPicker{grid-column:2;display:flex;align-items:center;gap:5px;font-size:13px}
+  #shade.bayMode #bayControls .liveryPicker :is(button,strong){display:none}
+  #shade.bayMode .liveryPicker select{
+    display:flex;pointer-events:auto;appearance:auto;flex:1;min-width:0;max-width:none;min-height:44px;
+    padding-inline:5px;background:var(--bay-panel);color:var(--accent);border:1px solid var(--bay-rule);
+  }
+}
+@media (max-width:730px) and (max-height:560px) and (orientation:landscape){
+  #shade.bayMode .bayModel{margin-left:110px}
+  #shade.bayMode .loadScale{width:clamp(30px,6vw,48px)}
+  #shade.bayMode #kitSpec{gap:4px}
+}
+@media (max-height:340px),(max-height:630px) and (orientation:portrait){
+  #shade.bayMode #choices button{min-height:44px}
+  #shade.bayMode #choices .storeDetail{font-size:12px;padding-block:2px}
+  #shade.bayMode .baySpec{row-gap:3px}
+}

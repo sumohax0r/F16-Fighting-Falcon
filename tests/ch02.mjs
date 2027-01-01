@@ -17,15 +17,16 @@ before(async()=>{
 
 function start(){
   const s={actors:[]},m={id:27,index:0,difficulty:1,path:chapter.spec.route.map(p=>position(...p))};
+  const notices=[];
   const f=new Flight(chapter.spec.start,ground,quiet);
   attach(f,m,{});
   chapter.prepare(m,s);
   function step(action,dt=1/60){
     m.warning='';m.action=action;
-    chapter.tick(f,m,dt,quiet,quiet,ground,s);
+    chapter.tick(f,m,dt,quiet,text=>notices.push(text),ground,s);
   }
   step(false,0);
-  return {f,m,s,step};
+  return {f,m,s,step,notices};
 }
 
 function fly(shore=620,sea=190){
@@ -58,6 +59,8 @@ test('a low sweep across Cedar Range clears the shore missile and hands over thr
   assert.equal(m.index,3);
   assert.equal(f.damage,0);
   assert.ok(s.clean);
+  assert.match(s.reward,/Port Alder battery/);
+  assert.match(m.text,/received all three/);
   assert.ok(s.link>=8&&f.pos.distanceTo(m.target)>NM);
   assert.ok(f.time>230&&f.time<280,`relay completed at ${f.time}s`);
   assert.ok(s.boat.pos.z<chapter.spec.route[3][2]);
@@ -65,7 +68,7 @@ test('a low sweep across Cedar Range clears the shore missile and hands over thr
 });
 
 test('a broken relay needs eight fresh seconds and a live volley blocks even a close pass',()=>{
-  const {f,m,s,step}=start();
+  const {f,m,s,step,notices}=start();
   m.index=3;
   const p=m.path[3];
   f.pos.set(p.x,180,p.z-6500);
@@ -75,6 +78,7 @@ test('a broken relay needs eight fresh seconds and a live volley blocks even a c
   f.forward.negate();
   step(false,.1);
   assert.equal(m.aim,0);
+  assert.match(notices.at(-1),/Restart 8 s or pass within 1 NM/);
   f.forward.negate();
   step(false,7.9);
   assert.ok(!m.done);
@@ -82,6 +86,7 @@ test('a broken relay needs eight fresh seconds and a live volley blocks even a c
   m.batteryState={volley:{},tracers:[]};
   step(false,0);
   assert.ok(!m.done);
+  assert.match(m.text,/Evade fire/);
   m.batteryState.volley=null;
   f.forward.negate();
   step(false,.1);
@@ -93,6 +98,36 @@ test('flying above the shore radar floor costs the early fix but allows a damage
   assert.ok(m.done,f.failure||m.text);
   assert.ok(f.damage>0);
   assert.equal(s.clean,false);
+  assert.match(s.reward,/Jet damage.*3\.3 NM/);
+});
+
+test('scan corrections get a full second and an eight-second link completes at every frame rate',()=>{
+  for(const hz of [30,60,120]){
+    const {f,m,s,step,notices}=start();
+    f.pos.set(m.target.x,620,m.target.z-2*NM);
+    f.forward.subVectors(m.target,f.pos).normalize();
+    f.bank=.8;
+    step(true);
+    assert.match(notices.at(-1),/Bank under 25°/);
+    assert.match(s.status,/Full signal/);
+    f.bank=0;
+    step(true);
+    f.bank=.8;
+    for(let i=0;i<hz;i++)step(false,1/hz);
+    assert.match(s.status,/Signal fading/);
+    f.bank=0;
+    step(false,1/hz);
+    assert.ok(s.scanning);
+    assert.equal(s.drops,0);
+    m.index=3;s.scanning=false;
+    const p=m.path[3];
+    f.pos.set(p.x,180,p.z-6500);
+    f.forward.subVectors(p,f.pos).normalize();
+    for(let i=1;i<8*hz;i++)step(false,1/hz);
+    assert.ok(!m.done);
+    step(false,1/hz);
+    assert.ok(m.done);
+  }
 });
 
 test('ignoring the island battery on the sea crossing loses the aircraft',()=>{
@@ -119,6 +154,7 @@ test('the sensor needs a steady approach and permits a fresh sweep after losing 
   for(let i=0;i<75;i++)step(false);
   assert.ok(!s.scanning);
   assert.equal(s.drops,1);
+  assert.match(s.status,/No early fix/);
   f.bank=0;
   step(true);
   assert.ok(s.scanning);

@@ -652,38 +652,56 @@ export function createSkyline(parent,uniforms,common,batch,register,addSolids,ga
       addSolids(g);
       detail.push({g,close:map===cells});
     }
-    return {city,geometry,streets,buildings,detail,reflection:reflections(city,buildings)};
+    return {city,geometry,streets,buildings,detail,reflection:reflections(city,buildings),
+      dirty:false,showFittings:false};
   });
   glass=createGlass(parent,all);
 
   for(const district of districts){
     const towers=new T.Mesh(district.geometry,facade(uniforms,common,district.reflection));
     towers.name=district.city.name+' · skyline';
+    towers.matrixAutoUpdate=false;
     parent.add(towers);
     district.towers=towers;
     district.fittings=district.detail.map(({g,close})=>{
       const mesh=new T.Mesh(g,towers.material);
       mesh.name=district.city.name+(close?' · frontage':' · balconies');
+      mesh.matrixAutoUpdate=false;
       mesh.visible=false;
       parent.add(mesh);
       return {mesh,close};
     });
-    for(const b of district.buildings)b.facade=towers.material;
+    // Destruction, replay seeks and resets all pass through onBreak.
+    // Coalesce an entire wave into a single refresh of the two height
+    // maps and keep the change pending while this district is out of view.
+    const invalidate=()=>{district.dirty=true};
+    for(const b of district.buildings){
+      b.facade=towers.material;
+      b.onBreak=invalidate;
+    }
   }
   return (camera,time)=>{
     glass.update(time);
     const q=uniforms.quality.value;
     const near=q===0?370:q===1?555:770;
     const middle=q===0?950:q===1?1340:1790;
-    for(const {towers,streets,geometry,reflection,fittings} of districts){
+    for(const district of districts){
+      const {towers,streets,geometry,reflection,fittings}=district;
       const d=geometry.boundingBox.distanceToPoint(camera.position);
       towers.visible=d<34000;
-      for(const {mesh,close} of fittings){
-        const range=close?near:middle;
-        mesh.visible=d<range&&mesh.geometry.boundingBox.distanceToPoint(camera.position)<range;
+      if(d<middle||district.showFittings){
+        district.showFittings=d<middle;
+        for(const {mesh,close} of fittings){
+          const range=close?near:middle;
+          mesh.visible=d<range&&mesh.geometry.boundingBox.distanceToPoint(camera.position)<range;
+        }
       }
       streets.visible=d<27000;
-      if(streets.visible){streets.userData.update();reflection.update()}
+      if(streets.visible&&district.dirty){
+        streets.userData.update();
+        reflection.update();
+        district.dirty=false;
+      }
     }
   };
 }

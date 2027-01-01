@@ -1,4 +1,4 @@
-import {Group,Mesh,Box3,Vector3,BufferGeometry,MeshStandardMaterial,DoubleSide} from './three.module.js';
+import {Group,Mesh,Box3,Sphere,Vector3,BufferGeometry,MeshStandardMaterial,DoubleSide} from './three.module.js';
 import {fullMissionGeometry} from './mission-detail.js';
 
 // Split the real shell by its structural joints. Markers are often above
@@ -25,7 +25,8 @@ export function surfaceHit(kind,actor,m,time){
     if(t<0||t>=duration)continue;
     if(hit.kind!==(kind==='buoy'||kind==='boat'||kind==='ferry'?'water':'ground'))continue;
     const r=kind==='patrol'?2+9*t:2;
-    if(Math.abs(p.y-hit.pos.y)>13||Math.hypot(p.x-hit.pos.x,p.z-hit.pos.z)>r)continue;
+    const dx=p.x-hit.pos.x,dz=p.z-hit.pos.z;
+    if(Math.abs(p.y-hit.pos.y)>13||dx*dx+dz*dz>r*r)continue;
     return {time:hit.time,pos:kind==='patrol'?hit.pos:p};
   }
 }
@@ -57,9 +58,12 @@ export function splitSurface(kind,source){
     const g=new BufferGeometry();
     for(const [key,attr] of Object.entries(body.attributes))g.setAttribute(key,attr);
     g.setIndex(indices);
-    g.boundingSphere=body.boundingSphere;
+    // Cull each section by the plates that actually belong to it.
+    g.boundingSphere=bounds.getBoundingSphere(new Sphere());
     const mesh=new Mesh(g,scorched),pivot=new Group();
     bounds.getCenter(mesh.position).negate();
+    const i=root.children.length,v=i<2?1+i:4+i;
+    pivot.userData.fall=(v+Math.sqrt(v*v+19.62*Math.max(0,-mesh.position.y)))/9.81;
     pivot.add(mesh);
     root.add(pivot);
   }
@@ -70,16 +74,23 @@ export function splitSurface(kind,source){
 // dropped frames and reusing a wreck slot all yield the same transform.
 export function tumbleSurface(model,kind,t){
   const water=kind!=='launcher'&&kind!=='beacon';
-  for(const [i,pivot] of model.children.entries()){
+  for(let i=0;i<model.children.length;i++){
+    const pivot=model.children[i];
     const side=i%2?1:-1,p=pivot.position.copy(pivot.children[0].position).negate();
     const v=i<2?1+i:4+i;
-    const fall=(v+Math.sqrt(v*v+19.62*Math.max(0,p.y)))/9.81;
+    const fall=pivot.userData.fall;
     const u=Math.min(t,fall),drift=1-Math.exp(-1.85*u);
     const spread=i<2?1.6:4;
     p.x+=side*spread*drift;
     p.z+=(i-1.5)*drift;
     p.y+=v*u-4.905*u*u;
-    if(water)p.y-=Math.max(0,t-fall)*(kind==='ferry'?5:2.5);
+    if(t>fall){
+      const age=t-fall;
+      // The shell hits the water with momentum, then slows as it sinks.
+      // Dry metal rebounds once at a fraction of its impact speed.
+      if(water)p.y-=age*(kind==='ferry'?5:2.5)+.42*(1-Math.exp(-age*5));
+      else p.y+=Math.max(0,age*(.15*(9.81*fall-v)-4.905*age));
+    }
     pivot.rotation.set((i-1.4)*u,side*.6*u,side*(i<2?.7:2.45)*u);
     pivot.scale.setScalar(Math.min(1,(duration-t)*2));
   }

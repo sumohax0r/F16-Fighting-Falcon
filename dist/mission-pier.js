@@ -41,6 +41,20 @@ function buildPier(broken=false){
       }
       stripe(ivory,s*3.27,z,.13,4.94);
       stripe(0xb3ad93,s*3.54,z,.06,4.92,3.51);
+      // Short skips in the edge paint under tyre scuffs. Run the tar
+      // repairs out of the expansion joints with a taper at the loose end.
+      const offset=Math.sin(7*i+s);
+      for(let j=0;j<3;j++)
+        tread(j===1?asphalt[i%4]:0x888f89,s*3.27,z+offset*1.6+j*.113,.121,.04+.02*j,3.536,.04*s);
+      if((i+s+2)%3===0){
+        const crack=(t,u)=>[s*(2.17+u+.203*Math.sin(t*4+i)),3.53,z+2.46-t];
+        for(let j=0;j<7;j++){
+          const a=.19*j,b=a+.19;
+          fittings.panel(0x29373b,crack(a,0),crack(a,.042*s),crack(b,.042*s),crack(b,0),0x3c4547);
+        }
+        tread(0x424f51,s*2.22,z+.52,.818,.962,3.527,.062*s,0x515d60);
+        for(const t of sides)tread(iron,s*2.22,z+.52+t*.466,.815,.029,3.529,.062*s);
+      }
       box(iron,5.77*s,3.508,z,.4,.066,4.966);
       box(i%4===1?0xe6a437:yellow,5.77*s,3.559,z,.33,.058,4.91);
       // Segment the curb and recess the reflectors into the lane paint.
@@ -62,6 +76,24 @@ function buildPier(broken=false){
       }
     }
     if(i>0&&i<11&&i!==6)stripe(ivory,0,z,.14,2.51);
+  }
+  // Impact guards around the amber lenses at the moving end. Recess
+  // bright bands between iron collars so they remain legible from above.
+  for(const s of sides){
+    const x=s*4.32,z=2.39;
+    fittings.box(shadow,x,3.536,z,.61,.074,.57);
+    fittings.box(iron,x,3.963,z,.318,.82,.308);
+    for(const y of [3.79,4.128])fittings.box(ivory,x,y,z,.328,.121,.318);
+    fittings.post(rubber,x,4.404,z,.225,.084);
+    fittings.post(orange,x,4.57,z,.173,.254);
+    fittings.post(0xffc868,x,4.573,z,.179,.119);
+    fittings.post(iron,x,4.724,z,.194,.055);
+    for(const t of sides){
+      const u=x+.23*t;
+      fittings.line(steel,.048,[u,3.561,z],[u,4.813,z]);
+      fittings.line(steel,.048,[u,4.813,z],[x,4.876,z]);
+      tread(steel,u,z+t*.192,.066,.066,3.576);
+    }
   }
   for(const s of sides){
     // Stop bars and transfer lane at the merge.
@@ -95,11 +127,11 @@ function buildPier(broken=false){
       for(let j=-3;j<=3;j++)box(steel,x-.05,3.56,z+.16*j,.63,.018,.042);
       // Fold-flat lifting handles, locking dogs and the hinge pins.
       for(const t of sides){
-        fittings.box(rubber,x+.41,3.578,z+t*.41,.08,.01,.224);
-        fittings.box(zinc,x+.41,3.59,z+t*.41,.102,.024,.046);
+        tread(rubber,x+.41,z+t*.41,.08,.224,3.579);
+        tread(steel,x+.41,z+t*.41,.102,.046,3.583,0,zinc);
         fittings.box(iron,x-.52,3.591,z+t*.43,.067,.064,.415);
-        fittings.box(yellow,x+.14,3.567,z+t*.627,.26,.026,.077);
-        fittings.box(iron,x+.14,3.586,z+t*.627,.063,.021,.063);
+        tread(yellow,x+.14,z+t*.627,.26,.077,3.559,0,0xdd9a2a);
+        tread(iron,x+.14,z+t*.627,.063,.063,3.563);
         for(const d of sides){
           tread(iron,x+d*.463,z+t*.649,.088,.075,3.565);
           tread(zinc,x+d*.463,z+t*.649,.044,.043,3.568);
@@ -305,9 +337,27 @@ function buildPier(broken=false){
           fittings.box(steel,s*5.77,4.12,k,.093,1.03,.093);
           fittings.box(yellow,s*5.77,4.58,k,.119,.163,.119);
         }
+        // Continuous folded strip with alternating wear on the crown.
+        // Adjacent links share the cross section instead of two end caps.
         for(const y of [4.14,4.56]){
-          const link=j=>[s*5.77,y-.29*(1-j*j/9),m+.82*j];
-          for(let j=-3;j<3;j++)fittings.line(y===4.14?iron:yellow,.04,link(j),link(j+1));
+          const link=(j,u,h)=>[s*5.77+u,y-.29*(1-j*j/9)+h,m+.82*j];
+          const profile=[[-.021,0],[0,.026],[.021,0],[0,-.021],[-.021,0]];
+          for(let j=-3;j<3;j++)for(let k=0;k<4;k++){
+            const a=profile[k],b=profile[k+1];
+            const c=y===4.14?(k<2?steel:iron):(k<2?yellow:0xbd822d);
+            fittings.panel(c,link(j,...a),link(j+1,...a),link(j+1,...b),link(j,...b),j%2?c:deck);
+          }
+        }
+      }
+      // Contact streaks on the fender's leading edge. A broken tide line
+      // separates the wet rubber from the chalkier, abraded upper face.
+      for(const t of sides){
+        const p=(u,h)=>[s*6.402,h,z+t*.29+s*u];
+        const level=.72+.18*Math.sin(i*5+t+s);
+        fittings.panel(0x232f2c,p(-.109,.25),p(-.109,level),p(.109,level+.056*t),p(.109,.25),0x38433f);
+        for(let j=0;j<3;j++){
+          const u=.057*(j-1),h=2.25+.19*Math.sin(i+j+s*t);
+          fittings.panel(0x30383a,p(u-.009,h-.42),p(u-.018,h+.15),p(u+.025,h+.31),p(u+.005,h),0x474e4d);
         }
       }
       // Scupper outlet below the coping with a weighted flap and rust wash.

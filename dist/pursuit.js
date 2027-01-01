@@ -1,6 +1,7 @@
 // Original uncrewed range target, training rockets and their visual effects.
 // Positions and guidance come from the mission. This module consumes poses.
 import * as T from './three.module.js';
+import {PressedMetal} from './mission-finish.js';
 import {guidedModel,podRocket} from './stores.js';
 import {damageScale} from './payload.js';
 import {droneScale} from './contact.js';
@@ -78,7 +79,7 @@ export function metalwork(){
     g.setAttribute('position',new T.Float32BufferAttribute(p,3));
     g.setAttribute('color',new T.Float32BufferAttribute(c,3));
     g.setIndex(idx);g.computeVertexNormals();g.computeBoundingSphere();
-    const mat=new T.MeshStandardMaterial({vertexColors:true,metalness:.325,roughness:.42,side:T.DoubleSide});
+    const mat=new PressedMetal({vertexColors:true,metalness:.325,roughness:.42,side:T.DoubleSide});
     const mesh=new T.Mesh(g,mat);mesh.name=name;
     return mesh;
   }
@@ -1046,7 +1047,7 @@ function stream(type,offset,seed){
   return {
     type,offset,seed,run:0,life:type===0?2.46:type===1?1.43:2.08,
     tmp:V(),nodes:[],
-    place(model,time){
+    place(model,time,soot=0){
       const p=this.tmp.copy(offset).applyQuaternion(model.quaternion).multiplyScalar(model.scale.x).add(model.position);
       // Keep the first segment attached to the nozzle between emissions,
       // without increasing the number of trail nodes at 120/240 Hz.
@@ -1060,6 +1061,8 @@ function stream(type,offset,seed){
         this.run+=a.p.distanceTo(p);
         a.p.copy(p);a.stamp=time;a.dist=this.run;
       }
+      // A change at the nozzle must not repaint the trail behind it.
+      this.nodes[0].soot=soot;
     },
     expire(time){
       while(this.nodes.length&&time-this.nodes[this.nodes.length-1].stamp>this.life)this.pool.push(this.nodes.pop());
@@ -1133,8 +1136,8 @@ function ribbons(parent,uniforms,nearby=false){
         if(last.dot(axis)<0)axis.negate();
         last.copy(axis);
         const section=rocket?.39+4.65*t**.713:wing?.158+1.63*t:.768+5.8*t**.76;
-        const width=(section+d*(rocket?.00073:.00046))*(1+.17*Math.sin(3.68*wave)+.094*Math.cos(11.16*wave));
-        const opacity=(rocket?.656:wing?.312:.413)*(1-fade(.087,1,t))*(.27+.73*fade(0,.174,view));
+        const width=(section+d*(rocket?.00073:.00046))*(1+.17*Math.sin(3.68*wave)+.094*Math.cos(11.16*wave))*(1+.55*node.soot);
+        const opacity=(rocket?.656:wing?.312:.413+.44*node.soot)*(1-fade(.087,1,t))*(.27+.73*fade(0,.174,view));
         const distanceFade=near?1-fade(split-8,split+26,d):fade(split-8,split+26,d);
         const blend=opacity*distanceFade*fade(1,6,d);
         for(const s of side){
@@ -1658,11 +1661,20 @@ export function pursuit(landscape,planeScene,volume){
     }
     const power=cold?0:phase==='approach'?.12:phase==='launch'?fade(0,12,jet.speed):
       phase?.52+.48*(jet.burner||0):1;
-    if(power>.3&&!extension)for(const trace of tracks)trace.place(target,time);
+    // Glacier Pursuit's two energy calls come at .48 and .82 fatigue.
+    // The recorder keeps the chase progress (.93 * fatigue) on tape.
+    const fatigue=m.id===5?(m.fatigue??(m.ratio||0)/.93):0;
+    const tired=fade(.37,.59,fatigue),spent=fade(.74,.90,fatigue);
+    const strain=.46*tired+.54*spent;
+    if(power>.3&&!extension)for(const trace of tracks){
+      const soot=trace.type===0&&strain?strain*(.76+.24*Math.sin(9*time+trace.seed)):0;
+      trace.place(target,time,soot);
+    }
     // Keep the distant burner pair visible without putting a screen-space icon
     // on the range target. Distinct hot cores sit inside a wider exhaust haze.
     for(const s of side){
-      const f=power*(.821+.117*Math.sin(113*time+s)+.062*Math.sin(71*time+s*1.95));
+      const flicker=spent?.16*spent*Math.sin(9*time+s*6.65):0;
+      const f=power*(1-.55*strain-flicker)*(.821+.117*Math.sin(113*time+s)+.062*Math.sin(71*time+s*1.95));
       p.set(s*1.374,-.057,5.974).multiplyScalar(scale).applyQuaternion(target.quaternion).add(target.position);
       tail.set(s*1.374,-.057,6.39+f*1.77).multiplyScalar(scale).applyQuaternion(target.quaternion).add(target.position);
       const cone=.742*scale+d*.00083;

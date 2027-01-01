@@ -83,7 +83,10 @@ export function station(){
     radial(zinc,0,a,15.974,13.53,.14,.24,.04);
     arc(deck[i%5],9.36,15.91,13.982,a+.001,tau/32-.002,4);
     arc(deck[(i+2)%5],3.89,9.32,13.982,a+.002,tau/32-.004,4);
-    arc(ivory,14.43,14.68,13.99,a+.01,tau/32-.02,4);
+    // Broad red and white panels pick out the quarter facing the tower.
+    // RingGeometry starts at +X, directly opposite the keeper's door.
+    const towerSide=i<4||i>=28;
+    arc(towerSide&&i%2?vermilion:ivory,towerSide?14.16:14.43,14.68,13.99,a+.01,tau/32-.02,4);
     if(i%2===0){
       radial(navy,0,a,15.46,13.996,.77,.095,.67);
       drum(sea,15.46*Math.sin(a),14.09,15.46*Math.cos(a),.225,.11,0,0,true);
@@ -93,16 +96,18 @@ export function station(){
     }
   }
   shell(teal,0,13.96,0,3.86,3.86,.044,48);
+  arc(navy,8.95,9.76,13.989);
   arc(ochre,9.05,9.64,13.996);
-  arc(0xbe8024,9.58,9.65,14);
+  // Keep the three original bars in the structural batch. Their vertices
+  // precede the bridge and tower in the baked lighting table.
+  for(const s of sides)box(ivory,s*2.36,13.999,0,1.34,.024,8.29);
+  box(ivory,0,13.999,0,3.38,.024,1.34);
   for(const s of sides){
-    box(ivory,s*2.36,13.996,0,1.34,.03,8.29);
     for(const d of sides){
       box(ivory,s*1.28,13.993,d*12.1,.22,.024,1.31);
       box(ivory,s*.72,13.993,d*12.65,.92,.024,.21);
     }
   }
-  box(ivory,0,13.996,0,3.38,.03,1.34);
 
   // Low service bridge with open trusses and twin pump lines.
   box(iron,16.64,10.38,0,15.28,.32,4);
@@ -180,8 +185,18 @@ export function station(){
       radial(y>20?ochre:iron,27,a+tau/48,3.76,y,1,.072,.072);
     if(i%2===0)radial(iron,27,a,3.04,18.74,.19,.85,1.06);
   }
-  tower(warm,21.18,2.26,2.26,2.65,24,true);
-  for(let i=0;i<7;i++)tower(i===3?0xfff6c8:0xffc35f,20.21+i*.317,2.29,2.29,.103,24,true);
+  // Seven contiguous Fresnel prisms between the sill and rain cap. The
+  // unlit lamp material needs the bright lip and falloff baked into each
+  // band. Open ends keep the internal discs out of the light batch.
+  const pitch=2.65/7;
+  const facet=new T.CylinderGeometry(2.26,2.345,pitch*.77,24,1,true);
+  const lip=new T.CylinderGeometry(2.345,2.26,pitch*.23,24,1,true);
+  const light=[0xfffbe2,0xffeeac,warm,0xffbd5e],edge=[warm,0xffbc54,0xef9a41,0xc87432];
+  for(let i=0;i<7;i++){
+    const k=Math.abs(3-i),y=19.855+pitch*i;
+    part(lip,edge[k],27,y+pitch*.115,0,1,1,1,undefined,true);
+    part(facet,light[k],27,y+pitch*.615,0,1,1,1,undefined,true);
+  }
   for(let i=0;i<12;i++){
     const a=i*tau/12;
     radial(iron,27,a,2.31,21.18,.147,2.73,.19);
@@ -334,6 +349,10 @@ function deckHardware(){
   const face=new T.PlaneGeometry();
   // Paint and the tops of drain slats need just one upward-facing quad.
   const paint=(c,x,z,w,d,q=flat)=>part(face,c,x,14.009,z,w,d,1,q);
+  // Dark 16 cm outline below the white H. Hide it with the fine stencils
+  // once it is narrower than a pixel.
+  for(const s of sides)part(face,navy,s*2.36,13.993,0,1.66,8.61,1,flat);
+  part(face,navy,0,13.993,0,3.06,1.66,1,flat);
   // Split stencil on the approach side of the touchdown circle.
   for(const [i,letter] of [...'BELL'].entries()){
     const x=(i-1.5)*1.43;

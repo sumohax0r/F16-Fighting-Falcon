@@ -258,7 +258,8 @@ export function wingPanels(scene,jet){
     const mesh=owner.children.find(o=>spec.material?o.material===spec.material:o.material?.name==='lifting surfaces');
     if(!wings.has(mesh)){
       const paint=mesh.material.clone();paint.side=T.DoubleSide;
-      wings.set(mesh,{source:mesh.geometry,states:new Map([[0,mesh.geometry]]),paint});
+      const source=jet.intact?.get(mesh)??mesh.geometry;
+      wings.set(mesh,{source,states:new Map([[0,source]]),paint});
     }
     const {source,paint}=wings.get(mesh);
     const panel=(layout[i]?opening:breach)(spec,source,metal,i);

@@ -23,19 +23,24 @@ function coating() {
   // Keep the physical plate spacing. The extra samples resolve the rolled
   // weld lip, fastener heads and narrow trails of oxide below each joint.
   const wave=Float32Array.from({length:size},(_,i)=>sin(i*tau/size)),mask=size-1;
-  for(let x=0;x<size;x++){
-    const iron=rand()**4,begin=Math.floor(rand()*size),fade=1/(64+rand()*320);
-    for(let y=0;y<size;y++){
+  // Write in row order. The corrosion below bolt heads spreads into a
+  // wider, pale salt halo before it dries at the lower edge of the plate.
+  const streak=Float32Array.from({length:size},()=>rand()**4);
+  const start=Uint16Array.from({length:size},()=>rand()*size);
+  const fade=Float32Array.from({length:size},()=>1/(64+rand()*320));
+  for(let y=0;y<size;y++){
+    for(let x=0;x<size;x++){
       const dx=(x+(y>>8)*128)&511,dy=y&255;
       const seam=min(dx,dy),bolt=min(dx,512-dx)-12,rise=(dy&31)-16;
       const rim=bolt*bolt+rise*rise,grain=rand();
-      const rust=iron*max(0,1-((y-begin)&mask)*fade)*(9+38*grain)
-        +(rise<0?max(0,4-Math.abs(bolt))*(16+rise)*.78:0);
+      const bleed=rise<0?max(0,1-Math.abs(bolt)/(4-rise*.24))*(1+rise/16):0;
+      const rust=streak[x]*max(0,1-((y-start[x])&mask)*fade[x])*(9+38*grain)
+        +bleed*bleed*58;
       const relief=seam<3?-49:seam<5?19:seam<8?-11:rim<6?7+rise*10:rim<12?-67:0;
       const stain=6*wave[(x*2+y)&mask]+3*wave[(x*7-y*3+256)&mask]+4*wave[(x*29+y)&mask];
-      const v=min(255,217+stain+grain*31+relief);
+      const v=min(255,217+stain+grain*31+relief+bleed*(1-bleed)*56);
       const i=4*(x+size*y);
-      pixels[i]=v-rust*.42;pixels[i+1]=v-rust;pixels[i+2]=v-rust*1.43;pixels[i+3]=255;
+      pixels[i]=v-rust*.42;pixels[i+1]=v-rust;pixels[i+2]=max(0,v-rust*1.43);pixels[i+3]=255;
     }
   }
   const map=new T.DataTexture(pixels,size,size);
@@ -143,7 +148,7 @@ function batch() {
       last=loop;
     }
   }
-  function finish(detail) {
+  function finish(detail,fracturable=false) {
     const g = new T.BufferGeometry();
     function attribute(a,b){
       const data=new Float32Array(a.length+(b?.length??0));
@@ -152,11 +157,23 @@ function batch() {
       return new T.BufferAttribute(data,3);
     }
     g.setAttribute('position',attribute(pos,detail?.pos));
-    g.setAttribute('color',attribute(rgb,detail?.rgb));
+    // Only the hull needs floating point colours for the fracture cut.
+    // Fittings and rotating arrays travel in a much smaller vertex stream.
+    if(detail&&!fracturable){
+      const color=new Uint16Array(rgb.length+detail.rgb.length);
+      for(let i=0;i<rgb.length;i++)color[i]=rgb[i]*65535+.5;
+      for(let i=0;i<detail.rgb.length;i++)color[i+rgb.length]=detail.rgb[i]*65535+.5;
+      g.setAttribute('color',new T.BufferAttribute(color,3,true));
+    }else g.setAttribute('color',attribute(rgb,detail?.rgb));
     if(detail)g.userData.outerCount=pos.length/3;
     g.computeVertexNormals();
+    // Choose projection axes at full precision, as for the cut surfaces.
+    projectPaint(g);
+    const normal=g.attributes.normal.array,packed=new Int8Array(normal.length);
+    for(let i=0;i<packed.length;i++)packed[i]=Math.round(normal[i]*127);
+    g.setAttribute('normal',new T.BufferAttribute(packed,3,true));
     g.computeBoundingSphere();
-    return projectPaint(g);
+    return g;
   }
   return { box, add, pipe, beam, quad, apron, stack, ring, lathe, finish, pos, rgb };
 }
@@ -375,9 +392,19 @@ function shipyard() {
     for (let j=0; j<8; j++) equipment.box(13.77*s,4.51+j*.34,19,.14,.11,10.78,steel);
     for (const z of [13.6,17.2,20.8,24.4]) equipment.box(13.85*s,5.71,z,.16,2.94,.17,dark);
     for(const t of sides)equipment.box(13.76*s,5.74+t*1.54,19,.31,.15,11.68,plate);
-    for(let j=0;j<12;j++)fine.box(13.78*s,7.51,13.6+j*.98,.18,.23,.57,j%2?dark:yellow);
+    // High-vis chevrons run along the lintel. Paint them onto one side
+    // instead of wrapping each stripe on a separate block.
+    const bay=(y,z,depth)=>[depth*s,y,z];
+    for(let j=0;j<12;j++){
+      const a=13.35+j*.98,b=a+.51,lean=j<6?.22:-.22;
+      fine.quad(bay(7.39,a,13.87),bay(7.39,b,13.87),bay(7.64,b+lean,13.87),bay(7.64,a+lean,13.87),j%2?dark:yellow);
+    }
     for(const z of [15.4,19,22.6])for(let i=0;i<8;i++){
-      fine.box(13.84*s,4.57+i*.34,z,.07,.049,3.39,plate);
+      const y=4.57+i*.34;
+      fine.quad(bay(y,z-1.69,13.87),bay(y,z+1.69,13.87),bay(y+.055,z+1.69,13.84),bay(y+.055,z-1.69,13.84),plate);
+      // Angled return blades reveal the dark gaps when viewed from above.
+      fine.quad(bay(y+.055,z-1.69,13.84),bay(y+.055,z+1.69,13.84),
+        bay(y+.17,z+1.69,13.75),bay(y+.17,z-1.69,13.75),hull);
     }
     for(const [z0,z1,x] of [[-35,-5,12.2],[-2,12,10.6],[17,43,11.8]]) {
       main.apron([s*x,9.24,z0],[s*x,9.24,z1],[s*13.53,9.24,z1],[s*13.53,9.24,z0],deck);
@@ -558,8 +585,15 @@ function shipyard() {
       const stripe=(a,b,c,d,color)=>equipment.quad(p(a,c),p(b,c),p(b,d),p(a,d),color);
       stripe(.038,.962,.053,.34,0x173443);
       stripe(.038,.962,.34,.83,j%3===1?0x305365:0x2a4b5b);
-      stripe(.038,.962,.83,.91,0x426570);
-      stripe(.038,.962,.91,.965,0x203d4b);
+      stripe(.038,.962,.83,.89,0x426570);
+      stripe(.038,.962,.89,.965,0x182e37);
+      // The roof visor shades the top seal. A slim triangular glint
+      // interrupts the reflected horizon where the glass is laminated.
+      const glassPoint=(u,v)=>{
+        const [x,y,z]=p(u,v);
+        return [x,y-.054,z];
+      };
+      fine.quad(glassPoint(.06,.37),glassPoint(.72,.78),glassPoint(.86,.78),null,0x395e6e);
       equipment.beam(p(0,-.01),p(0,1.02),.125,steel);
       fine.beam(p(.022,.03),p(.98,.03),.096,plate);
       fine.beam(p(.02,.98),p(.98,.98),.12,dark);
@@ -678,13 +712,24 @@ function shipyard() {
     const q = new T.Quaternion().setFromAxisAngle(V(0,0,1),s*.17);
     box(s*4.99,27.43,-18,.49,5.18,6.94,dark,q);
     box(s*5.24,27.48,-18,.16,4.58,6.39,0x546a70,q);
-    for (let j=0; j<7; j++) fine.box(s*5.33,27.5,-20.75+j*.914,.05,4.45,.084,dark,q);
+    for (let j=0; j<6; j++) fine.box(s*5.36,27.5,-18+(j-2.5)*.914,.05,4.45,.084,dark,q);
     for(let j=-3;j<=3;j++){
       const z=-18+j*.914;
       for(let k=-2;k<=2;k++){
         const y=k*.864;
-        fine.box(s*(5.34-.17*y),27.5+y,z+.43,.072,.791,.759,(j+k)%3?0x405661:0x485d65,q);
-        fine.box(s*(5.39-.17*y),27.5+y,z+.43,.06,.084,.65,0x62777d,q);
+        // Flush receiver tiles. Resolve the stepped surrounds, contacts
+        // and latch slots on the exposed plane only.
+        const face=(u,v,d)=>[s*(5.38+d-.17166*(y+v)),27.5+y+v,z+u];
+        const tile=(u,v,w,h,d,c)=>fine.quad(face(u-w,v-h,d),face(u+w,v-h,d),
+          face(u+w,v+h,d),face(u-w,v+h,d),c);
+        tile(0,0,.383,.4,0,(j+k)%3?0x405661:0x485d65);
+        tile(0,-.03,.322,.284,.012,0x263c47);
+        tile(0,-.035,.28,.234,.021,0x384f59);
+        tile(0,.313,.31,.033,.026,0x758b8e);
+        for(const t of sides){
+          tile(t*.157,-.03,.087,.149,.034,0x526b74);
+          tile(t*.314,-.332,.034,.026,.021,silver);
+        }
       }
     }
     for(const t of sides){
@@ -914,7 +959,7 @@ function shipyard() {
       equipment.beam([s*1.29,9.433,z+.68],[0,9.433,z],.095,yellow,.25);
     }
   }
-  const shape=main.finish(submerged);
+  const shape=main.finish(submerged,true);
   shape.setDrawRange(0,shape.userData.outerCount);
   return { shape, close: equipment.finish(fine) };
 }

@@ -18,14 +18,15 @@ test('sortie preview, launch and Back agree across pointer, keyboard and rotatio
   rows[2].focus();
   assert.equal(opened,undefined);
   assert.equal(selected,20);
-  assert.equal(action.textContent,'Brief Night Shift');
+  assert.equal(action.textContent,'View briefing');
+  assert.equal(action.ariaLabel,'View briefing for Night Shift');
   action.onclick();
   assert.equal(opened,20);
   show(opened);
   assert.deepEqual(rows.map(r=>r.tabIndex),[-1,0,-1]);
   rows[1].onkeydown({key:'ArrowUp',preventDefault(){}});
   assert.equal(focused,21);
-  assert.equal(action.textContent,'Brief Breakwater');
+  assert.equal(action.ariaLabel,'View briefing for Breakwater');
   action.onclick();
   assert.equal(opened,21);
   compact=true;

@@ -7,13 +7,13 @@ const west=-21400,east=-19800,end=7500,alt=180;
 const bankX=(side,z)=>(side?east:west)-850*Math.sin(Math.PI*clamp(z/end,-1,1));
 const spec={
   name:'Low Water',call:'',order:'',icon:'eye',mode:'Strip survey',weather:1,duration:'5–9 min',
-  brief:'Map at least 75% of each bank before the tide hides the channel.',
+  brief:'Prove the ferry had a way out. Photograph 75% of each bank before the tide covers the cut.',
   story:'Rusk told the inquiry the relief gate opened onto solid mud. At low water the morning sun picks out two parallel lines of dredge spoil.',
   lesson:'Descend to 600 ft. Turn north at the south sill and level your wings. The camera starts automatically.',
-  detail:'Stay at 300–1,000 ft and under 440 kt. Bank no more than 25°. Cross the far sill with 75–89% and choose Accept to finish that bank or turn back to fill gaps. At 90% or more, crossing finishes the bank automatically. Get 90% on both to signal the second gate early. After combat, stay high until clear of the ridge.',
+  detail:'Stay at 300–1,000 ft, under 440 kt and within 25° of level. Each new stretch of water adds one frame. Cross the far sill with 75–89% and choose Accept to keep that strip, or turn back to fill gaps. At 90% or more, crossing finishes the bank automatically. Reach 90% on both to signal the north gate early in Chapter 14.',
   outcome:'The dredge cuts run all the way to the second gate. The ferry had another way out.',
   facts:[['Camera','300–1,000 ft'],['Speed','Under 440 kt'],['Each bank','75% minimum']],
-  steps:['Follow the west bank north','Shoot down both patrol jets','Map the east bank southbound'],
+  steps:['Follow the west bank north. Cross the sill with at least 75%.','Down both patrol jets. Stay high until clear of the ridge.','Fly south along the east bank. Reach 90% on both banks for an early gate signal.'],
   start:{pos:[-34500,1060,13500],hdg:65,speed:185,throttle:.47},
   route:[[west,alt,end],[west,alt,-end],[-22900,700,-11400],[-21100,700,-13300],
     [-19100,500,-11500],[east,alt,-end],[east,alt,end]]
@@ -40,6 +40,16 @@ function strip(line){
     result+=count===15?'▰':count?'◩':'□';
   }
   return result;
+}
+
+// On a return pass, show the next stretch of missing film in flight order.
+// The strip itself stays in survey order, even when the pilot flies back.
+function nextGap(line,along,reverse){
+  const step=reverse?-1:1;
+  for(let k=Math.floor(along/100);k>=0&&k<frames;k+=step){
+    if(!line.has(k))return Math.abs((reverse?k+1:k)*100-along);
+  }
+  return null;
 }
 
 function survey(f,m,s,play,toast,dt){
@@ -85,13 +95,19 @@ function survey(f,m,s,play,toast,dt){
   m.target=s.cue.set(bankX(i,z),alt,z);
   m.aim=coverage;
   m.ratio=(i ? .6 : 0)+.4*coverage;
-  s.status=Math.floor(coverage*100)+'% / '+(line.size<minimum?'75':'90')+'% · Tide '+clock(s.left);
+  const early=!i||s.strips[0].size>=precision;
+  const goal=line.size<minimum?'75%':!early?'West below 90%':line.size<precision?'90% early':'90% ✓';
+  s.status=Math.floor(coverage*100)+'% · '+goal+' · Tide '+clock(s.left);
   s.label=i?'East bank':'West bank';
-  if(choose)m.text='Accept or turn back · '+(precision-line.size)+' more for 90%';
+  if(choose)m.text=early?'Accept or refly · '+(precision-line.size)+' more for 90%':'Accept · West bank below 90%';
   else if(!inRun&&along<0&&!s.crossed&&line.size>=minimum)m.text='Cross the '+(i?'south':'north')+' sill';
   else if(!inRun)m.text=(line.size?'Fill gap':'Join '+s.label)+' · 600 ft · '+nm(f.pos.distanceTo(m.target));
   else if(correction)m.text='Camera paused · '+correction;
-  else m.text=s.preview+' · '+(line.size>=precision?'Fly to end':line.size>=minimum?
+  else if(s.crossed&&line.size<(early?precision:minimum)){
+    const gap=nextGap(line,along,reverse);
+    m.text=gap===null?'Gaps behind · Turn back at sill':gap>100?'Next gap · '+nm(gap)+' · 600 ft':
+      s.preview+' · Filling gap';
+  }else m.text=s.preview+' · '+(line.size>=precision||!early&&line.size>=minimum?'Fly to end':line.size>=minimum?
     (precision-line.size)+' more for 90%':'Recording · 600 ft');
   // Require a steady acquisition and a sustained pause before another click.
   if(!recording){s.quiet+=dt;s.active=0}
@@ -106,13 +122,15 @@ function survey(f,m,s,play,toast,dt){
   play('gate');
   if(!i){
     s.phase='battle';s.beat=2;
-    toast('West bank mapped · Climb for intercept',3);
+    toast((line.size>=precision?'West 90% ✓':'West accepted · No early signal')+' · Climb for intercept',3);
+    m.action=false;
     startBattle(f,m,s,{range:6900,limit:s.left});
   }else{
     m.done=true;m.ratio=1;
     s.clean=s.strips.every(line=>line.size>=precision);
     s.reward=s.strips.map((line,k)=>(k?'East ':'West ')+line.size+'/150 '+strip(line)).join(' · ')+
-      (s.clean?' · The ferry can signal gate two early.':' · The ferry must wait for a depth check.');
+      (s.clean?' · The gate crew cleared the ferry to signal the north gate early in Chapter 14.':
+        ' · The ferry must wait for soundings. Revisit the gaps before accepting a bank below 90%.');
   }
 }
 
@@ -139,7 +157,11 @@ function tick(f,m,dt,play,toast,ground,s){
   if(m.done||f.failure)return;
   s.left-=dt;
   if(s.left<=0){
-    f.failure='The rising tide covered the cut. Fly both banks below 1,000 ft and under 440 kt.';
+    const short=minimum-s.strips[s.side].size;
+    f.failure='The rising tide covered the cut. '+(s.phase==='battle'?
+      'Leave time for the east bank. Climb as soon as the west strip closes.':short>0?
+      (s.side?'East':'West')+' bank needed '+short+' more frame'+(short===1?'':'s')+'. Fly level at 600 ft under 440 kt.':
+      'Cross the far sill and choose Accept at 75% if time is short.');
     return;
   }
   if(s.phase==='approach'){

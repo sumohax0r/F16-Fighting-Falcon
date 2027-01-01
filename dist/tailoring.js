@@ -14,9 +14,13 @@ export function tailoring(compact){
   function chart(w,h,density=1.5){
     const width=Math.ceil(w*density),height=Math.ceil(h*density),columns=Math.ceil((width+12)/4);
     let x=0,y=size;
-    for(let i=0;i<=skyline.length-columns;i++){
+    for(let i=0;i<=skyline.length-columns&&y>16;i++){
       let top=16;
-      for(let j=i;j<i+columns&&top<y;j++)top=Math.max(top,skyline[j]);
+      for(let j=i;j<i+columns;j++){
+        top=Math.max(top,skyline[j]);
+        // Every intervening placement also covers this high column.
+        if(top>=y){i=j;break}
+      }
       if(top<y){x=i*4;y=top}
     }
     if(y+height+12>size)throw new Error('Flight suit markings exceed the atlas');
@@ -37,6 +41,10 @@ export function tailoring(compact){
         c.lineCap=c.lineJoin='round';
         c.lineWidth=thickness*1.9;c.strokeStyle=thread?'#64604d42':'#63645956';c.stroke();
         if(thread)c.setLineDash([2.05,1.23]);
+        else{
+          // The folded edge catches light on either side of the seam.
+          c.lineWidth=thickness*1.45;c.strokeStyle='#d3cfb9';c.stroke();
+        }
         c.lineWidth=thickness;c.strokeStyle=thread?'#f9f5df':'#898b7d';c.stroke();
       });
     }
@@ -47,11 +55,17 @@ export function tailoring(compact){
         const x=w*u,y=h*v0,end=h*v1;
         c.fillStyle='#67695f';c.fillRect(x-3.4,y,6.8,end-y);
         c.fillStyle='#434539';c.fillRect(x-1.97,y,3.94,end-y);
-        for(let p=y;p<end-1;p+=2.24)for(const side of [-1,1]){
-          const q=p+.53*side;
-          c.fillStyle='#bbb8a2';c.fillRect(x+side*1.05-1.24,q,2.48,1.43);
-          c.fillStyle='#e1d9b4';c.fillRect(x+side*1.28-.81,q,1.62,.41);
+        // Group teeth by finish to avoid hundreds of paint changes.
+        function teeth(offset,width,height,color){
+          c.beginPath();
+          for(let p=y;p<end-1;p+=2.24){
+            c.rect(x-offset-width/2,p-.53,width,height);
+            c.rect(x+offset-width/2,p+.53,width,height);
+          }
+          c.fillStyle=color;c.fill();
         }
+        teeth(1.05,2.48,1.43,'#bbb8a2');
+        teeth(1.28,1.62,.41,'#e1d9b4');
       });
     }
     return {uv,stroke,zipper};
@@ -86,7 +100,7 @@ export function printSkin(g,panels){
     }
   }
   if(cuts.size)for(const [name,attr] of Object.entries(g.attributes)){
-    const dst=new T.Float32BufferAttribute(new Float32Array((count+cuts.size)*attr.itemSize),attr.itemSize);
+    const dst=new T.BufferAttribute(new attr.array.constructor((count+cuts.size)*attr.itemSize),attr.itemSize,attr.normalized);
     dst.array.set(attr.array);
     for(const [id,target] of cuts)dst.copyAt(target,attr,id);
     g.setAttribute(name,dst);

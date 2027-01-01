@@ -18,12 +18,12 @@ const V=(...a)=>new T.Vector3(...a);
 const tau=2*Math.PI;
 const up=V(0,1,0);
 const white=0xdededa, red=0xbd322c, slate=0x484d50, glass=0x264056, cream=0xc7bca7;
+const cube=new T.BoxGeometry(1,1,1);
 
 // Bake each group of static parts into one mesh. At low altitude, colour
 // changes on the sides of the ferries and piers add a sense of scale.
 function parts(){
   const pos=[],rgb=[];
-  const cube=new T.BoxGeometry(1,1,1);
   const p=V(),col=new T.Color();
   function add(geometry,x,y,z,c,sx=1,sy=1,sz=1,q=null){
     const {position}=geometry.attributes;
@@ -66,8 +66,14 @@ function parts(){
   // buffers. A close pass and a distant pass still each cost one draw.
   function geometry(detail){
     const g=new T.BufferGeometry();
-    g.setAttribute('position',new T.Float32BufferAttribute(detail?pos.concat(detail.pos):pos,3));
-    g.setAttribute('color',new T.Float32BufferAttribute(detail?rgb.concat(detail.rgb):rgb,3));
+    function attribute(main,tail){
+      const data=new Float32Array(main.length+(tail?.length??0));
+      data.set(main);
+      if(tail)data.set(tail,main.length);
+      return new T.BufferAttribute(data,3);
+    }
+    g.setAttribute('position',attribute(pos,detail?.pos));
+    g.setAttribute('color',attribute(rgb,detail?.rgb));
     if(detail)g.userData.silhouette=pos.length/3;
     g.computeVertexNormals();
     return g;
@@ -77,7 +83,9 @@ function parts(){
 
 function indexed(g){
   const n=g.attributes.position.count;
-  g.setIndex(Array.from({length:n},(_,i)=>i));
+  const index=n>65535?new Uint32Array(n):new Uint16Array(n);
+  for(let i=0;i<n;i++)index[i]=i;
+  g.setIndex(new T.BufferAttribute(index,1));
   return g;
 }
 
@@ -969,17 +977,26 @@ export function windFarm(parent,mat){
   const balcony=parts(),bearing=parts();
   turbineEquipment(balcony,bearing);
   const galleries=instances(balcony,'Turbine galleries'),hubs=instances(bearing,'Pitch bearings');
-  function commit(mesh,count){
+  // Bound each rotating part about its axle. Its swept volume is fixed
+  // until a mast falls or the camera changes the visible set.
+  for(const mesh of [blades,hubs]){
+    const geometry=mesh.geometry;
+    geometry.computeBoundingSphere();
+    const sphere=geometry.boundingSphere;
+    sphere.radius+=sphere.center.length();
+    sphere.center.set(0,0,0);
+    mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  }
+  function commit(mesh,count,refit){
     mesh.count=count;
     mesh.visible=count>0;
     if(!count)return;
-    // The contents change as each farm crosses the horizon. Refit the
-    // bounds so Three can skip the entire batch in each camera pass.
-    mesh.computeBoundingSphere();
+    if(refit)mesh.computeBoundingSphere();
     mesh.instanceMatrix.needsUpdate=true;
   }
   const fallen=new Map(),base=new T.Matrix4(),hub=new T.Matrix4();
-  let clock=0;
+  const visibility=new Uint8Array(windSites.length),ages=new Float64Array(windSites.length);
+  let clock=0,lastDraw;
   detachWind?.();
   function reset(){
     for(let i=0;i<windSites.length;i++)turbineDown(i,false);
@@ -1005,30 +1022,44 @@ export function windFarm(parent,mat){
     clock=time;
     for(const [i,at] of fallen)turbineDown(i,flightTime>=at);
     if(!parent.visible)return;
-    let n=0,near=0;
+    let refit=lastDraw===undefined;
     const tier=mat?.uniforms?.fidelityTier?.value??2;
     const range=(13000+2250*tier)**2,close=(650+370*tier)**2;
+    const p=camera?.position;
     for(let i=0;i<windSites.length;i++){
-      const age=Math.max(0,flightTime-(fallen.get(i)??Infinity));
-      if(age>=8)continue;
+      const age=fallen.size?Math.max(0,flightTime-(fallen.get(i)??Infinity)):0;
       const [x,z]=windSites[i];
-      const p=camera?.position;
       const d=p?(x-p.x)**2+(z-p.z)**2+(p.y-104)**2:0;
-      if(d>range)continue;
+      const level=age>=8||d>range?0:d<close?2:1;
+      if(visibility[i]!==level||(level&&age!==ages[i]))refit=true;
+      visibility[i]=level;
+      ages[i]=age;
+    }
+    if(!refit&&lastDraw===time)return;
+    lastDraw=time;
+    let n=0,near=0;
+    for(let i=0;i<windSites.length;i++){
+      if(!visibility[i])continue;
+      const [x,z]=windSites[i],age=ages[i];
       // The pile folds at the waterline. The rotor freewheels to rest
       // before the entire assembly disappears beneath the surface.
-      const tilt=Math.min(Math.PI/2,.063*age*age),coast=Math.min(3,age);
-      base.makeRotationX(tilt).setPosition(x,-3*Math.max(0,age-4)**2,z);
-      towers.setMatrixAt(n,base);
-      hub.makeRotationZ(rotorAngle(time-age+coast-coast*coast/6,i)).setPosition(0,135,-14);
-      blades.setMatrixAt(n++,hub.premultiply(base));
-      if(d<close){
-        galleries.setMatrixAt(near,base);
+      if(refit||age){
+        const tilt=Math.min(Math.PI/2,.063*age*age);
+        base.makeRotationX(tilt).setPosition(x,-3*Math.max(0,age-4)**2,z);
+        if(refit)towers.setMatrixAt(n,base);
+      }
+      const coast=Math.min(3,age);
+      hub.makeRotationZ(rotorAngle(time-age+coast-coast*coast/6,i));
+      if(age)hub.setPosition(0,135,-14).premultiply(base);
+      else hub.setPosition(x,135,z-14);
+      blades.setMatrixAt(n++,hub);
+      if(visibility[i]===2){
+        if(refit)galleries.setMatrixAt(near,base);
         hubs.setMatrixAt(near++,hub);
       }
     }
-    commit(towers,n);commit(blades,n);
-    commit(galleries,near);commit(hubs,near);
+    if(refit){commit(towers,n,true);commit(galleries,near,true)}
+    commit(blades,n,refit);commit(hubs,near,refit);
   };
 }
 
@@ -1038,7 +1069,7 @@ export function coast(scene,ground,uniforms,common){
     vertexShader:common+`
       varying vec3 tint;
       varying vec4 sheet;
-      varying float wash;
+      varying vec2 waterline;
       void main(){
         mat4 transform=modelMatrix;
         #ifdef USE_INSTANCING
@@ -1057,7 +1088,7 @@ export function coast(scene,ground,uniforms,common){
         float detail=1.-smoothstep(134.,430.+218.*fidelityTier,range);
         float pane=1.-smoothstep(.009,.021,length(color-vec3(.0194,.0513,.0931)));
         sheet=vec4(uv,detail,pane);
-        wash=(1.-smoothstep(.63,2.9,p.y))*(1.-axis.y);
+        waterline=vec2(p.y,1.-abs(n.y));
         // Glazing picks up the sky and a narrow moving glint. Warm
         // interior light remains visible beyond the fine coating range.
         float glazing=smoothstep(.048,.073,color.b-color.r);
@@ -1075,9 +1106,10 @@ export function coast(scene,ground,uniforms,common){
     fragmentShader:`
       varying vec3 tint;
       varying vec4 sheet;
-      varying float wash;
+      varying vec2 waterline;
       uniform sampler2D earth;
-      uniform float storm,fidelityTier;
+      uniform float storm,fidelityTier,clock;
+      uniform vec3 ambient;
       void main(){
         // Reuse the terrain grain and its mip chain. Fine seams fade
         // independently when a shallow sight angle foreshortens a plate.
@@ -1090,11 +1122,29 @@ export function coast(scene,ground,uniforms,common){
           vec2 cell=fract(uv+vec2(.317,.134));
           vec2 seam=(1.-smoothstep(vec2(.002),vec2(.014)+pixel,min(cell,1.-cell)))*
             (1.-smoothstep(vec2(.004),vec2(.068),pixel));
+          // Measure the splash zone in metres. Interpolating a wetness
+          // factor instead would stain an entire tall pile or hull plate.
+          float wash=0.,growth=0.;
+          vec3 sheen=vec3(0.);
+          if(waterline.x<3.5&&waterline.y>.05){
+            float level=waterline.x-.49*grain.x-.21*grain.y;
+            wash=(1.-smoothstep(.54,2.72,level))*waterline.y;
+            if(fidelityTier>1.5){
+              // Broken salt deposits above a darker band of weed. A
+              // moving glint catches the wet face below the drying line.
+              float salt=1.-smoothstep(.07,.34,abs(level-1.49));
+              float surge=.58+(.12+.19*storm)*sin(1.42*clock+sheet.x*.38);
+              float film=1.-smoothstep(.03,.22,abs(level-surge));
+              growth=wash*(1.-smoothstep(.29,1.28,level));
+              sheen=ambient*waterline.y*(.057*salt+.13*film)*(.78+grain.z);
+            }
+          }
           float oxide=smoothstep(.14,.37,grain.x+grain.z*.16+wash*.12);
           float wet=clamp(wash+.52*storm+grain.x*.28,0.,1.);
           vec3 steel=vec3(1.+.23*grain.x+.077*grain.y-.22*max(seam.x,seam.y)-.19*wet);
           steel-=vec3(.023,.153,.246)*oxide;
-          paint*=mix(vec3(1.),steel,sheet.z*(1.-sheet.w));
+          steel*=1.-growth*vec3(.32,.16,.27);
+          paint=mix(paint,paint*steel+sheen,sheet.z*(1.-sheet.w));
         }
         gl_FragColor=vec4(paint,1.);
         #include <colorspace_fragment>

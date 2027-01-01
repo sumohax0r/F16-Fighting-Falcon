@@ -26,7 +26,7 @@ function steer(f,m){
     pitch:stick((climb-f.climb)*.018-.21*f.pitch+.035*f.bank*f.bank),
     throttle:stick(delta*.18),burner:delta>15,brake:delta< -28};
 }
-function fly(mode,hz=30){
+function fly(mode,hz=30,steadyAt=0){
   resetTerrain();
   const f=new Flight(fuse.spec.start,ground,quiet);
   const path=fuse.spec.route.map(p=>position(...p));
@@ -35,7 +35,7 @@ function fly(mode,hz=30){
   attach(f,m,{outer:'empty',inner:'empty'});
   const p=m.strike,dt=1/hz;
   const sounds=[],toasts=[],calls=new Set(),labels=new Set();
-  let firstMiss,readyText;
+  let firstMiss,readyText,still=0,resumed=false;
   while(!m.done&&!f.failure&&f.time<285){
     let u;
     if(!p.optics)u=steer(f,m);
@@ -49,15 +49,25 @@ function fly(mode,hz=30){
       u=strikeControls(f,m,handsOff?{}:{slewX:stick((-r.z*dx+r.x*dz)/6),slewY:stick((-r.x*dx-r.z*dz)/6)},dt);
     }
     m.action=mode!=='late'&&!(mode==='missThenHold'&&p.passes>1)&&m.ready&&p.releaseIn<.94;
+    if(m.button==='Steady'){
+      assert.ok(m.bomb&&p.impactIn<=8&&!m.ready);
+      if(p.impactIn<=steadyAt)m.action=true;
+    }
     for(let i=0;i<120/hz;i++)f.step(1/120,u,false);
     m.aim=0;m.ready=false;
+    const before=steadyAt&&m.bomb?p.aim.clone():null;
     fuse.tick(f,m,dt,cue=>sounds.push(cue),text=>toasts.push(text),ground,m.storyFlight);
+    if(before&&m.bomb&&p.steady!==null){
+      if(before.distanceTo(p.aim)<1e-8)still+=dt;
+      else resumed=true;
+      assert.equal(m.button,'');
+    }
     labels.add(m.storyFlight.label);
     if(m.ready)readyText=m.text;
     if(m.transmission&&m.until>=f.time)calls.add(m.transmission);
     if(m.bombMiss)firstMiss??=m.burst.clone();
   }
-  return {f,m,p,firstMiss,sounds,toasts,calls,labels,readyText};
+  return {f,m,p,firstMiss,sounds,toasts,calls,labels,readyText,still,resumed};
 }
 
 test('The Long Fuse can be flown with real terrain, stores, sight controls and a recorded descent',()=>{
@@ -72,7 +82,28 @@ test('The Long Fuse can be flown with real terrain, stores, sight controls and a
   assert.equal(p.hits,1);assert.equal(p.evidence,1);assert.equal(m.loadout.bombs,1);
   assert.ok(m.blast.distanceTo(p.target)<2);
   assert.ok(m.storyFlight.clean);
+  assert.match(m.storyFlight.reward,/Freehand finish/);
   assert.equal(m.sensor,null);assert.equal(p.optics,false);
+});
+
+test('Steady pauses drift for two seconds while recording continues and keeps Cross mark available',()=>{
+  for(const hz of [24,60]){
+    const {f,m,p,still,resumed,toasts}=fly('clear',hz,4);
+    assert.ok(m.done&&!f.failure,f.failure||m.text);
+    assert.ok(Math.abs(still-2)<1e-8&&resumed);
+    assert.equal(toasts.filter(t=>t.includes('Drift paused')).length,1);
+    assert.equal(p.evidence,1);
+    assert.ok(m.storyFlight.clean&&!p.freehand);
+    assert.match(m.storyFlight.reward,/Cross mark/);
+  }
+});
+
+test('a spare restores Steady but cannot earn a first-pass finish',()=>{
+  const {f,m,p,toasts}=fly('retry',30,6);
+  assert.ok(m.done&&!f.failure,f.failure||m.text);
+  assert.equal(toasts.filter(t=>t.includes('Drift paused')).length,2);
+  assert.ok(!m.storyFlight.clean&&!p.freehand);
+  assert.match(m.storyFlight.reward,/Recovered on pass 2/);
 });
 
 test('the plain hatch can lock and a direct hit cuts the road',()=>{
