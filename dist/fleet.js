@@ -1464,7 +1464,7 @@ export function fleet(landscape) {
       const {vessel,fittings,number,paint,radar,nav,stack,sink}=ships[i];
       if(!active||!m.ships[i]) {
         vessel.visible=stack.visible=false;
-        sea?.patrol?.value[i].set(1e6,1e6,0,-1);
+        sea?.patrol?.value[i].set(1e6,1e6,0,0);
         sea?.patrolPower?.value.setComponent(i,0);
         continue;
       }
@@ -1477,9 +1477,10 @@ export function fleet(landscape) {
       const power=min(1,speed/6)*(disabled?max(0,1-age/5.5):1);
       vessel.visible=distance<25000&&age<duration;
       const path=sea?.patrol?.value[i];
-      if(vessel.visible&&age<duration*.74)path?.set(pos.x,pos.z,sin(hdg),-cos(hdg));
-      else path?.set(1e6,1e6,0,-1);
-      sea?.patrolPower?.value.setComponent(i,vessel.visible?power:0);
+      const afloat=vessel.visible&&age<duration*.74;
+      if(afloat)path?.set(pos.x,pos.z,sin(hdg),-cos(hdg));
+      else path?.set(1e6,1e6,0,0);
+      sea?.patrolPower?.value.setComponent(i,afloat?power:0);
       stack.visible=vessel.visible&&(optics||distance<(disabled?14500:3400));
       if(!vessel.visible)continue;
       sink(age,duration);

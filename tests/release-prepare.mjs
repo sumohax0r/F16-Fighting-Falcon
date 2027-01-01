@@ -125,7 +125,7 @@ test('the project release command can preview the checkout against a stamped fix
 
 test('skipping an unpublished patch creates one entry and is safe to retry',async t=>{
   const {run,read,snapshot}=fixture(t);
-  for(const target of ['0.1.8','0.1.9','0.1.010','0.1.11x','0.2.1','1.1.10',''])
+  for(const target of ['0.1.8','0.1.9','0.1.010','0.1.11x','0.2.1','0.02.0','0.2.00','0.3.0','1.0.0','1.1.10',''])
     await assert.rejects(run('--target='+target,'Change.'),/higher patch/);
   await assert.rejects(run('--target=0.1.10','--target=0.1.11','Change.'),/one target/);
   assert.equal((await run('New stores.','--target=0.1.11')).target,'0.1.11');
@@ -137,16 +137,47 @@ test('skipping an unpublished patch creates one entry and is safe to retry',asyn
   assert.match(read(paths[1]),/Previous patch\./);
 });
 
+test('an explicit next minor starts at patch zero, retries safely and resumes automatic patches',async t=>{
+  const {run,snapshot,status,live}=fixture(t);
+  await run('Earlier patch.');
+  status.current='alpha-10';
+  live.html=page(status.current,'0.1.10');
+  const args=['--target=0.2.0','New missions.'];
+  const before=snapshot();
+  assert.equal((await run('--dry-run',...args)).target,'0.2.0');
+  assert.deepEqual(snapshot(),before);
+  assert.deepEqual((await run(...args)).changes,paths);
+  const saved=snapshot();
+  assert.equal(JSON.parse(saved[0]).version,'0.2.0');
+  assert.equal(saved[1],embedHistory(page('dev','0.2.0'),saved[3]));
+  assert.equal(saved[2],'[Alpha 0.2.0](CHANGELOG.md)\n');
+  assert.match(saved[3],/## 0\.2\.0 · Alpha\n\n- New missions\.\n\n## 0\.1\.10 · Alpha/);
+  assert.deepEqual((await run(...args)).changes,[]);
+  await assert.rejects(run('Different target.'),/Checkout version/);
+  assert.deepEqual(snapshot(),saved);
+  status.current='alpha-020';
+  live.html=page(status.current,'0.2.0');
+  await assert.rejects(run(...args),/higher patch/);
+  assert.equal((await run('More missions.')).target,'0.2.1');
+});
+
 test('notes are encoded as text and the generated dropdown tracks every Alpha release',async t=>{
   const {run,read}=fixture(t);
   await run('Alpha <test> & $&.');
   assert.match(read(paths[1]),/Alpha &lt;test&gt; &amp; \$&amp;\./);
+  assert.match(read(paths[1]),/<option>0\.1\.10<\/option><option>0\.1\.9<\/option>/);
   const readProject=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
   const page=readProject('dist/index.html'),log=readProject('CHANGELOG.md');
   const ids=[...log.matchAll(/^## ([\d.]+) · Alpha\r?$/gm)].map(m=>m[1]);
   assert.equal(page,embedHistory(page,log));
   assert.equal(ids[0],JSON.parse(readProject('package.json')).version);
-  assert.equal(page.split('role="tabpanel"').length-1,ids.length);
-  for(const id of ids)assert.ok(page.includes('id="release-'+id.replaceAll('.','-')+'"'));
+  const history=page.match(/<!-- release-history -->([\s\S]+?)<!-- end-release-history -->/)[1];
+  const heading=history.match(/<h2 id="releaseHeading">([\s\S]+?)<\/h2>/)[1];
+  assert.match(heading,/<label for="releaseVersion">Release notes<\/label>/);
+  const options=heading.match(/<select id="releaseVersion">([\s\S]+?)<\/select>/)[1];
+  assert.deepEqual([...options.matchAll(/<option>([\d.]+)<\/option>/g)].map(m=>m[1]),ids);
+  const articles=[...history.matchAll(/<article aria-label="Alpha ([\d.]+)" tabindex="0"( hidden)?>/g)];
+  assert.deepEqual(articles.map(m=>m[1]),ids);
+  assert.deepEqual(articles.filter(m=>!m[2]).map(m=>m[1]),[ids[0]]);
   assert.ok(page.includes('aria-controls="releaseHistory"'));
 });

@@ -437,8 +437,21 @@ export function harborTrain(scene,batch,material,damage){
   });
   const paint=[0xffffff,0x9f4134,0x306271,0xc2bfac,0x315281,0xc8822e];
   const bodies=paint.map((color,i)=>({
-    color:new T.Color(color),target:damage.body('train',2.9,i?3.78:4.2,13.2)
+    color:new T.Color(color),target:damage.body('train',2.9,i?3.78:4.2,13.2,
+      (time,matrix)=>place(i,head(time),matrix))
   }));
+  // The first hit stops the whole consist, even if several hits arrive
+  // before the first frame. Seeking before that hit restores motion.
+  function head(time){
+    for(const {target} of bodies)time=Math.min(time,target.hit);
+    return 1260-(bodies.length-1)*spacing/2+118*Math.sin(time*.056);
+  }
+  function place(i,z,matrix){
+    // A half turn swaps loading ends without changing the contact box.
+    const facing=i%2?-1:1;
+    matrix.makeScale(facing,1,facing).setPosition(x,grade,z+i*spacing);
+    return true;
+  }
   const fleet=[true,false].map(engine=>{
     const g=batch(),far=chassis(g,engine,false),medium=chassis(g,engine,true);
     const model=g.geometry(),mesh=new T.InstancedMesh(model,material,engine?1:bodies.length-1);
@@ -456,11 +469,7 @@ export function harborTrain(scene,batch,material,damage){
     scene.add(mesh);return {mesh,detail,middle};
   });
   return (camera,time)=>{
-    // If one wagon derails, the entire consist stops. The rest of the
-    // train stays independently targetable, including after replay seeks.
-    let clock=time;
-    for(const {target} of bodies)clock=Math.min(clock,target.hit);
-    const z=1260-(bodies.length-1)*spacing/2+118*Math.sin(clock*.056);
+    const z=head(time);
     const p=camera.position;
     rails.visible=(p.x-x)**2+(p.y-grade)**2+(p.z-1260)**2<4300**2;
     railDetail(camera);
@@ -474,9 +483,7 @@ export function harborTrain(scene,batch,material,damage){
       const {target,color}=bodies[i];
       target.ready=time<target.hit;
       if(!target.ready){mask|=1<<i;continue}
-      // A half turn swaps loading ends without changing the contact box.
-      const facing=i%2?-1:1;
-      target.matrix.makeScale(facing,1,facing).setPosition(x,grade,z+i*spacing);
+      place(i,z,target.matrix);
       if(!rails.visible)continue;
       const {mesh}=fleet[i?1:0];
       mesh.setMatrixAt(mesh.count,target.matrix);

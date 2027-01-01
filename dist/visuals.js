@@ -241,6 +241,7 @@ export async function makeGraphics(canvas,settings){
   const deckShip=makeCarrier(atmosphere.noiseTex);
   deckShip.position.set(carrier.x,carrier.y,carrier.z);
   landscape.add(deckShip);
+  terrain.useCarrier(deckShip);
   const flares=defensiveFlares(landscape,planeScene,atmosphere.noiseTex);
   const mounts=stores(landscape,planeScene,jet),sensor=targetingCamera(renderer,landscape);
   const track=createChase(camera,ground),motion={};
@@ -396,9 +397,12 @@ export async function makeGraphics(canvas,settings){
     baseDamage(m,f,camera);
     // Water, weather and ground traffic keep moving after the jet is lost.
     const sceneTime=f.time+(m.rescue||f.crashed?f.crashTime||0:0);
-    deckShip.userData.updateDamage(sceneTime);
-    if(deckShip.visible)deckShip.userData.updateSurface(sceneTime,groundWeather,tier,f,effects);
-    station(sceneTime,camera,groundWeather);
+    // Traffic, terrain and scenery use the room epoch across pilot lives.
+    // The jet, its effects and the player's audio have their own clock.
+    const landscapeTime=m.worldTime??sceneTime;
+    deckShip.userData.updateDamage(landscapeTime);
+    if(deckShip.visible)deckShip.userData.updateSurface(landscapeTime,groundWeather,tier,f,effects);
+    station(landscapeTime,camera,groundWeather);
     // Height above the street overestimates clearance beside a glass wall.
     if(!m.rescue){
       const p=camera.position;
@@ -416,7 +420,7 @@ export async function makeGraphics(canvas,settings){
     landscape.fog.color.copy(groundWeather.haze);landscape.fog.density=groundWeather.fog*1.05;
     const inspection=view===3&&!input.menu;
     const profile=m.online?0:input.menu?m.weather:settings.weather;
-    const worldTime=sceneTime+(groundWeather.startTime||0);
+    const worldTime=landscapeTime+(groundWeather.startTime||0);
     const exposure=inspection||!effects.shadows?1:lightAtJet(f,w,dt,worldTime);
     const localLight=localLightingAt(f,w,m,camera,exposure,tier,dt,sceneTime,effects);
     renderer.toneMappingExposure=.92*localLight.exposure;
@@ -429,14 +433,14 @@ export async function makeGraphics(canvas,settings){
     planeScene.environment=inspection?coverLight:maps[w.deckStorm&&w.storm<.32?0:profile];
     planeScene.environmentIntensity=effects.reflections?(inspection?.68:.54+.31*(1-exposure)):0;
     landscape.environment=maps[inspection?1:profile];landscape.environmentIntensity=effects.reflections?.34:0;
-    ramp(camera,settings.quality,sceneTime,groundWeather);
+    ramp(camera,settings.quality,landscapeTime,groundWeather);
     camera.updateProjectionMatrix();
     flares(f,m,camera,w,cockpit);
     // Pick an instant in the same moving weather field for the opening
     // formation. Keep the water, cloud volume and ground shadows in sync.
     terrain.update(camera,worldTime,groundWeather,settings.quality,tier,f,effects);
     waterfalls(sceneTime,groundWeather);
-    crossings(camera,sceneTime);
+    crossings(camera,landscapeTime);
     const plume=effects.spray&&view!==3&&!f.crashed?waterfallSpray(camera.position):0;
     // Clear lingering spray once. A reset also restarts cockpit rain.
     const clearSpray=!effects.spray&&camera.userData.spray?.film>0;
@@ -445,7 +449,7 @@ export async function makeGraphics(canvas,settings){
     ice(f,w,camera,input);
     wash(f,groundWeather,input,effects);
     washLand(f,groundWeather,dt,camera,tier,input,effects);
-    airport.update(camera,sceneTime,groundWeather,f,tier,effects);
+    airport.update(camera,landscapeTime,groundWeather,f,tier,effects);
     const projected=worldShade.render(landscape,camera,f,groundWeather,jet.group,effects.shadows?Math.max(2,tier):0,sceneTime);
     shade(f,groundWeather,!effects.shadows||projected);
     if(cockpit)deck.moveEye(dt,f,camera,camera.userData.shudder||0);

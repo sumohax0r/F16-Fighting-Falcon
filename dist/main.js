@@ -18,7 +18,8 @@ import {motionBlurPreference} from './profile.js';
 import {profiles,graphicsTier,setTier} from './fidelity.js';
 import {autoMotion,chooseEffect,cleanEffects,effectChoice} from './render-options.js';
 import {advancedGraphics,motionNames,overridesLabel} from './render-settings.js';
-import {watchDownloads,preparing,report} from './assets.js';
+import {preparing} from './assets.js';
+import {finishStartup} from './loader.js';
 import {icon} from './icons.js';
 import {pilotStrip,careerHeader,sortieBadge,briefingReward,settleSortie} from './commendations.js';
 import {difficultyNames,difficultyTier} from './difficulty.js';
@@ -154,7 +155,7 @@ function unlockSound(){
 document.addEventListener('pointerdown',unlockSound,true);
 document.addEventListener('keydown',unlockSound,true);
 const releaseMenu=$('releaseMenu'),historyPanel=$('releaseHistory');
-const releases=[...historyPanel.querySelectorAll('[role=tab]')];
+const releaseVersion=$('releaseVersion'),releases=historyPanel.querySelectorAll('article');
 function positionHistory(){
   if(historyPanel.hidden)return;
   const anchor=releaseMenu.getBoundingClientRect();
@@ -164,37 +165,24 @@ function positionHistory(){
   historyPanel.style.top=Math.round(anchor.bottom-parent.top+6)+'px';
   historyPanel.style.setProperty('--room-below',Math.floor(innerHeight-anchor.bottom-18)+'px');
 }
-function chooseRelease(tab){
-  for(const item of releases){
-    const active=item===tab,panel=$(item.getAttribute('aria-controls'));
-    item.tabIndex=active?0:-1;item.setAttribute('aria-selected',String(active));
-    panel.hidden=!active;
-    if(active)panel.scrollTop=0;
-  }
-  tab.focus({preventScroll:true});
-  tab.scrollIntoView({block:'nearest',inline:'nearest'});
+function chooseRelease(){
+  releases.forEach((panel,i)=>{
+    panel.hidden=i!==releaseVersion.selectedIndex;
+    if(!panel.hidden)panel.scrollTop=0;
+  });
 }
 function releaseNotes(open,restore=false){
   historyPanel.hidden=!open;
   releaseMenu.setAttribute('aria-expanded',String(open));
   if(open){
     menuOpen('release_notes');mixer(false);weatherMenu(false);locationMenu(false);
-    positionHistory();chooseRelease(releases[0]);
+    releaseVersion.selectedIndex=0;
+    chooseRelease();positionHistory();releaseVersion.focus({preventScroll:true});
   }else if(restore)releaseMenu.focus({preventScroll:true});
 }
 releaseMenu.onclick=()=>{select();releaseNotes(historyPanel.hidden,true)};
 $('closeHistory').onclick=()=>{select();releaseNotes(false,true)};
-historyPanel.onclick=e=>{
-  const tab=e.target.closest('[role=tab]');
-  if(tab){select();chooseRelease(tab)}
-};
-historyPanel.onkeydown=e=>{
-  const i=releases.indexOf(e.target);
-  if(i<0)return;
-  const count=releases.length;
-  const index={ArrowRight:(i+1)%count,ArrowLeft:(i+count-1)%count,Home:0,End:count-1}[e.key];
-  if(index!==undefined){e.preventDefault();chooseRelease(releases[index])}
-};
+releaseVersion.onchange=()=>{select();chooseRelease()};
 function dismissHistory(e){
   if(!historyPanel.hidden&&!e.target.closest('#releaseMenu,#releaseHistory'))releaseNotes(false);
 }
@@ -240,7 +228,7 @@ const fullscreen=fullscreenControl($('expand'),sheet=>{
 });
 const tools=flightTools(settings,select);
 function goBack(){
-  if(tools.close(true))return;
+  if(tools.close())return;
   if(!historyPanel.hidden){releaseNotes(false,true);return}
   if(lobby.dismissChat())return;
   if($('resetKit')?.open){$('keepKit').click();return}
@@ -267,6 +255,7 @@ document.addEventListener('fullscreenchange',()=>{
   $('expand').setAttribute('aria-label',$('expand').title=document.fullscreenElement?'Exit full screen':'Full screen');
 });
 function modal(title,html,back=null){
+  engine?.cancelMenuBenchmark();
   tools.close();
   if($('warningGuide'))sound.audition();
   if(!dialog)lastFocus=document.activeElement;
@@ -381,6 +370,8 @@ function describe(key){
   for(const item of $('options').querySelectorAll('.row'))item.classList.toggle('chosen',item===line);
 }
 function preferences(tab='Graphics',device=standardPad()?'Gamepad':settings.touch?'Mouse & touch':'Keyboard'){
+  // Restore the chosen preset before reading its settings to build the form.
+  engine.cancelMenuBenchmark();
   if(dialog!=='Settings')menuOpen(tab==='Controls'?'controls':'settings');
   else if(sections.includes(tab)&&$('tab-'+tab).getAttribute('aria-selected')!=='true')menuOpen(tab.toLowerCase());
   const profile='<select id="s-quality" data-set="quality"><option value="-1">Auto · '+
@@ -855,7 +846,9 @@ function activity(){
   updates.show({online,flight:!patchScreen&&(online||loading||active&&!finished),result:patchScreen||finished});
   presence.setMode(lobby.net.room?'multi':active&&!finished?'single':'menu',active&&!finished&&!dialog&&!loading);
 }
-const lobby=createLobby({settings,updates,modal,hide,activity,matchState,notify:()=>sound.play('roomReady'),launch:net=>launch(0,net),returnToMenu:()=>menu(true)});
+const lobby=createLobby({settings,updates,modal,hide,activity,matchState,
+  frozenDamage(){if(inMatch())engine.matchOverlay(!!dialog,true)},
+  notify:()=>sound.play('roomReady'),launch:net=>launch(0,net),returnToMenu:()=>menu(true)});
 // Keep the draft in memory across Back and network failures. These unnamed
 // fields have no form action or submit event for automatic form tracking.
 const draft={title:'',description:'',pending:false,error:'',sent:false};
@@ -1124,19 +1117,7 @@ function menu(stay=false,retain=false){
   $('menu').hidden=false;$('flight').hidden=true;$('loading').hidden=true;
   engine?.pause();engine?.disableTilt();hide();weather();showTitle();$('fly').focus({preventScroll:true});$('fly').blur();
 }
-watchDownloads((loaded,total)=>{
-  const mb=n=>(n/1e6).toFixed(1);
-  const size=mb(total);
-  const bytes=mb(loaded).padStart(size.length,'\u2007')+' / '+size+' MB';
-  $('flightBytes').textContent=bytes;
-  $('loadProgress').value=loaded/Math.max(1,total);
-  if(!$('menu').classList.contains('live')&&$('retryView').hidden){
-    $('startBytes').textContent=bytes;
-    $('startProgress').value=$('loadProgress').value;
-  }
-});
 function getGame(){
-  report();
   if(!gamePromise)gamePromise=import('./game.js').then(({createGame})=>createGame({settings,sound,pause,result,showMap,requireNewBuild})).then(e=>engine=e);
   return gamePromise;
 }
@@ -1160,6 +1141,7 @@ async function launch(id,net=null){
     if(g!==generation)return;
     await preparing('Starting flight systems');
     if(g!==generation||!net&&requireNewBuild())return;
+    finishStartup();
     game.start(id,net,false,storyMode?settings.storyFlags:null);
     active=true;loading=!!id&&!net;score();activity();
     $('menu').hidden=true;$('flight').hidden=false;$('loading').hidden=true;
@@ -1347,6 +1329,7 @@ async function inspect(){
   loading=true;$('loading').hidden=false;$('loadTitle').textContent=$('loadStatus').textContent='';
   try{
     const game=await getGame();if(g!==generation)return;
+    finishStartup();
     pan=[0,0,1,0];showAngle(0);game.showcase(...pan);viewer=true;loading=false;
     $('loading').hidden=$('menu').hidden=true;$('showcase').hidden=false;
     menuOpen('aircraft');
@@ -1467,9 +1450,9 @@ async function showTitle(){
     // Orbit drags and the idle flyby share one ceiling. The flight
     // loop has its own clock, independent of the last menu frame.
     if(!document.hidden&&(last===null||!dialog||dialog==='Missions'||dialog==='Free Flight')&&cadence.due(now,menuFps)){
-      try{game.titleFrame(last!==null?Math.max(0,Math.min(.08,(now-last)*.001)):0,dialog==='Missions',orbit)}
+      try{game.titleFrame(last!==null?Math.max(0,Math.min(.08,(now-last)*.001)):0,dialog==='Missions',orbit,last!==null&&!dialog?now:null)}
       catch(error){titleError(error);return}
-      if(last===null){title.classList.add('live')}
+      if(last===null){finishStartup();title.classList.add('live')}
       last=now;
     }
     titleLoop=requestAnimationFrame(loop);

@@ -9,13 +9,17 @@ export function flightTools(settings,select){
   const pause=$('pause'),look=$('look'),camera=$('view'),flight=$('flight');
   let open=false,lookPointer=null;
   const limited=()=>flight.matches('.wreck,.recovering,.following');
-  function close(focus=false){
+  const inside=target=>bar.contains(target)||kit.contains(target);
+  function releaseFocus(){
+    if(inside(document.activeElement))document.activeElement.blur();
+  }
+  function close(){
+    releaseFocus();
     if(!open)return false;
     open=false;lookPointer=null;
     button.setAttribute('aria-expanded','false');
     button.title='Flight menu';
     tray.inert=true;
-    if(focus)button.focus({preventScroll:true});
     return true;
   }
   function start(online){
@@ -29,7 +33,7 @@ export function flightTools(settings,select){
   button.onclick=()=>{
     if(limited()){pause.click();return}
     select();
-    if(close())return;
+    if(open){close();return}
     const key=settings.bindings?.C||'C';
     camera.querySelector('kbd').textContent=key;
     camera.title='Change view ('+key+')';
@@ -37,12 +41,9 @@ export function flightTools(settings,select){
     button.title='Close flight menu';
     button.setAttribute('aria-expanded','true');
   };
-  tray.addEventListener('click',e=>{
-    if(e.target.closest('button'))close(e.detail===0);
-  },true);
-  kit.addEventListener('click',e=>{
-    if(open&&e.target.closest('button'))close(e.detail===0);
-  });
+  const choose=e=>{if(e.target.closest('button'))close()};
+  tray.addEventListener('click',choose,true);
+  kit.addEventListener('click',choose);
   // A release outside the button can arrive on the canvas when a device
   // hands the gesture off before establishing pointer capture.
   look.addEventListener('pointerdown',e=>{lookPointer=e.pointerId});
@@ -50,13 +51,18 @@ export function flightTools(settings,select){
   look.addEventListener('lostpointercapture',finishLook);
   document.addEventListener('pointerup',finishLook,true);
   document.addEventListener('pointercancel',finishLook,true);
-  // Dismiss without swallowing a tap on another aircraft control.
-  const outside=e=>{if(open&&!bar.contains(e.target)&&!kit.contains(e.target))close()};
-  document.addEventListener('pointerdown',outside,true);
-  document.addEventListener('focusin',outside);
+  // Only keyboard navigation should leave a tool focused. Mouse steering
+  // cancels the browser's usual focus change, so release it here as well.
+  document.addEventListener('pointerdown',e=>{
+    if(inside(e.target)){
+      releaseFocus();
+      e.preventDefault();
+    }else close();
+  },true);
+  document.addEventListener('focusin',e=>{if(open&&!inside(e.target))close()});
   document.addEventListener('keydown',e=>{
     if(!open||e.repeat||e.metaKey||e.altKey||e.ctrlKey)return;
-    if(e.code==='Space'&&(bar.contains(e.target)||kit.contains(e.target)))return;
+    if(e.code==='Space'&&inside(e.target))return;
     if(e.key?.toUpperCase()===(settings.bindings?.C||'C')||['KeyL','KeyM','KeyT','Space'].includes(e.code))close();
   });
   const observer=new MutationObserver(()=>{

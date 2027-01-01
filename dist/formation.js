@@ -11,18 +11,16 @@ import {clearWaypoint,setWaypoint,waypoint} from './navigation.js';
 import {loseRescue} from './rescue.js';
 import {selectBaseMode,updateBaseRounds,baseEvent,aimBase} from './base-sortie.js';
 import {splash,waterContact} from './impact-surface.js';
-import {cities,cityLots} from './skyline-plan.js';
-import {damageScenery} from './ruins.js';
+import {matchWorld} from './match-world.js';
 
 // The room decides locks, shots, hits and life transitions. The local
 // aircraft keeps its normal flight model and supplies display poses.
-export function createFormation(net){
+export function createFormation(net,world=matchWorld()){
   const id=net.id,life=net.frame?.actors.find(a=>a.id===id)?.life??1;
   const target=new Vector3(),delta=new Vector3(),rounds=new Map();
   const airTracks=[],tracksById=new Map();
   const impact=new Vector3(),baseRounds=new Map();
-  let latest=life>1?net.frame.events.at(-1)?.id??0:0;
-  let buildings=0;
+  let latest=life>1?net.frame.events.at(-1)?.id??0:net.joinedAfter??0;
   let hillMarked=false,recovery=net.recovery;
   let pending=-Infinity,countdown=0,refills=0,autoMark,markedEmpty=false;
 
@@ -107,18 +105,6 @@ export function createFormation(net){
 
   function effects(f,m,frame,dt,play,toast){
     const now=f.time+(f.crashTime||0);
-    // A fresh life resets scenery. Recover the complete match damage,
-    // even when its explosion events aged out during a stream outage.
-    // Offset inside the selected lot to preserve the impact direction
-    // without a second area blast reaching neighbouring properties.
-    const damage=frame.cityDamage;
-    while(damage&&buildings<damage.length){
-      const [district,index,stamp,bearing]=damage[buildings++];
-      const city=cities[district],lot=city&&cityLots(city)[index];
-      if(!lot)continue;
-      const point=new Vector3(lot.x+Math.cos(bearing/100),city.y+lot.h/2,lot.z+Math.sin(bearing/100));
-      damageScenery(point,.05,now-Math.max(0,frame.time-stamp/100));
-    }
     // Mission tick already advances a lingering blast during wreck views.
     if(!f.crashed)m.blastAge+=dt;
     if(m.blastAge>6.15)m.blast=null;
@@ -186,13 +172,18 @@ export function createFormation(net){
     const frame=m.networkFrame=net.sample();
     // Input can arrive during an outage between consecutive render ticks.
     // Require a new press after presenting the corrected sight picture.
-    if(recovery!==net.recovery){
+    const reconnected=recovery!==net.recovery;
+    if(reconnected){
       recovery=net.recovery;
       m.action=m.switchTarget=m.chooseWeapon=false;
+      // Keep new damage from the entire gap without playing a backlog
+      // of stale launches and explosions when the connection returns.
+      for(const e of frame?.events??[])if(frame.time-e.time>.75)latest=Math.max(latest,e.id);
     }
     const me=frame?.actors.find(a=>a.id===id);
     // Never upload the old wreck as the first pose of a fresh life.
     if(me&&me.life!==life)return true;
+    if(me)world(m,frame,dt,play,f.pos,!dt||reconnected);
     const active=me?.alive&&!f.failure&&!f.crashed;
     const strike=selectBaseMode(m,frame,me,active&&!frame?.won,toast);
     const contact=active&&!strike?select(f,m,frame,me):null;
@@ -379,5 +370,5 @@ export function createFormation(net){
     if(!m.ready){toast(cue,1.2);return}
     requestFire(contact.id);
   }
-  return {update};
+  return {update,world};
 }

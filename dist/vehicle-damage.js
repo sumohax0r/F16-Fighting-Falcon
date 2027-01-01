@@ -1,5 +1,5 @@
-// Moving targets use the same instance transforms as the road and rail
-// renderers. Keep a separate pose only when the body leaves its route.
+// Traces use the latest frame. Blasts can arrive before the first frame
+// or long after impact, so the renderers also supply their route samplers.
 import * as T from './three.module.js';
 import {onStrike} from './worldDamage.js';
 import {registerSolids,boxHit} from './solids.js';
@@ -86,9 +86,9 @@ export function vehicleDamage(scene,batch,material){
   const inverse=new T.Matrix4(),ray=new T.Ray(),end=V(),point=V();
   const area=new T.Box3(),origin=V(),spin=new T.Matrix4(),matrix=new T.Matrix4();
   const tilt=new T.Matrix4();
-  function body(kind,w,h,d,surface){
+  function body(kind,w,h,d,pose,surface){
     const box=new T.Box3(V(-w/2,0,-d/2),V(w/2,h,d/2));
-    const v={kind,box,matrix:new T.Matrix4(),ready:false,hit:Infinity,surface};
+    const v={kind,box,matrix:new T.Matrix4(),ready:false,hit:Infinity,pose,surface};
     fleet.push(v);
     return v;
   }
@@ -137,21 +137,22 @@ export function vehicleDamage(scene,batch,material){
     }
     return hit;
   }
-  function strike(p,radius,time=clock,store,report){
+  function strike(p,radius,time=clock,_store,report){
     if(radius<0||!Number.isFinite(p.x+p.y+p.z+radius+time))return 0;
     area.set(p,p).expandByScalar(radius+9);
-    if(store==='bombNova'&&!bounds.isEmpty()&&!bounds.intersectsBox(area))return 0;
     let count=0;
     for(const v of fleet){
-      if(!nearby(v)||Number.isFinite(v.hit))continue;
-      point.copy(p).applyMatrix4(inverse.copy(v.matrix).invert());
+      // Leave the rendered poses and bounds intact for other projectiles.
+      if(Number.isFinite(v.hit)||!v.pose(time,matrix,area))continue;
+      if(!area.containsPoint(origin.setFromMatrixPosition(matrix)))continue;
+      point.copy(p).applyMatrix4(inverse.copy(matrix).invert());
       const side=point.x>0?-1:1;
-      point.clamp(v.box.min,v.box.max).applyMatrix4(v.matrix);
+      point.clamp(v.box.min,v.box.max).applyMatrix4(matrix);
       if(point.distanceToSquared(p)>radius*radius+1e-6)continue;
       v.hit=time;v.ready=false;
       report?.(v.kind);
       // The wreck is measured in half-widths and half-lengths.
-      wrecks.push({v,matrix:new T.Matrix4(),pose:v.matrix.clone().scale(v.box.max),side});
+      wrecks.push({v,matrix:new T.Matrix4(),pose:matrix.clone().scale(v.box.max),side});
       count++;
     }
     return count;

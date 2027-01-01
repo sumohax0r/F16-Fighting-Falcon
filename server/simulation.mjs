@@ -14,7 +14,7 @@ import {cutDelay,beaconDelay,lossDelay,cutHoldSeconds,seatSeconds,deploySeconds,
 import {AirContest} from './air-contest.mjs';
 import {limits,reloadTime,returnGrace} from '../dist/air-contest.js';
 import {BaseBattle} from './base-battle.mjs';
-import {CityStrikes} from './city-strikes.mjs';
+import {MatchDamage} from './match-damage.mjs';
 const magazine=4,bombCapacity=2;
 
 const {abs,atan2,cos,floor,hypot,max,min,round,sin}=Math;
@@ -125,7 +125,7 @@ export const scenarios={
   sea:[-33000,1250,5000]
 };
 export const separations=[2000,4000,8000,12000,16000,24000];
-export const maxAI=25,aiRespawns=[0,3,5,10,15,30,60,120];
+export const maxPilots=10,maxAI=25,aiRespawns=[0,3,5,10,15,30,60,120];
 const awareness=8,spawnSpeed=221;
 // A shot retains a fraction of its launch error, crossing drift and
 // unanticipated turn. Co-op pilots learn to compensate for each in turn.
@@ -163,7 +163,8 @@ export class Match{
     this.match=room.match;this.ground=ground;
     this.trafficFloor=(x,z)=>trafficHeight(x,z,ground(x,z));this.time=0;
     this.actors=new Map();this.events=[];this.shots=[];this.serial=0;
-    this.cityStrikes=new CityStrikes();
+    this.damage=new MatchDamage();
+    this.cityStrikes=this.damage.city;
     this.descending=new Set();
     this.won=false;this.paused=false;
     this.tier=difficultyTier(room.difficulty);
@@ -171,33 +172,52 @@ export class Match{
     this.aiLockSeconds=2.4*this.skill.fireDelay;
     this.aiRespawn=aiRespawns.includes(room.aiRespawn)?room.aiRespawn:5;
     this.scores={blue:0,red:0};
-    this.contest=Object.hasOwn(limits,room.mode)?new AirContest(room.mode,scenarios[room.scenario]):null;
+    this.mode=room.mode;this.origin=scenarios[room.scenario];this.separation=room.separation;
+    this.contest=Object.hasOwn(limits,room.mode)?new AirContest(room.mode,this.origin):null;
     this.battle=room.mode==='teams'?new BaseBattle():null;
-    const [x,y,z]=scenarios[room.scenario],group={blue:0,red:0};
-    const add=(id,name,team,npc=false)=>{
-      const n=group[team]++,blue=team==='blue',offset=Math.ceil(n/2)*(n%2?1:-1);
-      const side=blue?1:-1,sx=x+offset*140,sz=z+side*(room.separation/2+abs(offset)*92);
-      // At 24 km the red approach crosses a ridge on the low map.
-      // Check each 100 m survey tile along the initial straight flight.
-      let height=max(y+abs(offset)*22,ground(sx,sz)+270);
-      for(let d=100;d<=Math.ceil(spawnSpeed*awareness/100)*100;d+=100)
-        height=max(height,ground(sx,sz-side*d)+220);
-      const spawn={pos:[sx,height,sz],hdg:blue?0:180,speed:spawnSpeed,throttle:.62};
-      const actor={id,name,team,npc,slot:n,spawn,life:0,kills:0,deaths:0,seq:0};
-      this.actors.set(id,actor);this.reset(actor);
-      return actor;
-    };
-    for(const player of room.players.values())add(player.id,player.name,player.team);
+    for(const player of room.players.values())this.#addActor(player);
     if(room.mode==='coop'){
-      // Freeze the roster at launch. Bandits start opposite their pilots,
+      // Freeze AI strength at launch. Bandits start opposite their pilots,
       // with additional flights distributed across the whole formation.
       const pilots=Array.from(this.actors.keys());
       const count=Number.isInteger(room.aiCount)&&between(room.aiCount,1,maxAI)?room.aiCount:pilots.length;
       for(let i=0;i<count;i++){
-        const bandit=add('npc'+i,'Bandit '+(i+1),'red',true);
+        const bandit=this.#addActor({id:'npc'+i,name:'Bandit '+(i+1),team:'red'},true);
         bandit.assignment=pilots[i%pilots.length];
       }
     }
+  }
+  canJoin(){
+    if(this.won)return false;
+    let pilots=0;
+    for(const a of this.actors.values())if(!a.npc)pilots++;
+    return pilots<maxPilots;
+  }
+  addPilot(player){
+    if(!this.canJoin()||!player?.id||this.actors.has(player.id))return false;
+    if(player.team!=='blue'&&(player.team!=='red'||this.mode==='coop'))return false;
+    this.#addActor(player);
+    return true;
+  }
+  #addActor({id,name,team},npc=false){
+    // Keep every surviving pilot's runway or catapult slot, even mid-rescue.
+    const others=[...this.actors.values()],taken=new Set();
+    for(const a of others)if(a.team===team)taken.add(a.slot);
+    let slot=0;
+    while(taken.has(slot))slot++;
+    const [x,y,z]=this.origin,blue=team==='blue',offset=Math.ceil(slot/2)*(slot%2?1:-1);
+    const side=blue?1:-1,sx=x+offset*140,sz=z+side*(this.separation/2+abs(offset)*92);
+    // At 24 km the red approach crosses a ridge on the low map.
+    // Check each 100 m survey tile along the initial straight flight.
+    let height=max(y+abs(offset)*22,this.ground(sx,sz)+270);
+    for(let d=100;d<=Math.ceil(spawnSpeed*awareness/100)*100;d+=100)
+      height=max(height,this.ground(sx,sz-side*d)+220);
+    const spawn={pos:[sx,height,sz],hdg:blue?0:180,speed:spawnSpeed,throttle:.62};
+    // A jet may have flown into a vacant formation slot during play.
+    while(others.some(a=>a.alive&&dist(a.pos,spawn.pos)<80))spawn.pos[1]+=100;
+    const actor={id,name,team,npc,slot,spawn,life:0,kills:0,deaths:0,seq:0};
+    this.actors.set(id,actor);this.reset(actor);
+    return actor;
   }
   reset(a){
     if(!a.npc)Object.assign(a,{ammo:magazine,service:0,refills:0,base:null,rearm:null,
@@ -335,7 +355,7 @@ export class Match{
     // gap between updates (including an interrupted connection), but keep
     // only a small jitter allowance after each accepted packet. An idle
     // pilot cannot bank excess distance by sending stationary updates.
-    if(((this.battle||this.contest)&&this.won)||b.life!==a.life||b.seq<=a.seq)return true;
+    if(this.won||b.life!==a.life||b.seq<=a.seq)return true;
     if(!a.alive){
       a.seq=b.seq;
       if(b.rescue)this.recover(a,b.rescue);
@@ -389,7 +409,9 @@ export class Match{
     a.credit=min(160,a.credit-travelled);a.seq=b.seq;a.updated=this.time;
     a.pos=b.pos;a.rot=unit(b.rot);a.speed=b.speed;a.gear=b.gear;a.burner=b.burner;
     a.designated=b.target??null;
+    if(!b.crashed)this.damage.glass.pass(a,this.time);
     if(b.crashed){
+      if(!b.rescue)this.damage.crash(a,direction(a.rot),this.ground,this.time);
       this.down(a);
       if(b.rescue)this.recover(a,b.rescue);
     }
@@ -413,11 +435,14 @@ export class Match{
       if(d<best){best=d;target=other}
     }
     const previous=this.descending.size?[...a.pos]:null;
-    if(stepNpcService(a,dt,this.trafficFloor,target?.pos)){
+    if(stepNpcService(a,dt,this.trafficFloor,target?.pos,this.ground)){
       a.lock=0;a.target=null;a.warning=null;a.breakAt=-Infinity;
       a.rot=attitude(a.heading,a.pitch,-atan2(a.turn*a.speed,9.81));
       if(previous)this.sweep(previous,a.pos,7);
-      if(a.servicePhase==='lost')this.down(a);
+      if(a.servicePhase==='lost'){
+        this.damage.crash(a,direction(a.rot),this.ground,this.time);
+        this.down(a);
+      }
       return;
     }
     if(!target)return;
@@ -594,10 +619,10 @@ export class Match{
     const {pointing,crossing:drift,turn}=s.seeker??versusPilot;
     const aim=b.pos.map((x,i)=>x+pointing*t*s.lead[i]-drift*crossing[i]-turn*(.48*offset[i]+.6*s.decoy[i]));
     const p=s.origin.map((x,i)=>x+(aim[i]-x)*t);
-    const wall=this.cityStrikes.strike(s.pos,p,this.time);
-    if(wall){
-      this.sweep(s.pos,wall,5);
-      this.event('miss',s.from,b.id,wall,s.id);
+    const obstacle=this.damage.obstacle(s.pos,p,this.time,dt,'missile');
+    if(obstacle){
+      this.sweep(s.pos,obstacle.point,5);
+      this.event('miss',s.from,b.id,obstacle.point,s.id);
       return false;
     }
     const [dx,dy,dz]=p.map((x,i)=>x-s.pos[i]);
@@ -605,7 +630,10 @@ export class Match{
     s.rot=attitude(atan2(dx,-dz),atan2(dy,hypot(dx,dz)));s.pos=p;
     const floor=max(0,this.ground(p[0],p[2])),blocked=p[1]<=floor;
     if(t<1&&!blocked)return true;
-    if(blocked)p[1]=floor;
+    if(blocked){
+      p[1]=floor;
+      this.damage.blast('missile',p,this.time,'ground');
+    }else if(p[1]-floor<16)this.damage.blast('missile',p,this.time,'air');
     if(!blocked&&dist(p,b.pos)<16)this.down(b,this.actors.get(s.from),s.id);
     else this.event('miss',s.from,b.id,p,s.id);
     return false;
@@ -630,7 +658,10 @@ export class Match{
       a.credit=min(a.credit+dt*830,16*830);
       a.cooldown=a.cooldown-dt<1e-7?0:a.cooldown-dt;
       if(a.airShots?.size)for(const [id,at] of a.airShots)if(this.time-at>=repeatDelay)a.airShots.delete(id);
-      if(a.npc)this.fly(a,dt);
+      if(a.npc){
+        this.fly(a,dt);
+        if(a.alive)this.damage.glass.pass(a,this.time);
+      }
       if(this.contest&&!a.base&&!a.ammo&&!a.cooldown)a.ammo=magazine;
       this.track(a,dt);
     }
@@ -642,7 +673,7 @@ export class Match{
     this.contest?.step(this,dt);
     while(this.events.length&&this.events[0].time<this.time-5)this.events.shift();
   }
-  frame(){
+  frame(includeDamage=true){
     const actors=Array.from(this.actors.values(),a=>({
       id:a.id,name:a.name,team:a.team,npc:a.npc,pos:rounded(a.pos,a.relaunch?100:10),rot:rounded(a.rot,10000),
       speed:a.npc?sec(a.speed):a.speed,burner:sec(a.burner),gear:sec(a.gear),alive:a.alive,life:a.life,
@@ -665,6 +696,7 @@ export class Match{
     return {match:this.match,time:this.time,actors,shots,events:this.events,scores:this.scores,
       ...(this.contest&&{contest:this.contest.frame()}),
       ...(this.battle&&{battle:this.battle.frame(this.actors)}),...(this.won&&{won:true}),
-      ...(this.cityStrikes.history.length&&{cityDamage:this.cityStrikes.history})};
+      ...(includeDamage&&this.cityStrikes.history.length&&{cityDamage:this.cityStrikes.history}),
+      ...(includeDamage&&this.damage.records.length&&{worldDamage:this.damage.records.slice()})};
   }
 }

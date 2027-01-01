@@ -68,7 +68,7 @@ function circuit(segments,curve,speed){
     stamp[i+1]=stamp[i]+2*length[i]/(Math.sqrt(speed2[i])+Math.sqrt(speed2[(i+1)%n]));
   }
   const brake=i=>speed2[(i+n-2)%n]-speed2[(i+2)%n];
-  return (time,phase,lane,point,forward,vehicle)=>{
+  function route(time,phase,lane,point,forward,vehicle){
     const z=time*lane+phase*stamp[n];
     const sec=z-stamp[n]*floor(z/stamp[n]);
     let i=0,j=n;
@@ -84,7 +84,13 @@ function circuit(segments,curve,speed){
     vehicle.signal=lane>0?inbound[i]:outbound[i];
     // Signed change of speed over ~10 metres lights only the slowing lane.
     return min(1,max(0,(lane*(brake(i)*(1-u)+brake(i+1)*u)-5)/39));
-  };
+  }
+  // Reject whole circuits when catching up a long history of strikes.
+  // Lane centres are at most 8.9 m off the sampled path. The elevation
+  // comes from the terrain under the lane, independent of the spline.
+  const bounds=new T.Box3().setFromPoints(p).expandByScalar(9);
+  bounds.min.y=-Infinity;bounds.max.y=Infinity;
+  return {route,bounds};
 }
 
 // Glazing trim follows the rake and taper of each cabin. The two edges
@@ -672,15 +678,17 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
     return false;
   }
   function loop(segments,speed,count,offset,bypass=false,outerArc=false){
-    const route=circuit(segments,curve,speed);
+    const {route,bounds}=circuit(segments,curve,speed);
     const surface=({x,z})=>bypass&&x>2606?deckHeight(x,z,ground):ground(x,z)+(offset>2?.16:.115);
     for(const lane of sides)for(let i=0;i<count;i++){
       const van=rand()<.167;
       // Use the existing seed for van liveries. An extra random draw here
       // would shift every subsequent vehicle's timing and lane assignment.
       const color=new T.Color(van?commercial[(seed>>>9)%commercial.length]:paint[floor(rand()*paint.length)]);
-      const body=van?damage.body('car',2.02,2.3,5.52,surface):damage.body('car',1.82,1.52,4.42,surface);
-      vehicles.push({body,route,lane,phase:(i+.67*rand())/count,color,van,offset:bypass&&i%2?8.9:offset,bypass,outerArc,signal:0});
+      const v={route,lane,phase:(i+.67*rand())/count,color,van,offset:bypass&&i%2?8.9:offset,bypass,outerArc};
+      const pose=(time,matrix,area)=>(!area||area.intersectsBox(bounds))&&place(v,time,matrix,area);
+      v.body=van?damage.body('car',2.02,2.3,5.52,pose,surface):damage.body('car',1.82,1.52,4.42,pose,surface);
+      vehicles.push(v);
     }
   }
   const r=(n,i,j)=>[roads[n],i,j],l=(n,i,j)=>[lanes[n],i,j];
@@ -734,6 +742,32 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
   const beams=lowBeams(scene,uniforms,vehicles.length,ground);
   const deck=(x,z)=>deckHeight(x,z,ground);
   const p=V(),f=V(),right=V(),back=V(),up=V();
+  const lights={signal:0,brake:0,bypass:false};
+  function place(v,time,matrix,area){
+    lights.brake=v.route(time,v.phase,v.lane,p,f,lights);
+    const merge=v.bypass?max(0,min(1,(p.x-2606)/28)):0;
+    // Airport drivers use the outside lane of the wide perimeter road.
+    // The express loop exits into its own inner lane. Vesterport's two
+    // routes likewise keep separate lanes on their shared southern arc.
+    const offset=v.bypass?1.28+(v.offset-1.28)*merge:
+      v.outerArc?v.offset+1.95*max(0,min(1,(p.z-4250)/80)):v.offset;
+    const x=p.x-f.z*offset,z=p.z+f.x*offset;
+    // Reject remote blasts before sampling the five road heights.
+    if(area&&(x<area.min.x||x>area.max.x||z<area.min.z||z>area.max.z))return false;
+    if(underground(x,z))return false;
+    lights.bypass=merge>0;
+    const grade=lights.bypass?deck:ground,y=grade(x,z);
+    if(y<1)return false;
+    const front=grade(x+f.x*1.6,z+f.z*1.6),rear=grade(x-f.x*1.6,z-f.z*1.6);
+    const bank=grade(x-f.z,z+f.x)-grade(x+f.z,z-f.x);
+    right.set(-f.z,bank*.5,f.x).normalize();
+    back.set(-f.x,(rear-front)/3.2,-f.z).normalize();
+    up.crossVectors(back,right).normalize();right.crossVectors(up,back);
+    const level=(lights.bypass?0:offset>2?.16:.115)+max(y-.08,min(y+.12,.5*(front+rear)));
+    matrix.makeBasis(right,up,back).setPosition(x,level,z);
+    p.set(x,y,z);
+    return true;
+  }
   return (camera,time)=>{
     const eye=camera.position,quality=uniforms.quality.value,dusk=max(uniforms.night?.value??0,uniforms.gold.value,uniforms.storm.value);
     const range=quality===0?1060:1950;
@@ -743,36 +777,19 @@ export function createTraffic(scene,ground,uniforms,roads,lanes,curve,batch,mat,
     }
     for(const v of vehicles){
       const {body}=v;
-      body.ready=false;
-      if(time>=body.hit)continue;
-      const brake=v.route(time,v.phase,v.lane,p,f,v);
-      const merge=v.bypass?max(0,min(1,(p.x-2606)/28)):0;
-      // Airport drivers use the outside lane of the wide perimeter road.
-      // The express loop exits into its own inner lane. Vesterport's two
-      // routes likewise keep separate lanes on their shared southern arc.
-      const offset=v.bypass?1.28+(v.offset-1.28)*merge:
-        v.outerArc?v.offset+1.95*max(0,min(1,(p.z-4250)/80)):v.offset;
-      const x=p.x-f.z*offset,z=p.z+f.x*offset;
-      if(underground(x,z))continue;
-      const bypass=merge>0,grade=bypass?deck:ground,y=grade(x,z);
+      const matrix=body.matrix;
+      body.ready=time<body.hit&&body.pose(time,matrix);
+      if(!body.ready)continue;
+      const {x,y,z}=p,level=matrix.elements[13],{signal,brake,bypass}=lights;
       const d=(x-eye.x)**2+(z-eye.z)**2+(y-eye.y)**2;
-      if(y<1)continue;
-      const front=grade(x+f.x*1.6,z+f.z*1.6),rear=grade(x-f.x*1.6,z-f.z*1.6);
-      const bank=grade(x-f.z,z+f.x)-grade(x+f.z,z-f.x);
-      right.set(-f.z,bank*.5,f.x).normalize();
-      back.set(-f.x,(rear-front)/3.2,-f.z).normalize();
-      up.crossVectors(back,right).normalize();right.crossVectors(up,back);
-      const level=(bypass?0:offset>2?.16:.115)+max(y-.08,min(y+.12,.5*(front+rear)));
-      const matrix=body.matrix.makeBasis(right,up,back).setPosition(x,level,z);
-      body.ready=true;
       if(d>range*range)continue;
       const {mesh}=fleet[v.van?1:0];
       mesh.setMatrixAt(mesh.count,matrix);mesh.setColorAt(mesh.count++,v.color);
       const len=v.van?2.76:2.21;
       // Use the replay clock and the existing phase for the relay. Only
       // add the two corner bulbs on the active side, in the same draw.
-      if(v.signal&&d<480**2&&(floor(time*3+v.phase*13)&1))for(const sign of sides){
-        const s=v.signal*.76,along=sign*len,h=v.van?.913:.743;
+      if(signal&&d<480**2&&(floor(time*3+v.phase*13)&1))for(const sign of sides){
+        const s=signal*.76,along=sign*len,h=v.van?.913:.743;
         glow.add(x+right.x*s-back.x*along+up.x*h,
           level+right.y*s-back.y*along+up.y*h,z+right.z*s-back.z*along+up.z*h,
           sign*f.x,sign*f.z,3);

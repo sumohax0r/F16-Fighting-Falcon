@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as settle} from 'node:timers/promises';
-import {createLobby} from '../dist/lobby.js';
+import {createLobby,inviteUrl} from '../dist/lobby.js';
 import {createMultiplayer,unpackFrame} from '../dist/multiplayer-client.js';
 
 const token='q_'+'a'.repeat(32);
@@ -36,7 +36,8 @@ async function lobby(t,reply,loadList,settings){
   const ui={calls,sounds:0,launches:[],states:[],returns:0},saved=[];
   let fields={};
   const el=id=>fields[id];
-  const win=new EventTarget(),globals={document:{getElementById:el},localStorage:{getItem:()=>'',setItem:(k,v)=>saved.push([k,v])},
+  const win=new EventTarget(),globals={window:win,document:{getElementById:el},localStorage:{getItem:()=>'',setItem:(k,v)=>saved.push([k,v])},
+    location:{pathname:'/game/',search:''},history:{replaceState(state,title,path){ui.path=path}},
     addEventListener:win.addEventListener.bind(win),removeEventListener:win.removeEventListener.bind(win)};
   const descriptors=Object.getOwnPropertyDescriptors(globalThis);
   for(const [key,value] of Object.entries(globals))Object.defineProperty(globalThis,key,{value,configurable:true});
@@ -67,8 +68,9 @@ async function lobby(t,reply,loadList,settings){
     el('roomPanel').querySelectorAll=key=>key==='select'?Object.values(ui.controls):[];
   }
   const controller=createLobby({settings,modal,hide(){ui.title=''},notify(){ui.sounds++},
-    launch(net){ui.launches.push(net.room.match)},
+    launch(net){ui.launches.push(net.room.match);ui.start={spawn:net.spawn(),frame:net.frame}},
     matchState(room){ui.states.push([room.match,room.admin,room.paused])},
+    frozenDamage(){ui.frozenHits=ui.net.frame.worldDamage.length},
     returnToMenu(){ui.returns++}});
   t.after(async()=>{
     await controller.leave();
@@ -91,7 +93,7 @@ async function lobby(t,reply,loadList,settings){
     el('callSign').value='Pilot';el('roomName').value='Blue patrol';el('roomPrivate').checked=true;
     el('roomPanel').onsubmit({preventDefault(){}});await settle();
   }
-  return Object.assign(ui,{el,click,change,net:controller.net,saved,win,advance:async ms=>{t.mock.timers.tick(ms);await settle()}});
+  return Object.assign(ui,{el,click,change,open:controller.open,net:controller.net,saved,win,advance:async ms=>{t.mock.timers.tick(ms);await settle()}});
 }
 
 const listing=(count=1)=>Response.json({rooms:[{title:'Patrol',code:'ABC123',mode:'coop',scenario:'sea',separation:4000,count}]});
@@ -284,8 +286,10 @@ test('a guest inherits a paused room and can resume after the owner leaves witho
   const room={...ui.net.room,...playing};
   publish({room:{...room,version:2}});
   publish({room:{...room,version:3,paused:true}});
+  publish({type:'world',match,offset:0,records:[{kind:'vessel',id:1,time:7}]});
   publish({frame:frozen});
   await settle();
+  assert.equal(ui.frozenHits,1);
   assert.equal(ui.net.sample().actors.length,2);
   const transfer={...room,version:4,admin:'host',paused:true};
   publish({room:transfer});publish({room:transfer});
@@ -301,11 +305,93 @@ test('a guest inherits a paused room and can resume after the owner leaves witho
   assert.equal(ui.returns,0);
 });
 
-test('a paused match is clearly listed and remains closed to new joins',async t=>{
-  const ui=await lobby(t,null,()=>Response.json({rooms:[{code:'FLIGHT',title:'Patrol',mode:'teams',
-    scenario:'sea',separation:4000,count:2,phase:'playing',paused:true}]}));
-  assert.match(ui.roomsHtml,/data-room="FLIGHT" disabled/);
-  assert.match(ui.roomsHtml,/<b>Paused<\/b>/);
+const liveRoom={code:'FLIGHT',title:'Patrol',mode:'teams',scenario:'sea',separation:4000,count:2,
+  phase:'playing',match:7,paused:false,version:1,admin:'lead',players:[
+    {id:'lead',name:'Lead',team:'blue'},
+    {id:'host',name:'Pilot',team:'red',spawn:{pos:[800,900,-2000],hdg:180,speed:221,throttle:.62}}
+  ]};
+const liveFrame={match:7,time:165,shots:[],events:[],scores:{blue:3,red:1},
+  actors:liveRoom.players.map(({id,team,spawn})=>({id,team,pos:spawn?.pos??[0,900,2000],rot:[0,0,0,1],life:1,alive:true}))};
+
+test('discovery opens live and paused seats while full and finished flights stay closed',async t=>{
+  const rooms=[liveRoom,{...liveRoom,code:'PAUSED',private:true,paused:true},
+    {...liveRoom,code:'FILLED',count:10},{...liveRoom,code:'CLOSED',won:true}];
+  const ui=await lobby(t,null,()=>Response.json({rooms}));
+  assert.match(ui.roomsHtml,/Public · In flight/);
+  assert.match(ui.roomsHtml,/Private · PIN required · Paused/);
+  assert.match(ui.roomsHtml,/<b>Full<\/b>/);
+  assert.match(ui.roomsHtml,/<b>Finished<\/b>/);
+  const rows=ui.el('rooms').querySelectorAll();
+  assert.deepEqual(rows.map(row=>row.disabled),[false,false,true,true]);
+  ui.el('roomPanel').onclick({target:{closest:()=>rows[1]}});
+  assert.equal(ui.title,'Join flight');
+  assert.match(ui.html,/match is paused/);
+  assert.ok(ui.el('roomPin'));
+});
+
+test('joining a flight waits for the current pilot and world before starting once',async t=>{
+  const ui=await lobby(t,()=>admitted(liveRoom),()=>Response.json({rooms:[liveRoom]}));
+  const row=ui.el('rooms').querySelectorAll()[0];
+  ui.el('roomPanel').onclick({target:{closest:()=>row}});
+  assert.match(ui.html,/flight in progress/);
+  ui.el('callSign').value='Pilot';
+  ui.el('roomPanel').onsubmit({preventDefault(){}});await settle();
+  assert.equal(ui.title,'Joining flight');
+  const {publish}=ui.calls.find(c=>c.path==='stream');
+  publish({frame:{...liveFrame,match:6}});
+  publish({frame:{...liveFrame,time:164,actors:liveFrame.actors.slice(0,1)}});
+  publish({room:{...liveRoom,version:2,admin:'host'}});
+  await settle();
+  assert.deepEqual(ui.launches,[]);
+  publish({frame:liveFrame});
+  publish({frame:{...liveFrame,time:166}});
+  await settle();
+  assert.deepEqual(ui.start,{spawn:liveRoom.players[1].spawn,frame:liveFrame});
+  assert.deepEqual(ui.states,[[7,'host',false]]);
+  assert.deepEqual(ui.launches,[7]);
+});
+
+test('a private invite opens a paused flight with chat even without a prior lobby visit',async t=>{
+  const room={...liveRoom,private:true,paused:true};
+  const ui=await lobby(t,()=>admitted(room),()=>listing());
+  const part=()=>({setAttribute(){},replaceChildren(){}});
+  const box={...part(),classList:{toggle(){}},querySelector:part,querySelectorAll:()=>[part(),part()],remove(){}};
+  document.createElement=()=>box;
+  const mounted=[];
+  document.getElementById=id=>id==='flight'?{append:el=>mounted.push(el)}:ui.el(id);
+  const url=new URL(inviteUrl('https://example.org/game/?build=old',room.code,'0042'));
+  ui.open(url.hash);
+  assert.equal(ui.path,'/game/');
+  assert.match(ui.html,/id="roomPin"[^>]+value="0042"/);
+  ui.el('roomPin').value='0042';
+  ui.el('callSign').value='Pilot';
+  ui.el('roomPanel').onsubmit({preventDefault(){}});await settle();
+  assert.deepEqual(JSON.parse(ui.calls.find(c=>c.path==='join').body),{name:'Pilot',code:room.code,pin:'0042'});
+  const {publish}=ui.calls.find(c=>c.path==='stream');
+  publish({frame:liveFrame});
+  await settle();
+  assert.deepEqual(ui.states,[[7,'lead',true]]);
+  assert.equal(ui.net.pin,null);
+  assert.deepEqual(mounted,[box]);
+  publish({room:{...room,version:2,admin:'host'},pin:'0042'});
+  publish({frame:liveFrame});
+  await settle();
+  assert.equal(ui.net.pin,'0042');
+  assert.deepEqual(ui.states.at(-1),[7,'host',true]);
+  assert.deepEqual(ui.launches,[7]);
+  assert.equal(mounted.length,1);
+});
+
+test('the owner can end a flight while a new pilot is still waiting for their first frame',async t=>{
+  const ui=await lobby(t,()=>admitted(liveRoom),()=>listing());
+  await ui.net.join('Pilot',liveRoom.code);
+  const {publish}=ui.calls.find(c=>c.path==='stream');
+  publish({room:{...liveRoom,version:2,phase:'lobby'}});
+  publish({frame:liveFrame});
+  await settle();
+  assert.equal(ui.title,'Server lobby');
+  assert.deepEqual(ui.launches,[]);
+  assert.equal(ui.returns,0);
 });
 
 test('new servers default to 8 km and expose all six starting distances',async t=>{

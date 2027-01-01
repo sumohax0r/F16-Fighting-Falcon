@@ -42,7 +42,8 @@ export class BaseBattle{
     this.rounds.length=game.shots.length=0;
     for(const actor of game.actors.values()){actor.target=null;actor.lock=0}
   }
-  impact(game,r,hit){
+  impact(game,r,hit,ground=false){
+    if(hit||ground)game.damage.blast(r.kind,r.pos,game.time,hit&&r.to==='red'?'deck':'ground');
     this.event(game,r,hit?'baseHit':'baseMiss');
     if(!hit)return;
     const team=otherTeam(r.to),old=this.hp[r.to];
@@ -71,13 +72,12 @@ export class BaseBattle{
       basePoint(path,t,point);
       const {x,y,z}=point;
       const pos=array(point);
-      const before=game.cityStrikes.history.length;
-      const wall=game.cityStrikes.strike(r.pos,pos,game.time,r.kind==='bomb'?43:16);
-      if(wall){
-        if(game.descending.size)game.sweep(r.pos,wall,r.kind==='bomb'?3:5);
-        r.pos=wall;
-        this.event(game,r,'baseCity');
-        game.events.at(-1).properties=game.cityStrikes.history.length-before;
+      const obstacle=game.damage.obstacle(r.pos,pos,game.time,t-r.age,r.kind);
+      if(obstacle){
+        if(game.descending.size)game.sweep(r.pos,obstacle.point,r.kind==='bomb'?3:5);
+        r.pos=obstacle.point;
+        this.event(game,r,obstacle.properties?'baseCity':'baseMiss');
+        if(obstacle.properties)game.events.at(-1).properties=obstacle.properties;
         return false;
       }
       // The server terrain is a conservative maximum over a 100 m cell.
@@ -85,7 +85,7 @@ export class BaseBattle{
       if(y<4200){
         const floor=to==='blue'&&y<150&&baseContains(to,x,z)?base.y:Math.max(0,game.ground(x,z));
         if(y<=floor){
-          r.pos=[x,floor,z];this.impact(game,r,false);return false;
+          r.pos=[x,floor,z];this.impact(game,r,false,true);return false;
         }
       }
       if(game.descending.size)game.sweep(r.pos,pos,r.kind==='bomb'?3:5);

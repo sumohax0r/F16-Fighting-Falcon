@@ -7,7 +7,7 @@ import {join,extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {modes} from '../dist/air-contest.js';
 import {difficultyNames} from '../dist/difficulty.js';
-import {relief,Match,scenarios,separations,aiRespawns,maxAI} from './simulation.mjs';
+import {relief,Match,scenarios,separations,aiRespawns,maxAI,maxPilots} from './simulation.mjs';
 import {createCapacity} from './capacity.mjs';
 import {createAdmission} from './admission.mjs';
 import {frameLine} from './frames.mjs';
@@ -103,7 +103,7 @@ export function createMultiplayerServer({
   function listing(r){
     const {code,title,phase,mode,scenario,separation}=r;
     return {code,title,phase,paused:!!r.game?.paused,mode,scenario,separation,private:!!r.pin,count:r.players.size,
-      ...(mode==='coop'&&{difficulty:r.difficulty})};
+      ...(r.game?.won&&{won:true}),...(mode==='coop'&&{difficulty:r.difficulty})};
   }
   function describe(r){
     const {admin,version,match,aiCount,aiRespawn,difficulty}=r;
@@ -128,13 +128,39 @@ export function createMultiplayerServer({
       return;
     }
     if(!res.write(line))p.stalled=Date.now();
+    return true; // write(false) accepted these bytes, then requested a pause.
+  }
+  // Ordered NDJSON preserves the damage prefix across dropped pose frames.
+  // Restart at zero on a new connection or match. Only advance the cursor
+  // after Node accepted the bytes, even for a frozen or completed match.
+  function syncDamage(p,game){
+    if(!p.world)return true;
+    if(p.worldMatch!==game.match){
+      p.worldMatch=game.match;
+      p.worldOffset=0;
+    }
+    const history=game.damage.records;
+    while(p.worldOffset<history.length){
+      const offset=p.worldOffset,records=history.slice(offset,offset+64);
+      const line=JSON.stringify({type:'world',match:game.match,offset,records})+'\n';
+      if(!write(p,line,true))return false;
+      p.worldOffset+=records.length;
+    }
+    return true;
   }
   function syncRoom(p,initial=false){
-    write(p,JSON.stringify(snapshot(p))+'\n',true);
+    if(!write(p,JSON.stringify(snapshot(p))+'\n',true))return;
+    // Send initial chat and any queued patch before the potentially long
+    // damage prefix. A slow reader picks up the next item on drain.
+    if(p.intro)while(p.intro.length){
+      if(!write(p,p.intro[0],true))return;
+      p.intro.shift();
+    }
     // A frozen match sends no periodic frames. Send its exact final pose
     // on pause, reconnect, roster change and recovery from backpressure.
     const game=p.room.game;
-    if(game&&(initial||game.paused))write(p,frameLine(game.frame(),p.compact),game.paused);
+    if(game&&(initial||game.paused)&&syncDamage(p,game))
+      write(p,frameLine(game.frame(!p.world),p.compact),true);
   }
   function publish(room){
     room.version++;
@@ -152,10 +178,10 @@ export function createMultiplayerServer({
     const message=line||updateLine(update);
     for(const p of sessions.values())if(p.stream)write(p,message);
   }
-  function stream(p,res,compact){
+  function stream(p,res,compact,world){
     p.stream?.end();
     health?.event('open');
-    p.stream=res;p.compact=compact;p.stalled=0;p.refresh=false;
+    p.stream=res;p.compact=compact;p.world=world;p.worldMatch=null;p.stalled=0;p.refresh=false;
     res.writeHead(200,{'Content-Type':'application/x-ndjson','X-Accel-Buffering':'no',
       'Cache-Control':'private, no-cache, no-store, no-transform'});
     res.once('close',()=>{
@@ -164,14 +190,15 @@ export function createMultiplayerServer({
     res.on('drain',()=>{
       if(p.stream!==res)return;
       p.stalled=0;
-      if(p.refresh){p.refresh=false;syncRoom(p)}
+      if(p.refresh){p.refresh=false;syncRoom(p,true)}
     });
-    syncRoom(p,true);
-    if(registry)write(p,JSON.stringify({type:'history',messages:registry.history(p.room.code,32,p.team)})+'\n');
+    p.intro=[];
+    if(registry)p.intro.push(JSON.stringify({type:'history',messages:registry.history(p.room.code,32,p.team)})+'\n');
     if(updates.enabled){
       const update=updates.status();
-      if(update.phase!=='ready')write(p,updateLine(update));
+      if(update.phase!=='ready')p.intro.push(updateLine(update));
     }
+    syncRoom(p,true);
   }
   function closeRoom(r,reason){
     if(!rooms.delete(r.code))return;
@@ -201,14 +228,18 @@ export function createMultiplayerServer({
     publish(r);
   }
   function seat(room,name,identity){
-    if(room.phase!=='lobby')failure(409,'The match has already started');
-    if(room.players.size>=10)failure(409,'This room is full');
+    if(room.players.size>=maxPilots)failure(409,'This room is full');
     const members=Array.from(room.players.values());
     if(members.some(p=>p.name.toLowerCase()===name.toLowerCase()))failure(409,'That pilot name is already in use');
     const blue=members.filter(p=>p.team==='blue').length;
     const team=room.mode!=='coop'&&blue>members.length-blue?'red':'blue';
     const p={id:token(8),key:token(),room,name,team,identity,stream:null,expires:Date.now()+graceMs};
-    registry?.join(room,p,identity);
+    // Every published pilot in a live match needs a spawn, including on
+    // paused streams. Roll back the aircraft if recording the visit fails.
+    if(room.game&&!room.game.addPilot(p))
+      failure(409,room.game.won?'Match over. Join when the lobby reopens.':'Unable to join this match. Try again.');
+    try{registry?.join(room,p,identity)}
+    catch(error){room.game?.remove(p.id);throw error}
     room.emptyUntil=0;
     room.players.set(p.id,p);sessions.set(p.key,p);room.admin??=p.id;
     publish(room);
@@ -359,7 +390,7 @@ export function createMultiplayerServer({
     if(!key||!sessions.has(key))failure(401,'Session ended');
     if(action==='stream'){
       limit('stream:'+ip,180);
-      return stream(sessions.get(key),res,req.headers['x-falcon-frames']==='compact-1');
+      return stream(sessions.get(key),res,req.headers['x-falcon-frames']==='compact-1',req.headers['x-falcon-world']==='1');
     }
     const b=await read(req),p=sessions.get(key);
     if(!p)failure(401,'Session ended');
@@ -428,12 +459,17 @@ export function createMultiplayerServer({
       if(now>=r.broadcast){
         r.broadcast=now+90;
         // Serialize once per requested format, even in mixed-version rooms.
-        let frame,compact,plain;
+        let full,poses;
+        const lines=[];
         for(const p of r.players.values())if(p.stream){
           if(p.stream.writableNeedDrain){health?.event('backpressure');continue}
-          frame??=r.game.frame();
-          if(p.compact)write(p,compact??=frameLine(frame,true));
-          else write(p,plain??=frameLine(frame,false));
+          if(!syncDamage(p,r.game))continue;
+          const format=(p.world?2:0)+(p.compact?1:0);
+          if(!lines[format]){
+            const frame=p.world?(poses??=r.game.frame(false)):(full??=r.game.frame());
+            lines[format]=frameLine(frame,p.compact);
+          }
+          write(p,lines[format],r.game.won);
         }
       }
     }

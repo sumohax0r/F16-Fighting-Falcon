@@ -4,7 +4,7 @@ const smooth=t=>t<=0?0:t>=1?1:t*t*(3-2*t);
 
 export function missionCard(name,onSkip){
   const card=document.createElement('div');
-  card.id='missionCard';card.tabIndex=-1;
+  card.id='missionCard';
   card.setAttribute('role','dialog');
   card.setAttribute('aria-modal','true');
   card.setAttribute('aria-label',name+' highlights');
@@ -44,7 +44,7 @@ export function missionCard(name,onSkip){
   button.onclick=skip;
   document.body.classList.add('inMissionCut');
   document.body.append(card);
-  card.focus({preventScroll:true});
+  button.focus({preventScroll:true});
   window.addEventListener('keydown',key,{capture:true});
   return {
     draw(t){

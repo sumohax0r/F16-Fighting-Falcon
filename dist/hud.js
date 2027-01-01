@@ -4,7 +4,7 @@ import {clamp,DEG,RAD,FT,NM,rangeLabel,headingText,position} from './flight.js';
 import {direction,gateStations,gateHalfWidth} from './pass.js';
 import {miniMap} from './chart.js';
 import {guidance,waypointCue} from './navigation.js';
-import {aircraftStatus} from './aircraft-status.js';
+import {aircraftStatus,powerBottom} from './aircraft-status.js';
 import {activeTanker,drawTankerGuide} from './atlas-hud.js';
 import {activeWeaponLabel,weaponLabel,weaponCode} from './payload.js';
 import {baseTarget,battleWeapon,battleCue} from './battle-hud.js';
@@ -458,7 +458,7 @@ export function drawHud(c,W,H,f,m,camera,w,view,orbit,input,hide,flash,touch,rea
     c.restore();
   }
   if(!touch){
-    const bottom=H*.943,r=clamp(H*.108,40,116);
+    const bottom=powerBottom(H),r=clamp(H*.108,40,116);
     c.save();
     miniMap(c,f,m,pad+r,bottom-r,r);c.restore();
     const width=clamp(W*.145,131,230);

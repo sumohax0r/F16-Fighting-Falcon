@@ -498,22 +498,46 @@ body:has(#telemetry:not([hidden])) #flightKit{top:calc(max(17px,2.6vh) + 185px)}
   text-align:left;text-transform:none;letter-spacing:normal;white-space:normal;font:500 clamp(15px,1vw,21px)/1.42 Barlow,Arial,sans-serif;
 }
 #menu header:has(#releaseHistory:not([hidden])){z-index:9}
-.releaseHead{display:flex;align-items:center;justify-content:space-between;padding-left:1.2em}
-#releaseHeading{font:600 1.26em/1.15 Cond,sans-serif;letter-spacing:.08em;text-transform:uppercase;margin:0}
-#menu #releaseHistory button{
-  flex:1 0 auto;width:auto;aspect-ratio:auto;height:44px;padding:0 .75em;filter:none;
-  font:500 .94em/1 Mono,monospace;background:none;color:var(--dim);border:0;
+.releaseHead{display:flex;flex:none;background:#03101c80;border-bottom:1px solid var(--line)}
+/* The select spans the title so tapping the label also opens the picker. */
+#releaseHeading{display:grid;align-items:center;flex:1;min-width:0;font:inherit;letter-spacing:normal}
+#releaseHeading label{
+  grid-area:1/1;z-index:1;pointer-events:none;padding-left:1em;
+  font:600 1.26em/1.15 Cond,sans-serif;letter-spacing:.07em;
 }
-#menu #releaseHistory button:before{content:none}
-#menu #releaseHistory #closeHistory{flex:0 0 44px;color:inherit}
-#releaseHistory [role=tablist]{display:flex;flex:none;overflow-x:auto;touch-action:pan-x;scrollbar-width:thin;background:#03101cbc}
-#menu #releaseHistory [role=tab][aria-selected=true]{box-shadow:inset 0 -2px var(--accent);color:var(--accent);background:#ffb51c15}
-#menu #releaseHistory button:is(:hover,:focus-visible){color:#fff;background:#7facc42e}
-#releaseHistory [role=tabpanel]{
+#releaseVersion{
+  grid-area:1/1;width:100%;min-width:0;max-width:none;min-height:44px;border:0;border-radius:0;
+  background-color:transparent;color:var(--accent);outline-offset:-2px;touch-action:manipulation;
+  font:500 max(16px,1em)/1 Mono,monospace;text-align:right;text-align-last:right;
+}
+#menu #releaseHistory #closeHistory{
+  flex:0 0 44px;aspect-ratio:auto;height:auto;padding:0;filter:none;background:none;color:inherit;
+  border:0;border-left:1px solid var(--line);
+}
+#menu #releaseHistory :is(select,button):is(:hover,:focus-visible){background-color:#7facc42e}
+@supports (appearance:base-select){
+  #releaseVersion,#releaseVersion::picker(select){appearance:base-select}
+  #releaseVersion{background-image:none;justify-content:flex-end;align-items:center;gap:.8em;padding-right:1em}
+  #releaseVersion::picker-icon{
+    content:'';margin:0;color:inherit;width:.45em;height:.45em;border:solid currentColor;border-width:0 2px 2px 0;
+    transform:translateY(-.12em) rotate(45deg);
+  }
+  #releaseVersion:open::picker-icon{transform:translateY(.12em) rotate(225deg)}
+  #releaseVersion::picker(select){
+    width:calc(anchor-size(width) + 44px);max-height:min(49vh,calc(6 * 44px + 10px));
+    overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;
+    background:#0c1c2b;border:1px solid var(--line);padding:4px;box-shadow:0 8px 22px #0006;
+    scrollbar-width:thin;scrollbar-color:#9bb4c477 transparent;
+  }
+  #releaseVersion option{min-height:44px;padding-inline:.8em;gap:.8em;cursor:pointer;color:var(--text)}
+  #releaseVersion option:checked{color:var(--accent);background:#ffb51c15}
+  #releaseVersion option:is(:focus,:hover){background-color:#7facc42e}
+}
+#releaseHistory article{
   padding:1.1em 1.3em 1.3em;overflow:auto;overscroll-behavior:contain;touch-action:pan-y;
   scrollbar-width:thin;scrollbar-color:#9bb4c477 transparent;color:#e5eff7;
 }
-#releaseHistory [role=tabpanel]:focus-visible{outline:1px solid var(--accent);outline-offset:-2px}
+#releaseHistory article:focus-visible{outline:1px solid var(--accent);outline-offset:-2px}
 #releaseHistory h3{font:600 1.08em/1.25 Cond,sans-serif;text-transform:uppercase;letter-spacing:.05em;color:var(--accent);margin:1.2em 0 .55em}
 #releaseHistory p,#releaseHistory ul{margin:0;padding:0;list-style:none}
 #releaseHistory li{padding-left:1em;position:relative}
@@ -521,8 +545,8 @@ body:has(#telemetry:not([hidden])) #flightKit{top:calc(max(17px,2.6vh) + 185px)}
 #releaseHistory li+li{margin-top:.7em}
 @media(max-width:520px),(max-height:560px){
   #menu #releaseHistory{font-size:14px;max-height:calc(var(--room-below,70vh) - env(safe-area-inset-bottom,0px))}
-  #menu #releaseHistory button{padding-inline:.5em}
-  #releaseHistory [role=tabpanel]{padding:.8em 1em 1em}
+  #releaseHeading label{font-size:1.15em;padding-left:.85em}
+  #releaseHistory article{padding:.8em 1em 1em}
 }
 #menu .version b{font:600 1.08em Cond,sans-serif;letter-spacing:.07em;text-transform:uppercase;color:var(--accent)}
 #menu #feedback{

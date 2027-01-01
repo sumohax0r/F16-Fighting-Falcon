@@ -12,7 +12,7 @@ import {PerspectiveCamera} from '../dist/three.module.js';
 
 const noop=()=>{};
 function handset(t,api={},bindings){
-  for(const key of ['window','document','innerWidth','innerHeight']){
+  for(const key of ['window','document','innerWidth','innerHeight','MutationObserver']){
     const previous=Object.getOwnPropertyDescriptor(globalThis,key);
     t.after(()=>{if(previous)Object.defineProperty(globalThis,key,previous);else delete globalThis[key]});
   }
@@ -399,4 +399,58 @@ test('dragging freelook outside the drawer releases only the active pointer and 
   window.dispatchEvent(Object.assign(new Event('pointercancel'),{pointerId:8}));
   assert.equal(input.poll().orbitX,0);
   assert.ok(!input.poll().looking);
+});
+
+test('Space fires after using or dismissing flight tools but activates a deliberately focused tool',async t=>{
+  let shots=0;
+  const {get,input}=handset(t,{action:()=>shots++});
+  globalThis.document=Object.assign(new EventTarget(),document);
+  globalThis.MutationObserver=class {observe(){}};
+  const toggle=get('flightTools'),bar=get('bar'),tray=get('flightActions'),kit=get('flightKit');
+  const camera=get('view'),weapon=get('weapon');
+  toggle.parentElement=bar;toggle.insertAdjacentHTML=noop;
+  camera.querySelector=()=>({});
+  get('flight').matches=()=>false;
+  bar.contains=node=>node===toggle||node===camera;
+  kit.contains=node=>node===weapon;
+  for(const tool of [toggle,camera,weapon]){
+    tool.focus=()=>{document.activeElement=tool};
+    tool.blur=()=>{document.activeElement=null};
+    tool.closest=selector=>selector==='button'||selector==='.flightbar, #flightKit'?tool:null;
+  }
+  const {flightTools}=await import('../dist/flight-tools.js');
+  const drawer=flightTools({},noop);
+  function dispatch(type,target,props,...listeners){
+    const e=Object.assign(new Event(type,{cancelable:true}),props);
+    Object.defineProperty(e,'target',{value:target});
+    for(const node of listeners)node.dispatchEvent(e);
+    return e.defaultPrevented;
+  }
+  function click(){
+    if(!dispatch('pointerdown',toggle,{},document))toggle.focus();
+    toggle.onclick();
+  }
+  const key=(code,repeat=false)=>dispatch('keydown',document.activeElement||get('world'),{code,repeat},document,window);
+  function fire(){
+    const before=shots;
+    assert.ok(key('Space')&&key('Space',true));
+    assert.ok(tray.inert&&input.poll().fireHeld);
+    assert.equal(shots,before+1);
+    dispatch('keyup',get('world'),{code:'Space'},window);
+    assert.ok(!input.poll().fireHeld);
+  }
+  click();fire();
+  click();click();fire();
+  click();camera.focus();assert.ok(drawer.close());fire();
+  for(const [tool,container] of [[camera,tray],[weapon,kit]]){
+    toggle.focus();
+    assert.equal(key('Space'),false);
+    toggle.onclick();tool.focus();
+    assert.equal(key('Space'),false);
+    assert.ok(!input.poll().fireHeld);
+    dispatch('click',tool,{detail:0},container);
+    fire();
+  }
+  toggle.focus();key('ArrowDown');fire();
+  input.set(false);assert.equal(key('Space'),false);
 });

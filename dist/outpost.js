@@ -5,11 +5,14 @@ import {lampBlend} from './airborne.js';
 import {fieldParts} from './field-parts.js';
 import {registerSolids,boxHit} from './solids.js';
 import {onStrike} from './worldDamage.js';
-import {ground} from './terrain.js';
+import {baseGround,ground} from './terrain.js';
 
 const X=-10100,Z=-11650,TAU=Math.PI*2,PI=Math.PI;
 const V=(...a)=>new T.Vector3(...a),up=V(0,1,0);
-const yAt=(x,z)=>ground(X+x,Z+z);
+// A client can first assemble the station after a blast has cut the soil.
+// Its original footings must still match those of a pilot already nearby.
+const yAt=(x,z)=>baseGround(X+x,Z+z);
+const scanAngle=time=>.17+time*1.091;
 const dishTilt=[.12,.22,.97];
 const dishAxis=(x,z)=>V(x,0,z).applyEuler(new T.Euler(...dishTilt)).toArray().map(n=>n.toFixed(7)).join(',');
 
@@ -1647,8 +1650,6 @@ function signals(group,p,uniforms){
   group.add(lights);return lights;
 }
 
-// Both render and flight-only sessions use the same placement functions.
-let station;
 // Scatter loose hardware and buckle larger sheets around the impact.
 // Preserve exact attribute slices only while a wreck exists. Base pieces
 // supply the rubble contact volumes, so decorative trim stays inexpensive.
@@ -1680,7 +1681,7 @@ function wreck(t,down,origin){
       const u=x+dx*drift+.28*wave,v=z+dz*drift+.28*skew;
       const outside=t.kind==='fence'||t.kind==='gate'||(t.dish&&Math.hypot(u,v)>16)||
         (t.kind==='mast'&&Math.hypot(u-18,v+75)>5.42);
-      const floor=outside?yAt(u,v):t.floor;
+      const floor=outside?ground(X+u,Z+v):t.floor;
       const crush=Math.min(.45,1.7/(1+bounds.max.y-y))*(.67+.22*wave);
       const tilt=.32/(1+width+depth),sx=tilt*skew,sz=tilt*wave;
       const level=floor+(bounds.max.y-y)*crush+Math.abs(sx)*width+Math.abs(sz)*depth;
@@ -1705,7 +1706,6 @@ function wreck(t,down,origin){
   if(t.shadow)t.shadow.value=down?0:1;
 }
 
-let unregister;
 function assemble(mat){
   const origin=V(X,0,Z),fixed=fieldParts(origin),turning=fieldParts(V()),targets=[];
   const major=batch(mat,'Dish, mast and antenna tower',fixed,targets,origin);
@@ -1716,7 +1716,7 @@ function assemble(mat){
   const [reflector,tower,radar]=targets;
   reflector.dish=true;
   equipment(detail);security(detail);
-  const rotor=V(...pivot).add(origin),a=V(),b=V(),history=[];
+  const rotor=V(...pivot).add(origin),a=V(),b=V(),history=[],tracedAt=new WeakMap();
   function sweep(start,end,r,weapons=false){
     let best=weapons?Infinity:fixed.hit(start,end,r),target;
     if(!radar.broken){
@@ -1734,46 +1734,47 @@ function assemble(mat){
     if(!target)return null;
     const p=V().lerpVectors(start,end,best);
     p.kind=target.kind;
+    if(target===radar)tracedAt.set(p,site.angle);
     return p;
   }
-  const site={angle:.17,hit:sweep,update(time){
-    for(const t of history)wreck(t,time>=t.when,origin);
-  }};
-  station=site;
-  if(mat){
-    unregister?.();
-    unregister=onStrike({
-      trace(start,end){
-        if(boxHit(start,end,0,X-110,0,Z-210,X+90,180,Z+55)===Infinity)return null;
-        return sweep(start,end,0,true);
-      },
-      strike(p,r,time=0,store,report){
-        if(!(r>=0)||!Number.isFinite(p.x+p.y+p.z+r+time)||boxHit(p,p,r,X-110,0,Z-210,X+90,180,Z+55)===Infinity)return 0;
-        let count=0;
-        a.copy(p).sub(rotor).applyAxisAngle(up,-site.angle);
-        for(const t of targets){
-          if(t.broken||t.when!=null)continue;
-          if(t.solid.hit(p,p,r+.001)===Infinity&&(t!==radar||turning.hit(a,a,r+.001)===Infinity))continue;
-          t.when=time;t.x=p.x-X;t.z=p.z-Z;history.push(t);
-          wreck(t,true,origin);report?.(t.kind);count++;
-        }
-        return count;
-      },
-      reset(){
-        for(const t of history){wreck(t,false,origin);t.when=null}
-        history.length=0;
+  const site={
+    angle:scanAngle(0),hit:sweep,
+    update(time){
+      site.angle=scanAngle(time);
+      for(const t of history)wreck(t,time>=t.when,origin);
+    },
+    strike(p,r,time,report){
+      let count=0;
+      // Keep an exact local contact on its traced assembly. A network
+      // point has no prior trace and samples the sweep at impact time.
+      a.copy(p).sub(rotor).applyAxisAngle(up,-(tracedAt.get(p)??scanAngle(time)));
+      for(const t of targets){
+        if(t.broken||t.when!=null)continue;
+        if(t.solid.hit(p,p,r+.001)===Infinity&&(t!==radar||turning.hit(a,a,r+.001)===Infinity))continue;
+        t.when=time;t.x=p.x-X;t.z=p.z-Z;history.push(t);
+        wreck(t,true,origin);report?.(t.kind);count++;
       }
-    });
-  }
+      return count;
+    },
+    reset(){
+      for(const t of history){wreck(t,false,origin);t.when=null}
+      history.length=0;site.angle=scanAngle(0);
+    }
+  };
   return {major,detail,moving,pivot,bulbs,site,reflector,tower,radar,buildings:targets.filter(t=>t.kind==='station')};
 }
+// Flight-only sessions can use the same placements without a material.
+// In the game, all queries share the active station and its match clock.
+let getStation,unregister;
+const inRange=(a,b,r)=>boxHit(a,b,r,X-110,0,Z-210,X+90,180,Z+55)!==Infinity;
 registerSolids('listening post',(a,b,r)=>{
-  if(boxHit(a,b,r,X-110,0,Z-210,X+90,180,Z+55)===Infinity)return Infinity;
-  if(!station){
+  if(!inRange(a,b,r))return Infinity;
+  if(!getStation){
     if(yAt(0,0)<1)return Infinity;
-    assemble(null);
+    const {site}=assemble(null);
+    getStation=()=>site;
   }
-  return station.hit(a,b,r);
+  return getStation()?.hit(a,b,r)??Infinity;
 });
 
 export function outpost(landscape){
@@ -1785,8 +1786,9 @@ export function outpost(landscape){
     ambient:{value:new T.Color(.38,.47,.59)},haze:{value:new T.Color(0xc6dded)},
     fog:{value:.00004},storm:{value:0},gold:{value:0},clock:{value:0}
   };
-  let scannerRotor,small,shadow,tower,site;
+  let scannerRotor,small,shadow,tower,site,clock=0;
   function build(){
+    if(site||yAt(0,0)<1)return site;
     const mat=new T.ShaderMaterial({uniforms,vertexShader:vertex,fragmentShader:fragment,side:T.DoubleSide});
     const built=assemble(mat);
     const {major,detail,moving,pivot,bulbs,reflector,radar,buildings}=built;
@@ -1800,16 +1802,30 @@ export function outpost(landscape){
     built.tower.attachment=signals(group,bulbs,uniforms);
     radar.attachment=scannerRotor;
     shadow=siteShadow(group,uniforms);
+    site.update(clock);
+    return site;
   }
+  // Register before the first view. Only a nearby query or the camera
+  // entering range pays the cost of building the station.
+  unregister?.();
+  getStation=build;
+  unregister=onStrike({
+    trace(a,b){
+      if(!inRange(a,b,0))return null;
+      return build()?.hit(a,b,0,true);
+    },
+    strike(p,r,time=0,store,report){
+      if(!(r>=0)||!Number.isFinite(p.x+p.y+p.z+r+time)||!inRange(p,p,r))return 0;
+      return build()?.strike(p,r,time,report)??0;
+    },
+    reset(){site?.reset();clock=0}
+  });
   return (time,cam,w)=>{
     const p=cam.position,d=Math.hypot(p.x-X,p.y-104,p.z-Z);
+    clock=time;
     site?.update(time);
     group.visible=d<15000;
-    if(!group.visible)return;
-    if(!scannerRotor){
-      if(yAt(0,0)<1)return;
-      build();
-    }
+    if(!group.visible||!build())return;
     const level=d<375?'close':d<1050?'near':d<3200?'base':'silhouette';
     for(const mesh of [tower,small,scannerRotor]){
       const g=mesh.geometry;
@@ -1817,7 +1833,7 @@ export function outpost(landscape){
     }
     small.visible=d<5900;
     shadow.visible=d<1810;
-    site.angle=scannerRotor.rotation.y=.17+time*1.091;
+    scannerRotor.rotation.y=site.angle;
     uniforms.clock.value=time;
     for(const k of ['sun','sunlight','ambient','haze','fog','storm','gold']){
       if(w?.[k]!=null)uniforms[k].value=w[k];

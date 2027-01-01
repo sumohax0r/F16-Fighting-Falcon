@@ -221,3 +221,16 @@ test('Hill marks the center without replacing the air target, reloads aloft and 
   assert.equal(sounds.at(-1),'alert');
   assert.ok(!messages.some(message=>message.includes('Victory')));
 });
+
+test('recovery restores old wrecks without replaying expired effects, and still shows fresh hits',()=>{
+  const {net,frame,m,red,other,advance}=setup();
+  advance();
+  net.recovery=1;
+  frame.time=7;
+  frame.worldDamage=[{kind:'vessel',id:2,time:3}];
+  const event=(id,time,jet)=>({id,time,type:'crash',from:jet.id,to:jet.id,pos:jet.pos});
+  frame.events=[event(1,3,red),event(2,6.9,other)];
+  advance();
+  assert.equal(m.wrecks[2],3);
+  assert.deepEqual(m.impacts.map(e=>e.pos.toArray()),[other.pos]);
+});

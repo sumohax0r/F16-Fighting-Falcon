@@ -996,30 +996,40 @@ export function windFarm(parent,mat){
   }
   const fallen=new Map(),base=new T.Matrix4(),hub=new T.Matrix4();
   const visibility=new Uint8Array(windSites.length),ages=new Float64Array(windSites.length);
-  let clock=0,lastDraw;
+  // Local projectiles already touched a particular blade during trace.
+  // A replicated blast instead carries its own exact match time.
+  const tracedAt=new WeakMap();
+  let clock=0,offset=0,lastDraw;
   detachWind?.();
   function reset(){
     for(let i=0;i<windSites.length;i++)turbineDown(i,false);
-    fallen.clear();
+    fallen.clear();clock=offset=0;
   }
   reset();
   detachWind=windStrike({
     reset,
     trace(a,b){
       const t=turbineHit(a,b,0,clock);
-      if(t<=1)return Object.assign(V().lerpVectors(a,b,t),{kind:'tower'});
+      if(t<=1){
+        const p=V().lerpVectors(a,b,t);
+        p.kind='tower';tracedAt.set(p,clock);
+        return p;
+      }
     },
-    strike(p,radius,time,store,report){
+    strike(p,radius,time=clock-offset,store,report){
+      if(!(radius>=0)||!Number.isFinite(p.x+p.y+p.z+radius+time))return 0;
       let count=0;
-      turbineHit(p,p,0,clock,radius,i=>{
+      const sample=tracedAt.get(p)??time+offset;
+      turbineHit(p,p,0,sample,radius,i=>{
+        if(fallen.has(i))return;
         fallen.set(i,time);turbineDown(i,true);count++;
       });
       if(count)report?.('tower',count);
       return count;
     }
   });
-  return (time,flightTime,camera)=>{
-    clock=time;
+  return (time,flightTime=time,camera)=>{
+    clock=time;offset=time-flightTime;
     for(const [i,at] of fallen)turbineDown(i,flightTime>=at);
     if(!parent.visible)return;
     let refit=lastDraw===undefined;
@@ -1269,7 +1279,8 @@ export function coast(scene,ground,uniforms,common){
     for(let i=0;i<moored.length;i++){
       const {root,sink,duration,near}=moored[i];
       const age=flightTime-(hits?.[i+boats.length]??Infinity);
-      uniforms.mooredShadow.value.setComponent(i,25*Math.min(1,Math.max(0,age/duration-.24)*1.7));
+      const fade=shore.visible?Math.min(1,Math.max(0,age/duration-.24)*1.7):1;
+      uniforms.mooredShadow.value.setComponent(i,25*fade);
       root.visible=age<duration;
       near.visible=age<0&&root.position.distanceToSquared(pos)<(1270*scale)**2;
       if(root.visible)sink(age,duration);
@@ -1288,10 +1299,11 @@ export function coast(scene,ground,uniforms,common){
       mesh.visible=age<15&&distance<14000**2;
       near.visible=age<0&&distance<(1650*scale)**2;
       if(mesh.visible)sink(age,15);
-      if(age>=0)uniforms.ferries.value[i].set(1e6,1e6,0,-1);
-      else uniforms.ferries.value[i].set(x,z,dx,dz);
+      const underway=mesh.visible&&age<0;
+      if(underway)uniforms.ferries.value[i].set(x,z,dx,dz);
+      else uniforms.ferries.value[i].set(1e6,1e6,0,0);
       uniforms.curve.value.setComponent(i,curve);
-      uniforms.ferryPower.value.setComponent(i,age>=0?0:Math.min(1.1,speed/12));
+      uniforms.ferryPower.value.setComponent(i,underway?Math.min(1.1,speed/12):0);
     }
   };
 }

@@ -38,14 +38,20 @@ test('strike optics retain ship name, detail and smoke from high altitude and re
 
 test('wake, hull reflections and prop spray respond to speed, damage, sinking and scrubbing',()=>{
   const {site,m,render,power,route,get}=range();
+  const heading=({z,w})=>z*z+w*w;
   render();
   const effect=get('Funnel exhaust'),count=effect.geometry.instanceCount;
   assert.equal(power.x,1);assert.equal(power.y,0);
+  assert.equal(heading(route[1]),0);
+  render(1,25000);
+  assert.equal(heading(route[0]),0);
+  assert.equal(power.x,0);
   site.speed=3;render(2);
   assert.equal(power.x,.5);
   assert.equal(effect.material.uniforms.speed.value,3);
   site.speed=0;render(3);
   assert.equal(power.x,0);assert.equal(route[0].x,site.pos.x);
+  assert.ok(heading(route[0])>.99,'a stationary hull still shades the water');
   assert.ok(effect.geometry.instanceCount<count);
   site.speed=6;site.disabled=true;site.hitTime=4;
   render(6.75);
@@ -58,12 +64,14 @@ test('wake, hull reflections and prop spray respond to speed, damage, sinking an
   render(16);
   assert.equal(power.x,0);
   assert.equal(route[0].x,1e6);
+  assert.equal(heading(route[0]),0);
   site.disabled=false;render(1);
   assert.equal(effect.geometry.instanceCount,count);
   assert.equal(route[0].x,site.pos.x);
   assert.equal(power.x,1);
   m.id=0;m.ships=null;render(0);
   assert.equal(route[0].x,1e6);
+  assert.equal(heading(route[0]),0);
   assert.equal(effect.visible,false);
 });
 

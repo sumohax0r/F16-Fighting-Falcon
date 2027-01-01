@@ -5,7 +5,9 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync,readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {gunzipSync} from 'node:zlib';
-import {flightAssets} from '../dist/assets.js';
+import flightAssets from '../dist/initial-sizes.js';
+import {startupSizes} from '../tools/startup-sizes.mjs';
+import {loadMeter} from '../dist/load-meter.js';
 
 const root=new URL('../dist/',import.meta.url),html=readFileSync(new URL('index.html',root),'utf8');
 const tree=new Set(readdirSync(root,{recursive:true}));
@@ -98,7 +100,9 @@ if(process.argv[2]==='--link'){
   test('flight manifest matches scenery and audio and the full elevation grid inflates',()=>{
     const files=['fjord.bin','granite.png',
       ...[...tree].filter(name=>/^sfx\/.*\.mp3$/.test(name))];
-    assert.deepEqual(Object.keys(flightAssets).sort(),files.sort());
+    assert.deepEqual(flightAssets,startupSizes(),'Refresh the initial transfer estimates with npm run build');
+    for(const required of ['main.js','game.js','three.core.min.js','style.css','falcon-logo.webp','title-portrait.webp',...files])
+      assert.ok(flightAssets[required]>0,required);
     let bytes;
     for(const file of files){
       const data=readFileSync(local(file));
@@ -116,13 +120,39 @@ if(process.argv[2]==='--link'){
   });
 }
 
-test('download speed uses asset delivery time and holds its last reading during shader compilation',async()=>{
-  const {transferMeter}=await import('../dist/assets.js');
-  const sample=transferMeter();
-  assert.equal(sample(0,80,null),0);
-  assert.equal(sample(1e6,600,100),2e6);
-  assert.equal(sample(2e6,1100,100),2e6);
-  const fast=sample(5e6,1300,100);
-  assert.ok(fast>2e6&&fast<15e6);
-  assert.equal(sample(5e6,4100,100),fast);
+const base='https://example.invalid/game/';
+const resource=(path,decodedBodySize,encodedBodySize=decodedBodySize,transferSize=encodedBodySize+300)=>
+  ({name:base+path,decodedBodySize,encodedBodySize,transferSize});
+test('the meter separates downloaded bytes from decoded game data, including cache and optional scenery',()=>{
+  const meter=loadMeter({'main.js':100,'terrain.bin':400,'unused':42},base);
+  const nav=resource('',40,10);
+  meter.record(resource('main.js?version=2',130,24));
+  meter.record(resource('scene.webp',105,105,0));
+  meter.record(resource('texture.png',230,220,300));
+  meter.record({...resource('cached.css',90,28),responseStatus:304});
+  meter.record({...resource('memory.css',15),deliveryType:'cache'});
+  meter.record(resource('multiplayer/update',999));
+  meter.record(resource('admin/api/access',999));
+  meter.record({...resource('external.js',999),name:'https://other.invalid/js'});
+  meter.stream('terrain.bin',60,300);
+  assert.deepEqual(meter.snapshot(nav),{loaded:670,total:952,downloaded:34});
+  meter.record(resource('terrain.bin',310,42));
+  assert.deepEqual(meter.snapshot(nav,true),{loaded:920,total:920,downloaded:76});
+});
+test('fetch readers and preloads reconcile in both orders, without counting unrequested files',()=>{
+  for(const preload of [true,false]){
+    const meter=loadMeter({'fjord.bin':500,'sfx/missing.mp3':80},base);
+    if(preload)meter.record(resource('fjord.bin',600));
+    meter.stream('fjord.bin',250,0);
+    if(!preload)assert.deepEqual(meter.snapshot(),{loaded:250,total:580,downloaded:null});
+    meter.stream('fjord.bin',600,0,true);
+    if(!preload)meter.record(resource('fjord.bin',600));
+    meter.stream('sfx/missing.mp3',0,0,true);
+    assert.deepEqual(meter.snapshot(),{loaded:600,total:600,downloaded:600});
+  }
+});
+test('a warm start can load every file without downloading a body',()=>{
+  const meter=loadMeter({'main.js':502},base);
+  meter.record(resource('main.js',501,144,0));
+  assert.deepEqual(meter.snapshot(resource('',39,10,0)),{loaded:540,total:540,downloaded:0});
 });

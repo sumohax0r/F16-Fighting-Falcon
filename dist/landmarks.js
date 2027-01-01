@@ -908,10 +908,10 @@ function cable(u){
   const q=min(u,length-u);
   return deck(u)+(q<gate?3+181*(q/gate)**1.54:16+168*((q-length*.5)/(gate-length*.5))**2);
 }
-function strikes(x,y,z,r){
+function strikes(x,y,z,r,time){
   const a=x-1100,b=z+7550;
   const u=bridgeStation(a,b),v=abs(c*b-s*a);
-  if(u<-r||u>length+r||v>20+r||!openBridge(u))return false;
+  if(u<-r||u>length+r||v>20+r||!openBridge(u,time))return false;
   const h=y-deck(u),q=min(u,length-u);
   if(v<12.6+r&&h>=-5.3-r&&h<=1.26+r)return true;
   if(q<=4.9+r&&abs(v-14.03)<1.47+r&&h>=-10-r&&h<=5.24+r)return true;
@@ -1283,7 +1283,7 @@ function crossing({zone,poles}){
     strike(p,radius,time,store,report){
       const u=(p.x-1100)*c+(p.z+7550)*s;
       if(store==='bombNova')return skala.wave(u,p.y,(p.z+7550)*c-(p.x-1100)*s,radius,time,report,'bridge');
-      if(!strikes(p.x,p.y,p.z,radius))return 0;
+      if(!strikes(p.x,p.y,p.z,radius,time))return 0;
       const tower=abs(min(u,length-u)-gate)<radius+6;
       return skala.strike(u,radius*(tower?2.9:1.57),time,report,'bridge');
     }
@@ -1295,8 +1295,11 @@ export function bridgeTraffic(scene,batch,mat,chassis,damage){
   const prepare=vehicleView(mesh,4.3,210);
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
   const surface=(p,time)=>openBridge((p.x-1100)*c+(p.z+7550)*s,time)?p.y:null;
+  const bounds=new T.Box3().setFromPoints(span.map(([x,z])=>new T.Vector3(x,0,z))).expandByScalar(8);
+  bounds.min.y=-Infinity;bounds.max.y=Infinity;
   const cars=Array.from({length:36},(_,i)=>({
-    body:damage.body('car',1.82,1.52,4.42,surface),
+    body:damage.body('car',1.82,1.52,4.42,
+      (time,matrix,area)=>area.intersectsBox(bounds)&&place(i,time,matrix,true),surface),
     color:new T.Color([cream,0x2e393c,0xb6513a,iron,0xa9b6c3,0x637765,slate][i%7])
   }));
   scene.add(mesh);
@@ -1304,12 +1307,24 @@ export function bridgeTraffic(scene,batch,mat,chassis,damage){
   // A vehicle lost with a bay cannot reappear on the far lip. Reconstruct
   // its crossing times from the route so seeking backwards needs no cache.
   const failed=[];
-  function reached(u,k,speed,time){
-    if(!openBridge(u,time))return false;
-    for(const bay of failed){
+  function place(i,time,matrix,impact=false){
+    const k=i%2?1:-1,inner=i%4<2;
+    const speed=inner?22:16;
+    const u=((k*speed*time/length+i/36+.067*sin(i*47))%1+1)%1*length;
+    // The bridge receives a blast first. Cars on bays lost to this very
+    // blast were still on the deck at impact. Earlier gaps block the route
+    // even if no frame has drawn the collapse yet.
+    if(impact?skala.at(u).at<time:!openBridge(u,time))return false;
+    for(const bay of impact?skala.pieces:failed){
+      if(impact&&bay.at>=time)continue;
       const distance=k*(u-bay.u)-bay.width*.5;
       if(distance>=0&&time-distance/speed>=bay.at)return false;
     }
+    const v=k*(inner?3:7.9);
+    m.position.set(1100+u*c-v*s,deck(u)+.07,-7550+u*s+v*c);
+    m.rotation.set(k*(5+68*(1-2*u/length))/length,Math.atan2(-c*k,-s*k),0,'YXZ');
+    m.scale.set(1,i%7?1:1.47,i%7?1:1.42);
+    m.updateMatrix();matrix.copy(m.matrix);
     return true;
   }
   return (camera,time)=>{
@@ -1321,18 +1336,10 @@ export function bridgeTraffic(scene,batch,mat,chassis,damage){
     mesh.count=0;
     for(let i=0;i<36;i++){
       const {body,color}=cars[i];
-      const k=i%2?1:-1,inner=i%4<2;
-      const speed=inner?22:16;
-      const u=((k*speed*time/length+i/36+.067*sin(i*47))%1+1)%1*length;
-      body.ready=time<body.hit&&reached(u,k,speed,time);
+      body.ready=time<body.hit&&place(i,time,body.matrix);
       if(!body.ready)continue;
-      const v=k*(inner?3:7.9);
-      m.position.set(1100+u*c-v*s,deck(u)+.07,-7550+u*s+v*c);
-      m.rotation.set(k*(5+68*(1-2*u/length))/length,Math.atan2(-c*k,-s*k),0,'YXZ');
-      m.scale.set(1,i%7?1:1.47,i%7?1:1.42);
-      m.updateMatrix();body.matrix.copy(m.matrix);
       if(mesh.visible){
-        mesh.setMatrixAt(mesh.count,m.matrix);
+        mesh.setMatrixAt(mesh.count,body.matrix);
         mesh.setColorAt(mesh.count++,color);
       }
     }

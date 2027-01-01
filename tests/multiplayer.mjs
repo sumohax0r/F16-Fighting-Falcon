@@ -83,7 +83,12 @@ test('private room discovery, admission, permissions and oldest-present successi
   await eventually(()=>c.room.phase==='playing'&&c.frame,'shared match');
   assert.deepEqual(await a.list(),[{...listed,phase:'playing',count:2,scenario:'sea',separation:8000}]);
   assert.equal(b.spawn().pos[2]-c.spawn().pos[2],8000);
-  await assert.rejects(a.join('Back',room.code,pin),status(409));
+  await assert.rejects(a.join('Back',room.code),status(403));
+  const joined=await a.join('Back',room.code,pin);
+  assert.equal(joined.phase,'playing');assert.equal(joined.match,b.room.match);
+  assert.equal(joined.admin,b.id);assert.equal(a.pin,null);
+  await eventually(()=>actor(b,a.id)&&actor(a,c.id),'live private admission');
+  await a.leave();
   await assert.rejects(b.configure({separation:4000}),status(409));
   await assert.rejects(c.lobby(),status(403));
   await b.leave();

@@ -35,9 +35,12 @@ export function portrait(angle=0,location=[-5400,3540,18800],dip=.028,turn=.225,
 
 // The loading art export and the running menu enter the exact same
 // scene with the same view flags, time, equipment fit and environment.
-export function drawTitleFrame(graphics,scene,plan,dt=0,dispatch=false,orbit={},preset=0){
+export function drawTitleFrame(graphics,scene,plan,dt=0,dispatch=false,orbit={},preset=0,benchmark=false){
   const mission=previewMission(scene,plan);
   const input=scene.sample(dt,graphics.camera.aspect,dispatch,orbit);
+  // This input is reused. Release the GPU timer back to Stats on the
+  // very first ordinary frame after a trial or cancellation.
+  input.benchmark=benchmark;
   const id=fronts[preset]?Number(preset):0;
   const changed=scene.preset!==id;
   if(changed){

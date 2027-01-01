@@ -195,11 +195,17 @@ export function controls(api,settings){
   const press={Space:api.action,KeyQ:api.weapon,KeyX:api.sensor,KeyJ:api.drop,KeyN:api.navigate,KeyR:api.reload,KeyT:api.switchTarget,KeyG:gear,KeyC:api.cycle,KeyH:api.hud};
   const unit=n=>clamp(n,-1,1);
   window.addEventListener('keydown',e=>{
-    if(!enabled||document.activeElement?.closest?.('.flightChat'))return;
-    if(e.code==='Space'&&e.target?.closest?.('.flightbar, #flightKit'))return;
+    const focused=document.activeElement;
+    if(!enabled||focused?.closest?.('.flightChat'))return;
     const online=$('flight')?.classList?.contains?.('online');
     const code=online&&e.code==='KeyY'?'KeyT':shortcutCode(e.code,settings);
     if(online&&e.code==='KeyT'||!keyMap.includes(code)||e.metaKey||e.altKey||e.ctrlKey&&!e.code.startsWith('Control'))return;
+    if(focused?.closest?.('.flightbar, #flightKit')){
+      // Tab gives Space to the focused tool until the pilot resumes
+      // flying. Keep Shift+Tab available for moving between tools.
+      if(code==='Space')return;
+      if(!code.startsWith('Shift'))focused.blur();
+    }
     e.preventDefault();
     if(e.repeat)return;
     if(rescue){

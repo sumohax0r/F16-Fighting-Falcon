@@ -38,12 +38,12 @@ async function setup(t){
   const m=Object.assign(sortie(0,{}),{online:true,playerId:'A',air:true});
   const tick=()=>formation.update(f,m,.05,()=>{},text=>messages.push(text));
   tick();
-  return {net,m,f,calls,messages,tick,frame,advance:ms=>now+=ms,close:()=>stream.close(),
+  return {net,m,f,calls,messages,tick,frame,publish,advance:ms=>now+=ms,close:()=>stream.close(),
     pause:(version,paused)=>publish({room:{...room,version,paused}})};
 }
 
 test('silent downstream loss clears threats and fire while poses continue, then snaps without replay',async t=>{
-  const {net,m,f,calls,messages,tick,frame,advance}=await setup(t);
+  const {net,m,f,calls,messages,tick,frame,publish,advance}=await setup(t);
   assert.ok(m.ready&&m.incoming);
   advance(1000);
   m.action=true;tick();
@@ -55,9 +55,11 @@ test('silent downstream loss clears threats and fire while poses continue, then 
   assert.ok(!m.ready&&!m.button&&!m.threat);
   assert.equal(calls.filter(x=>x==='state').length,2);
   await assert.rejects(net.fire('base:bomb',f),{status:409});
+  await publish({type:'world',match:1,offset:0,records:[{kind:'vessel',id:1,time:1}]});
   await frame(1,300);assert.equal(net.sample(),null);
   m.action=true;
   await frame(2,500);tick();
+  assert.equal(m.wrecks[1],1);
   assert.equal(m.target.x,500);
   assert.ok(m.ready);
   assert.ok(!calls.includes('fire'));

@@ -1,6 +1,6 @@
 # F-16 Fighting Falcon
 
-[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.1.10](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
+[**Play in your browser**](https://f16.martysullens.com/) · [Alpha 0.2.0](CHANGELOG.md) · [GitHub](https://github.com/sumohax0r/F16-Fighting-Falcon)
 
 F-16 Fighting Falcon is a browser-based 3D flight game built with Three.js and WebGL 2. Protect an airlift, thread a glacial gorge, strike a moving ship at night or dogfight with up to 10 players. Dynamic weather, customizable loadouts, and a detailed cockpit bring the jet to life on desktop and mobile.
 
@@ -18,7 +18,7 @@ Choose **Easy**, **Medium**, **Hard** or **Certain Death** in **Settings → Fli
 
 ### Graphics and frame rate
 
-**Settings → Graphics** defaults to **Auto** with native resolution. On a new display setup, Auto warms up the renderer and tests a short flight on Ultra. It measures GPU time and frame delivery, stepping down one preset at a time to find the highest that sustains 50 FPS (20 ms per frame). A few slower frames won't drop a preset. Browsers without GPU timing support use measured frame intervals. Slower devices can fall back to a 30 FPS budget.
+**Settings → Graphics** defaults to **Auto** with native resolution. On a new display setup, the main menu opens before the benchmark starts. Auto measures the animated menu in the background, starting at Ultra and stepping down to the highest preset that sustains 50 FPS (20 ms per frame). You can open settings or start flying at any time. If interrupted, Auto can try again when you return to the menu. Browsers without GPU timing support use measured frame intervals. Slower devices can fall back to a 30 FPS budget.
 
 This browser remembers successful results for up to seven days, separately for different displays, resolutions and combinations of effects. Auto checks for sustained slowdowns and recovery in flight. Only the benchmark and sustained flight performance train the saved recommendation. Use **Flight frame rate** to set a separate FPS cap.
 
@@ -32,7 +32,7 @@ This browser remembers successful results for up to seven days, separately for d
 
 Open **Settings → Graphics → Advanced graphics** to adjust materials, lighting, world interaction and cinematography. Each **Auto** button shows the current profile’s choice. Explicit settings stay fixed even when Auto adapts. Motion blur also offers Subtle and Cinematic. Automatic blur and focus respect the device’s reduced-motion preference.
 
-Select **Run benchmark** from the main menu’s advanced settings to test your changes with the Auto profile. **Reset effects to Auto** clears individual overrides and leaves the selected profile and resolution alone. Scenery reflections on water use temporal anti-aliasing, including when you force them on below High.
+Select **Run benchmark** from the main menu’s advanced settings to test your changes with a short flight using the Auto profile. **Reset effects to Auto** clears individual overrides and leaves the selected profile and resolution alone. Scenery reflections on water use temporal anti-aliasing, including when you force them on below High.
 
 Wheel marks on grass show compressed soil and raised edges for the current flight, with the oldest tracks replaced after long taxi runs. They leave the landing physics unchanged. Runway marks fade over two minutes. Rain rinses accumulated grime, and ground crews clean the aircraft when you refuel.
 
@@ -76,6 +76,8 @@ Use the arrow keys for pitch and bank, **A/D** for rudder and **Q** to select a 
 
 Hold **E** for 1.25 seconds in flight to eject. At altitude, steer in freefall with **←** and **→**, dive with **↑** and slow down with **↓** or **Shift**. The parachute opens automatically near the ground. Steer and brake for landing, or hold **X** for 1.25 seconds to skip recovery. In multiplayer, a safe landing gets you back in the air fastest.
 
+You can join an ongoing multiplayer match with an open seat. Craters, collapsed buildings, broken windows, wrecks and other damage stay on the map through respawns and reconnects. A new match restores the landscape.
+
 **Escape** pauses a solo flight. In multiplayer it opens your menu while your aircraft keeps flying. Only the current server owner can pause or resume everyone. **Reconfigure match** returns everyone to the lobby after confirmation and resets the scores.
 
 When you respawn in the air in Dogfight or King of the Hill, you have four seconds of protection. Choose **Engage** to give it up early. Protected aircraft cannot score or contest the hill.
@@ -94,7 +96,9 @@ Open [localhost on port 8787](http://127.0.0.1:8787/) in a WebGL 2 browser. The 
 
 The browser loads ES modules directly from `dist/`. The folder contains the editable game source and its assets. No bundler or dependency installation is needed. Run `npm test` with Node.js 24 or newer to check the flight model, missions, multiplayer, feedback, and web assets.
 
-Run `npm run build` before deployment. It automatically refreshes the three loading images from the live scene when the [title artwork](ARTWORK.md#updating-the-opening-frame) is stale. Recapturing the scene requires local Chrome or Chromium with WebGL 2.
+Run `npm run build` before deployment. The build updates the startup size estimates from the current files. The loading screen replaces estimates with browser measurements, including the selected title image and streamed scenery. Loaded MB counts content after HTTP decompression, including cached files. Downloaded MB counts response bodies sent over the network. Both exclude external services and multiplayer API traffic.
+
+The build also refreshes the three loading images from the live scene when the [title artwork](ARTWORK.md#updating-the-opening-frame) is stale. Recapturing the scene requires local Chrome or Chromium with WebGL 2.
 
 - The [original playtest](docs/PLAYTEST.md) covers the retired Northstar campaign. The [current campaign brief](docs/THE-NINTH-CHANNEL.md) includes flight times and consequences.
 - [Server guide](server/README.md) covers the multiplayer process, backups, accounts, and the admin portal.

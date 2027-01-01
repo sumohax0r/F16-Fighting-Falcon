@@ -56,7 +56,7 @@ export function inviteUrl(url,code,pin){
   u.hash=new URLSearchParams(pin?{join:code,pin}:{join:code});
   return u.href;
 }
-export function createLobby({settings:profile={},updates,modal,hide,launch,returnToMenu,matchState=()=>{},notify=()=>{},activity=()=>{}}){
+export function createLobby({settings:profile={},updates,modal,hide,launch,returnToMenu,matchState=()=>{},frozenDamage=()=>{},notify=()=>{},activity=()=>{}}){
   function rules(mode,all=false){
     const pad=standardPad(),touch=profile.touch&&!pad;
     const weapon=pad?'D-pad ←':touch?'Weapon':escapeHtml(profile.bindings?.Q??'Q');
@@ -77,6 +77,8 @@ export function createLobby({settings:profile={},updates,modal,hide,launch,retur
   const events=roomEvents(track);
   let outcome=null;
   function frame(snapshot){
+    if(page==='joining'&&snapshot.actors.some(a=>a.id===net.id))showFlight(net.room);
+    else if(playing&&net.room.paused&&(snapshot.worldDamage||snapshot.cityDamage))frozenDamage();
     events.frame(snapshot);
     const result=snapshot.battle||snapshot.contest;
     if(result?.winner){
@@ -86,6 +88,11 @@ export function createLobby({settings:profile={},updates,modal,hide,launch,retur
   }
   const net=createMultiplayer({updates,onRoom:roomChanged,onFrame:frame,onExit:events.exit,
     onError:disconnected,onChat:(messages,m)=>chat?.update(messages,m)});
+  function mountChat(parent,inFlight,typing){
+    if(!parent?.append)return;
+    chat??=roomChat(net);
+    chat.mount(parent,inFlight,typing);
+  }
   function stopChat(){chat?.destroy();chat=null}
   const identify=()=>input('Pilot name','callSign',name,20);
   const settings=(room={},disabled=false)=>'<div class="mpConfig">'+
@@ -154,11 +161,12 @@ export function createLobby({settings:profile={},updates,modal,hide,launch,retur
     finally{if(busy===root)busy=null;root.removeAttribute('aria-busy')}
   }
   function row(r){
-    const live=r.phase==='playing',full=r.count>=10;
-    return '<button class="mpList" data-room="'+escapeHtml(r.code)+'" '+(live||full?'disabled':'')+'>'+
-      '<span><strong>'+escapeHtml(r.title)+'</strong><small>'+(r.private?'Private · PIN required':'Public')+'</small></span>'+
+    const status=r.phase==='playing'&&!r.won?(r.paused?' · Paused':' · In flight'):'';
+    const closed=r.won?'Finished':r.count>=10?'Full':'';
+    return '<button class="mpList" data-room="'+escapeHtml(r.code)+'" '+(closed?'disabled':'')+'>'+
+      '<span><strong>'+escapeHtml(r.title)+'</strong><small>'+(r.private?'Private · PIN required':'Public')+status+'</small></span>'+
       '<span>'+modeLabel(r)+'<small>'+scenarios[r.scenario]+' · '+r.separation/1000+' km</small></span>'+
-      '<span>'+r.count+' / 10</span><b>'+(live?(r.paused?'Paused':'In flight'):full?'Full':vacant(r)?'Take over':'Join →')+'</b></button>';
+      '<span>'+r.count+' / 10</span><b>'+(closed||(vacant(r)?'Take over':'Join →'))+'</b></button>';
   }
   let rooms=[];
   function refreshState(){
@@ -218,14 +226,16 @@ export function createLobby({settings:profile={},updates,modal,hide,launch,retur
   }
   function join(r,pin=''){
     selected=r;
-    const takeover=vacant(r);
-    screen('join',takeover?'Take over server':'Join server','<form><h3>'+escapeHtml(r.title)+'</h3><p>'+
+    const takeover=vacant(r),live=r.phase==='playing';
+    const action=takeover?'Take over':live?'Join flight':'Join server';
+    screen('join',takeover?'Take over server':action,'<form><h3>'+escapeHtml(r.title)+'</h3><p>'+
       (r.mode?modeLabel(r)+' · '+scenarios[r.scenario]+' · '+r.separation/1000+' km':'Invite · '+escapeHtml(r.code))+
-      '</p>'+(r.mode==='coop'&&r.aiCount!=null&&r.aiRespawn!=null?'<p>'+aiRule(r)+'</p>':'')+
+      '</p>'+(live?'<p>'+(r.paused?'This match is paused. You can fly when the owner resumes.':'You’ll join the flight in progress.')+'</p>':'')+
+      (r.mode==='coop'&&r.aiCount!=null&&r.aiRespawn!=null?'<p>'+aiRule(r)+'</p>':'')+
       rules(r.mode)+
       (takeover?'<p>The first pilot to join this empty server becomes its admin.</p>':'')+
       identify()+(r.private?input('Four-digit code','roomPin',pin,4,'type="password" inputmode="numeric" pattern="[0-9]{4}"'):'')+
-      moderation+'<button class="mpPrimary">'+(takeover?'Take over':'Join server')+'</button></form>');
+      moderation+'<button class="mpPrimary">'+action+'</button></form>');
   }
   function create(){
     screen('create','Create server','<form>'+identify()+input('Server name','roomName',draft.title||'',32)+settings(draft)+aiOptions(draft)+rules(draft.mode,true)+
@@ -341,19 +351,25 @@ export function createLobby({settings:profile={},updates,modal,hide,launch,retur
       }else{queueError(error);schedulePoll()}
     }
   }
+  function showFlight(room){
+    if(!playing||playingMatch!==room.match){
+      outcome=null;playing=true;playingMatch=room.match;page='flight';serial++;
+      mountChat($('flight'),true);
+      launch(net);
+    }else chat?.update();
+    // Pause, resume and admin handoff are updates to the current match.
+    matchState(room);
+  }
   function roomChanged(room,admission){
     events.room(room,net.id,admission,!!invite);
     activity();
     draft={};
     clearTimer();
     if(room.phase==='playing'){
-      if(!playing||playingMatch!==room.match){
-        outcome=null;playing=true;playingMatch=room.match;page='flight';serial++;
-        chat?.mount($('flight'),true);
-        launch(net);
-      }else chat?.update();
-      // Pause, resume and admin handoff are updates to the current match.
-      matchState(room);
+      // A late admission supplies a seat and spawn. The stream supplies
+      // the current clock, pilots and damage, even when the match is paused.
+      if(admission==='join')screen('joining','Joining flight','<h3>'+escapeHtml(room.title)+'</h3><p role="status">Loading the current match…</p>');
+      if(page!=='joining')showFlight(room);
       return;
     }
     if(playing){playing=false;returnToMenu();updates?.check()}
@@ -379,10 +395,7 @@ export function createLobby({settings:profile={},updates,modal,hide,launch,retur
       '<div class="mpFooter">'+button('leave','Leave server')+'<p>'+
       (admin?(teams?'Drag pilots or use Move. Each team needs a pilot.':'Share an invite or start a solo sortie.'):'Waiting for the admin to launch.')+'</p>'+
       (admin?'<button type="button" class="mpPrimary" data-mp="start" '+(ready?'':'disabled')+'>Start flight</button>':'')+'</div><div id="chatMount"></div>');
-    if($('chatMount')?.append){
-      chat??=roomChat(net);
-      chat.mount($('chatMount'),false,typing);
-    }
+    mountChat($('chatMount'),false,typing);
     if(admin&&selectedOption){
       const controls=[...$('roomPanel').querySelectorAll('select')];
       controls.find(el=>el.dataset.option===selectedOption)?.focus();
@@ -405,7 +418,7 @@ export function createLobby({settings:profile={},updates,modal,hide,launch,retur
     $('roomPanel').ondragend=()=>{drag=null;for(const el of document.querySelectorAll('.mpSquad'))el.classList.remove('over')};
   }
   async function onClick(e){
-    const btn=e.target.closest('button');if(!btn)return;
+    const btn=e.target.closest('button');if(!btn||btn.disabled)return;
     if(btn.dataset.mp==='cancel'){close();return}
     if(busy)return;
     if(btn.dataset.room){
@@ -443,7 +456,7 @@ export function createLobby({settings:profile={},updates,modal,hide,launch,retur
   globalThis.addEventListener?.('pageshow',event=>{
     if(!event.persisted)return;
     if(page==='queue'&&!net.queue){close();message('You left the queue. Create the server again to rejoin.')}
-    if((page==='room'||playing)&&!net.room)disconnected(new Error('Disconnected from the room. Join again.'));
+    if((page==='room'||page==='joining'||playing)&&!net.room)disconnected(new Error('Disconnected from the room. Join again.'));
   });
   function leave(){clearTimer();stopChat();playing=false;outcome=null;page='';serial++;net.leave()}
   return {open(hash){

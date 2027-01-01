@@ -1,4 +1,4 @@
-// Prepare the next patch in the source checkout. Deployment and rollback
+// Prepare the next release in the source checkout. Deployment and rollback
 // only switch staged releases, so a retry cannot spend another patch number.
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -17,11 +17,17 @@ function single(text,pattern,label){
   return matches[0][1];
 }
 
-function nextPatch(version){
-  if(!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version))
-    throw Error('Invalid live patch version.');
-  const [major,minor,patch]=version.split('.');
-  return [major,minor,BigInt(patch)+1n].join('.');
+function targetVersion(live,requested){
+  const match=/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(live);
+  if(!match)throw Error('Invalid live patch version.');
+  const [,major,minor,patch]=match;
+  const series=major+'.'+minor+'.';
+  if(requested===undefined)return series+(BigInt(patch)+1n);
+  if(requested===[major,BigInt(minor)+1n,0].join('.'))return requested;
+  const suffix=requested.slice(series.length);
+  if(requested.startsWith(series)&&/^(0|[1-9]\d*)$/.test(suffix)&&BigInt(suffix)>BigInt(patch))
+    return requested;
+  throw Error('The target must be a higher patch in the live series or the first release of the next minor series.');
 }
 
 async function liveVersion(homepage,request){
@@ -72,15 +78,8 @@ export async function prepareRelease(args,{root=source,request=fetch}={}){
   const read=file=>readFileSync(join(root,file),'utf8');
   const manifest=read('package.json'),pkg=JSON.parse(manifest);
   const {build,version:live}=await liveVersion(pkg.homepage,request);
-  const next=nextPatch(live),local=pkg.version;
-  // An explicitly numbered Alpha may skip an unpublished patch. Keep
-  // automatic increments and the same live-build/retry guards otherwise.
-  const target=requested??next;
-  const series=live.slice(0,live.lastIndexOf('.')+1);
-  if(!target.startsWith(series)||!/^(0|[1-9]\d*)$/.test(target.slice(series.length))||
-      BigInt(target.slice(series.length))<BigInt(next.slice(series.length)))
-    throw Error('The target must be a higher patch in the live release series.');
-  if(local!==live&&local!==target)throw Error('Checkout version must match '+live+' or its pending patch '+target+'.');
+  const target=targetVersion(live,requested),local=pkg.version;
+  if(local!==live&&local!==target)throw Error('Checkout version must match '+live+' or its pending release '+target+'.');
   const html=read('dist/index.html'),readme=read('README.md'),log=read('CHANGELOG.md');
   const label=/\[Alpha ([\d.]+)\]\(CHANGELOG\.md\)/g;
   const field=/"version"\s*:\s*"([\d.]+)"/g;

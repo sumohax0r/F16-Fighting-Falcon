@@ -127,6 +127,10 @@ Send `POST /admin/api/feedback` with the session's `X-Falcon-CSRF` header, the n
 
 Up to ten pilots can join a lobby. Private rooms remain listed. Joining requires the four-digit PIN or the invite link. Only the host receives the PIN in room snapshots. The host chooses **Low altitude** (default), **High altitude** or **Open sea**, with 2, 4, 8, 12, 16 or 24 km of starting separation. The default is 8 km. Both modes start airborne and return to the lobby eight seconds after victory.
 
+Active and paused matches accept late pilots until the room fills or the match ends. Private rooms still require the PIN. New pilots join the existing round with its current teams, scores, base health and damage. The initial AI count stays fixed.
+
+The server keeps an ordered damage history in memory for each match. Clients that send `X-Falcon-World: 1` receive the history in pages of up to 64 records before their first flight frame, then receive only new damage. Reconnecting restores the full history. The game applies each record once per map, using the match clock to locate moving objects. Temporary sounds and flashes expire separately. Respawning preserves the map. Starting a new match clears it.
+
 ### Co-op vs AI
 
 Fly solo or together on Blue. **Auto** creates one interceptor per human at launch. The host can instead choose 1–25 interceptors. Set **AI respawn** to **Off** to win by eliminating the entire opposing flight. For continuous play, select 3, 5 (default), 10, 15, 30, 60 or 120 seconds.

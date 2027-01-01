@@ -36,11 +36,11 @@ npm run build
 npm test
 ```
 
-The preparation command reads the HTTPS homepage configured in `package.json` and checks its build ID against `/multiplayer/update`. For a fork, set the homepage to your own live deployment first. The service must be ready and the checkout must match the live version or its next patch. The dry run previews the number and notes without writing files.
+The preparation command reads the HTTPS homepage configured in `package.json` and checks its build ID against `/multiplayer/update`. For a fork, set the homepage to your own live deployment first. The service must be ready and the checkout must match the live version or the pending target. The dry run previews the number and notes without writing files.
 
-Preparation increments the live patch number and updates `package.json`, the homepage badge and release notes dropdown, the README and `CHANGELOG.md` together. Retrying against the same live build reuses the pending version and skips duplicate notes. Keep the changelog and version changes with the release source. Ordinary builds, staging, activation and rollback leave the version alone.
+By default, preparation increments the live patch number. It updates `package.json`, the homepage badge and release notes dropdown, the README and `CHANGELOG.md` together. Retrying against the same live build reuses the pending version and skips duplicate notes. Keep the changelog and version changes with the release source. Ordinary builds, staging, activation and rollback leave the version alone.
 
-To skip an unpublished patch, add `--target=X.Y.Z` to the preparation command and reuse that target on retries. Only a higher patch in the current series is accepted. The release notes dropdown is generated from the recorded Alpha versions in `CHANGELOG.md`.
+To skip an unpublished patch or start the next minor series, add `--target=X.Y.Z` to both preparation commands and reuse that target on retries. The target must be a higher patch in the live series or patch zero of the next minor series. For example, from `0.1.10`, use `--target=0.2.0` to start the next series. The release notes dropdown is generated from the recorded Alpha versions in `CHANGELOG.md`.
 
 After activation, check that the public homepage shows the prepared version and its stamped build ID matches the ready service. Share the version and brief notes with players.
 

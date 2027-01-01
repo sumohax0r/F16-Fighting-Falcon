@@ -4,10 +4,10 @@ import {missionCard,prefersReducedMotion} from '../dist/mission-card.js';
 
 function playback(t,reduced=false){
   const classes=new Set(),win=new EventTarget();
-  let attached=false,skips=0,focused=false;
-  const name={},button={style:{},focus(){focused=true}};
+  let attached=false,skips=0;
+  const name={},button={style:{},focus(){doc.activeElement=this}};
   const title={style:{},querySelector:()=>name},black={style:{}};
-  const card={focus(){},setAttribute(){},remove(){attached=false},querySelector(selector){
+  const card={focus(){doc.activeElement=this},setAttribute(){},remove(){attached=false},querySelector(selector){
     return {'.missionBlack':black,'.missionStamp':title,'button':button}[selector];
   }};
   const doc={createElement:()=>card,body:{classList:{add:k=>classes.add(k),remove:k=>classes.delete(k)},append(){attached=true}}};
@@ -24,7 +24,7 @@ function playback(t,reduced=false){
     win.dispatchEvent(event);
     return event.defaultPrevented;
   }
-  return {reel,key,button,name,title,black,skips:()=>skips,focused:()=>focused,
+  return {reel,key,button,name,title,black,skips:()=>skips,focused:()=>doc.activeElement,
     mounted:()=>attached&&classes.has('inMissionCut')};
 }
 
@@ -49,11 +49,18 @@ test('the camera clears to black, then shows the mission name before the report'
   assert.equal(mounted(),false);
 });
 
+test('the highlight opens with focus on Skip and keeps it there in either tab direction',t=>{
+  const {key,button,focused}=playback(t);
+  assert.equal(focused(),button);
+  for(const shiftKey of [false,true]){
+    assert.ok(key('Tab',{shiftKey}));
+    assert.equal(focused(),button);
+  }
+});
+
 test('the trigger held across the cut cannot skip it, a deliberate skip fires only once',t=>{
-  const {reel,key,button,focused,skips}=playback(t);
+  const {reel,key,button,skips}=playback(t);
   assert.ok(key('Space',{repeat:true}));
-  assert.ok(key('Tab'));
-  assert.ok(focused());
   assert.equal(skips(),0);
   assert.ok(key('Enter'));
   key('Escape');button.onclick();

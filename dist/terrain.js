@@ -1809,6 +1809,7 @@ uniform vec2 patrolPower;
 uniform vec3 curve;
 uniform vec3 ferryPower;
 uniform vec3 mooredShadow;
+uniform bool carrierVisible;
 uniform sampler2D breakers;
 varying vec3 world;
 varying vec3 skyLight;
@@ -2141,8 +2142,9 @@ void main(){
   // Project the flight deck onto the water. The hull casts a separate
   // short reflection and a broken line of wash, with no underway wake.
   vec2 carrierXZ=p.xz-vec2(${carrier.x.toFixed(1)},${carrier.z.toFixed(1)});
-  float structure=max(max(enclosure,bridgeWater),1.-smoothstep(255.,555.,max(abs(carrierXZ.x),abs(carrierXZ.y))));
-  if(abs(carrierXZ.x)<276.&&abs(carrierXZ.y)<${(carrier.halfLength+222).toFixed(1)}){
+  float structure=max(enclosure,bridgeWater);
+  if(carrierVisible)structure=max(structure,1.-smoothstep(255.,555.,max(abs(carrierXZ.x),abs(carrierXZ.y))));
+  if(carrierVisible&&abs(carrierXZ.x)<276.&&abs(carrierXZ.y)<${(carrier.halfLength+222).toFixed(1)}){
     float side=carrierSide(carrierXZ);
     float contact=1.-smoothstep(0.,19.,side);
     vec2 deck=carrierXZ+sun.xz*(${carrier.y.toFixed(1)}/max(.1,sun.y));
@@ -2284,6 +2286,9 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
   const survey=createSceneryStream();
   const regional=createRegionalMaterial();
   const uniforms={...craterUniforms,...survey.uniforms,...regional.uniforms};
+  // A zero heading disables both hull and wake. Vector4 defaults to w=1,
+  // which would paint a ship at the origin before any patrol is assigned.
+  const emptyPath=()=>new T.Vector4(0,0,0,0);
   for(const [name,value] of Object.entries({
     sun:new T.Vector3(-.83,.52,-.4).normalize(),haze:new T.Color(0xc6dded),
     sunlight:new T.Color(1.14,1.03,.9),ambient:new T.Color(.38,.47,.59),
@@ -2292,9 +2297,9 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
     terrainNormals:true,terrainMicro:false,terrainRoughness:false,terrainWear:true,
     terrainShadows:true,terrainOcclusion:true,terrainIndirect:true,
     terrainReflections:true,terrainTrace:true,terrainWaterReflections:false,
-    ferries:[new T.Vector4(),new T.Vector4(),new T.Vector4()],curve:new T.Vector3(),
-    ferryPower:new T.Vector3(),mooredShadow:new T.Vector3(),
-    patrol:[new T.Vector4(),new T.Vector4()],patrolPower:new T.Vector2(),
+    ferries:[emptyPath(),emptyPath(),emptyPath()],curve:new T.Vector3(),
+    ferryPower:new T.Vector3(),mooredShadow:new T.Vector3(),carrierVisible:false,
+    patrol:[emptyPath(),emptyPath()],patrolPower:new T.Vector2(),
     bridgeDeck:new T.Vector4(),bridgeSpan:new T.Vector4(),spanShadow,
     biomes:makeMap(biomePixels(),biomeSize,false,false),districtSurvey:districtSurvey(),forestSurvey:forestSurveyMap(),
     graniteMap:stone,earth:earthDetail(),wave:seaDetail(),woods:foliage(),street:streetMap()
@@ -2331,7 +2336,7 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
   const forest=createForest(scene,uniforms,common+shadows+localSurface,baseGround);
   const tracks=wheelRuts(scene,uniforms,common,shadows);
   let filtering=0;
-  let updateCoast;
+  let updateCoast,deckShip;
   const ready=Promise.all([reliefReady,textureReady]).then(([map])=>{
     updateCoast=coast(scene,ground,uniforms,common);
     levee(scene,ground,uniforms,common);
@@ -2342,6 +2347,7 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
   });
   return {
     ready,elevation:uniforms.relief,streets:uniforms.street.value.image,
+    useCarrier(ship){deckShip=ship},
     useWaterProbe(probe){Object.assign(uniforms,probe)},
     sceneryStats:survey.stats,
     async settleScenery(options){
@@ -2372,7 +2378,7 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
         }
       }
       const elapsed=time-(weather.startTime||0);
-      seekCraters(elapsed);
+      seekCraters(elapsed,camera.position);
       tracks(camera,elapsed,weather,flight,effects?.ruts??false,sortie,effects?.tracks??tier>=2);
       uniforms.variable.value=weather.variable||0;
       uniforms.night.value=weather.night||0;
@@ -2380,6 +2386,7 @@ export function createTerrain(scene,noiseTex,maxAnisotropy=4){
         if(weather[k]!=null)uniforms[k].value=weather[k];
       }
       uniforms.quality.value=quality;
+      uniforms.carrierVisible.value=!!deckShip?.visible;
       updateCoast?.(camera,time,weather);
       if(!uniforms.bridgeSpan.value.z&&scene.userData.crossingLayouts){
         const s=scene.userData.crossingLayouts.find(s=>s?.kind==='bridge');

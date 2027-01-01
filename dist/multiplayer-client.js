@@ -8,7 +8,7 @@ export const respawnTimes=[0,3,5,10,15,30,60,120];
 
 // Decode the opt-in compact-1 layout from server/frames.mjs. All numbers
 // and vectors use the original JSON precision and no previous frame.
-export function unpackFrame([match,time,blue,red,rows,rounds,log,won,battle,contest,cityDamage]){
+export function unpackFrame([match,time,blue,red,rows,rounds,log,won,battle,contest,cityDamage,worldDamage]){
   const idAt=ref=>typeof ref==='number'?rows[ref][0]:ref;
   const actors=rows.map(([id,name,flags,pos,rot,speed,burner,gear,life,respawn,target,lock,cooldown,kills,deaths,ammo,service,refills,rescue,servicePhase,tracks])=>({
     id,name,team:flags&1?'red':'blue',npc:!!(flags&2),pos,rot,speed,burner,gear,
@@ -30,6 +30,7 @@ export function unpackFrame([match,time,blue,red,rows,rounds,log,won,battle,cont
   if(battle)frame.battle=battle;
   if(contest)frame.contest=contest;
   if(cityDamage)frame.cityDamage=cityDamage;
+  if(worldDamage)frame.worldDamage=worldDamage;
   return frame;
 }
 
@@ -98,7 +99,10 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
       if(updates?.blocked)throw new Error(updates.stale?'Reload the game to play.':'New matches are paused for an update.');
       headers['X-Falcon-Build']=updates?.build||playerBuild;
     }
-    if(stream)headers['X-Falcon-Frames']='compact-1';
+    if(stream){
+      headers['X-Falcon-Frames']='compact-1';
+      headers['X-Falcon-World']='1';
+    }
     if(s)headers.Authorization='Bearer '+s.token;
     if(body)headers['Content-Type']='application/json';
     // Allow the service's HttpOnly identity cookie. Never follow redirects
@@ -148,10 +152,23 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
       return;
     }
     if(message.type==='chat'||message.type==='history')return receiveChat(message);
+    if(message.type==='world'){
+      if(message.match!==net.room?.match||net.room.phase!=='playing')return;
+      // The stream always begins with the complete prefix, even when an
+      // earlier connection ended between the damage and the pose line.
+      if(message.offset===0)s.damage=[];
+      if(!Array.isArray(message.records)||message.offset!==s.damage?.length)
+        throw new Error('Incomplete world snapshot');
+      if(s.damage===net.frame?.worldDamage)s.damage=s.damage.slice();
+      s.damage.push(...message.records);
+      return;
+    }
     const {room,pin}=message;
     const frame=message.compact?unpackFrame(message.compact):message.frame;
     if(room&&(!net.room||room.version>net.room.version)){
       if(room.phase!==net.room?.phase||room.match!==net.room.match){
+        s.damage=null;net.joinedAfter=0;
+        s.late=admission==='join'&&room.phase==='playing';
         s.previous=net.frame=null;s.sent=-Infinity;s.resuming=false;s.received=performance.now();
       }else if(!!room.paused!==!!net.room.paused){
         // Server time stops, but performance.now keeps advancing. Drop the
@@ -166,10 +183,19 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
       onRoom(room,admission);
     }
     // A final pose or an owner leaving can change the frozen snapshot
-    // within the same simulation tick. Never rewind an older frame.
+    // within the same simulation tick. A live stream must advance time
+    // to restore weapons after an outage. Keep any pending damage pages
+    // for that fresh pose, even if the first pose is a duplicate.
     if(frame&&frame.match===net.room?.match&&net.room.phase==='playing'&&
        (!net.frame||frame.time>net.frame.time||
         frame.time===net.frame.time&&!net.frame.won&&(frame.won||net.room.paused))){
+      if(s.damage)frame.worldDamage=s.damage;
+      if(s.late){
+        // Restore physical changes but don't play any earlier pilot's
+        // explosions, warning tones or launch messages at entry.
+        net.joinedAfter=frame.events.at(-1)?.id??0;
+        s.late=false;
+      }
       const snap=net.reconnecting;
       if(snap)net.recovery++;
       s.previous=net.room.paused||snap?null:net.frame;
@@ -183,13 +209,16 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
     while(session===s){
       s.abort=new AbortController();
       const opened=performance.now();
-      let lastData=opened;
+      let lastData=opened,catchingUp=false;
       // A half-open fetch may never finish. Pauses and lobbies have only
       // five-second heartbeats, so watch bytes instead of simulation time.
       const watchdog=setInterval(()=>{
         const now=performance.now();
         const playing=net.room?.phase==='playing'&&!net.room.paused&&!net.frame?.won;
-        if(now-lastData>12000||playing&&now-Math.max(s.received,opened)>2000)s.abort.abort();
+        // Multiple damage pages can take longer than the pose timeout on
+        // a slow link. Continue the byte watchdog without marking stale
+        // positions as fresh while the initial snapshot is in transit.
+        if(now-lastData>12000||playing&&!catchingUp&&now-Math.max(s.received,opened)>2000)s.abort.abort();
       },500);
       try{
         const response=await request('stream',null,s,true);
@@ -203,7 +232,13 @@ export function createMultiplayer({updates,onRoom=()=>{},onFrame=()=>{},onChat=(
           let i;
           while((i=pending.indexOf('\n'))>=0){
             const line=pending.slice(0,i);pending=pending.slice(i+1);
-            if(line){accept(s,JSON.parse(line));delay=300}
+            if(line){
+              const message=JSON.parse(line);
+              accept(s,message);
+              if(message.type==='world'&&message.match===net.room?.match)catchingUp=true;
+              if(message.frame||message.compact||message.room?.phase==='lobby')catchingUp=false;
+              delay=300;
+            }
           }
         }
       }catch(error){

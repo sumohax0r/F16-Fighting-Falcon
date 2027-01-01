@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {benchmark,sustainedTime} from '../dist/benchmark.js';
+import {benchmark,graphicsBenchmark,sustainedTime} from '../dist/benchmark.js';
+import {mobileQuality} from '../dist/mobile-quality.js';
+import {setTier} from '../dist/fidelity.js';
+import {titleShot,drawTitleFrame} from '../dist/portrait.js';
+import {configure} from '../dist/payload.js';
 
 // Simulate independently paced refresh, GPU query results, and fences.
 // A query can be created on one frame and become readable on a later one.
@@ -32,6 +36,9 @@ function rig({gpu=[12,15,17,18,19],idle=1000/60,cadence=()=>idle,
     gl.deleteSync=f=>assert.ok(syncs.delete(f));
   }
   return {
+    gl,advance(ms){frame++;return time+=ms},
+    set tier(t){level=t},get querying(){return !!active},
+    get waiting(){return queries.size+syncs.size},
     selected,clean(){assert.equal(active,null);assert.equal(queries.size+syncs.size,0)},
     async run(){
       return benchmark({gl,select:t=>{selected.push(t);level=t},
@@ -41,6 +48,127 @@ function rig({gpu=[12,15,17,18,19],idle=1000/60,cadence=()=>idle,
     },get time(){return time}
   };
 }
+
+// Drive real title poses from one clock. Only the renderer and storage
+// are stubbed. Each menu tick must submit precisely its own frame.
+function menu({saved,settings={autoQuality:true},...options}={}){
+  const clock=rig(options),frames=[],writes=[];
+  const sizing=mobileQuality(settings,{mobile:false},{
+    load:()=>saved,save:(key,tier,floor)=>writes.push({key,tier,floor})
+  });
+  sizing.layout(1280,720,1);
+  const scene=titleShot(),plan=configure();
+  const graphics={
+    camera:{aspect:16/9},unscaled:true,
+    resize(){clock.tier=sizing.tier;this.unscaled=true},
+    draw(f,m,input,dt,view){
+      assert.ok(input.menu&&f.title&&view===3);
+      assert.ok(input.benchmark||!clock.querying,'Stats must never nest a GPU timer');
+      frames.push({time:f.time,stamp:clock.time,testing:input.benchmark,tier:sizing.tier});
+    }
+  };
+  const controller=graphicsBenchmark(clock.gl,sizing,graphics);
+  function tick(ms=16,live=true){
+    const before=frames.length,stamp=clock.advance(ms);
+    controller.menuFrame(live?stamp:null,testing=>{
+      drawTitleFrame(graphics,scene,plan,Math.min(.08,ms*.001),false,{},0,testing);
+    });
+    assert.equal(frames.length,before+1);
+    if(before)assert.ok(frames.at(-1).time>frames.at(-2).time);
+  }
+  return {controller,tick,frames,sizing,settings,clock,writes,graphics};
+}
+
+test('Auto lets the interactive title paint, then measures its own frames and restores Stats',()=>{
+  const {tick,frames,sizing,clock,writes,graphics}=menu({gpu:[9,11,17,23,30]});
+  tick(1200,false);
+  for(let i=0;i<32;i++)tick();
+  assert.ok(frames.every(f=>!f.testing));
+  graphics.unscaled=false;
+  tick();
+  assert.ok(frames.at(-1).testing&&graphics.unscaled);
+  for(let i=0;i<120;i++)tick();
+  assert.deepEqual([...new Set(frames.filter(f=>f.testing).map(f=>f.tier))],[4,3,2]);
+  assert.equal(sizing.measurement.method,'gpu');
+  assert.equal(sizing.tier,2);
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].tier,2);
+  assert.ok(frames.slice(-30).every(f=>!f.testing));
+  clock.clean();
+});
+
+test('leaving during an Auto trial restores the prior tier, releases timers and allows a fresh trial',()=>{
+  const {controller,tick,sizing,frames,writes,clock}=menu({lag:3});
+  sizing.trial(1);
+  for(let i=0;i<38;i++)tick();
+  assert.equal(sizing.tier,4);
+  assert.ok(clock.waiting);
+  controller.cancel();
+  assert.equal(sizing.tier,1);
+  assert.equal(sizing.measurement,null);
+  assert.equal(writes.length,0);
+  clock.clean();
+  tick(2000,false);
+  tick();
+  assert.equal(frames.at(-1).testing,false);
+  for(let i=0;i<60;i++)tick();
+  assert.equal(writes.length,1);
+  assert.equal(sizing.tier,4);
+  clock.clean();
+});
+
+test('a failed GPU fence cannot submit a second title draw and pending fences can be cancelled',()=>{
+  const options={gpu:[10,12,15,18,34],fences:3};
+  const interrupted=menu(options);
+  for(let i=0;i<42;i++)interrupted.tick();
+  assert.ok(interrupted.clock.waiting);
+  interrupted.tick(16,false);
+  interrupted.clock.clean();
+  assert.deepEqual(interrupted.writes,[]);
+  const missing=menu(options);
+  missing.clock.gl.fenceSync=()=>null;
+  for(let i=0;i<90;i++)missing.tick();
+  assert.equal(missing.sizing.measurement.tier,3);
+  missing.clock.clean();
+});
+
+test('cached or manual profiles skip Auto and a mid-trial manual selection wins',()=>{
+  for(const options of [{saved:{tier:1,floor:50}},{settings:{autoQuality:false,fidelity:1}}]){
+    const {tick,frames,writes,sizing}=menu(options);
+    for(let i=0;i<100;i++)tick();
+    assert.ok(frames.every(f=>!f.testing));
+    assert.equal(sizing.tier,1);
+    assert.deepEqual(writes,[]);
+  }
+  const {tick,settings,clock,sizing,writes}=menu();
+  for(let i=0;i<38;i++)tick();
+  assert.ok(clock.waiting);
+  settings.autoQuality=false;setTier(settings,2);
+  tick(16,false);
+  sizing.layout(1280,720,1);
+  for(let i=0;i<100;i++)tick();
+  assert.equal(sizing.tier,2);
+  assert.deepEqual(writes,[]);
+  clock.clean();
+});
+
+test('slow menu delivery can earn a 30 FPS fallback or time out once without caching a failure',()=>{
+  for(const ms of [1000/30,120,360]){
+    const {tick,frames,sizing,writes}=menu({gpu:null});
+    for(let i=0;i<100;i++)tick(ms);
+    assert.equal(sizing.target,30);
+    assert.equal(sizing.tier,ms<40?4:0);
+    assert.equal(writes.length,ms<40?1:0);
+    assert.ok(frames.slice(-20).every(f=>!f.testing));
+  }
+});
+
+test('one long menu stall does not end calibration or force a lower profile',()=>{
+  const {tick,sizing}=menu({gpu:null});
+  for(let i=0;i<60;i++)tick(i===38?350:16);
+  assert.equal(sizing.tier,4);
+  assert.equal(sizing.measurement.passed,true);
+});
 
 test('Ultra starts first and passes at exactly 20 ms without needing a refresh rate above 60 Hz',async()=>{
   const bench=rig({gpu:[10,12,14,15,20],lag:2});

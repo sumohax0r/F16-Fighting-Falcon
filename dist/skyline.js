@@ -19,6 +19,9 @@ let glass;
 export function buzzCity(f){
   return glass&&f.pos.y<670&&inCity(f.pos.x,f.pos.z,50)?glass.buzz(f,f.time):0;
 }
+export function applyGlassPass(record){
+  return glass?.replay(record)??0;
+}
 export function resetCity(){glass?.reset()}
 
 const towersByCity=[alderTower,summitTower,solanaTower];

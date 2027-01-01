@@ -5,6 +5,7 @@ import {Flight,clamp,damp,DEG,FT,towHoldSeconds} from './flight.js';
 import {makeGraphics} from './visuals.js';
 import {ground,resetTerrain,riverWater} from './terrain.js';
 import {aircraftImpact} from './pressure.js';
+import {setMatchCraters} from './craters.js';
 import {resetWorld} from './worldDamage.js';
 import {buzzCity} from './skyline.js';
 import {resetScenery} from './settlements.js';
@@ -33,7 +34,7 @@ import {selectTanker,toggleFuelRoute,sampleFuel} from './fuel-guide.js';
 import {mobileQuality} from './mobile-quality.js';
 import {deviceProfile} from './profile.js';
 import {minimumFPS} from './fidelity.js';
-import {benchmark} from './benchmark.js';
+import {benchmark,graphicsBenchmark} from './benchmark.js';
 import {flightAnalytics} from './flight-analytics.js';
 import {createImpactAudio} from './impact-audio.js';
 import {missileTarget} from './sound.js';
@@ -52,6 +53,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   const canvas=$('world'),sizing=mobileQuality(settings,deviceProfile());
   sizing.layout(innerWidth,innerHeight,devicePixelRatio||1);
   const graphics=await makeGraphics(canvas,settings);
+  const gl=canvas.getContext('webgl2'),calibration=graphicsBenchmark(gl,sizing,graphics);
   const hud=$('hud'),c=hud.getContext('2d');
   const deckGuide=$('deckGuide');
   let touch=settings.touch;
@@ -139,6 +141,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     },pause:pauseMenu,showMap},settings);
   let resizeGeneration=0;
   function resize(){
+    calibration.cancel();
     resizeGeneration++;
     graphics.resize(sizing.layout(innerWidth,innerHeight,devicePixelRatio||1));
     const dpr=Math.min(2,devicePixelRatio||1);
@@ -166,6 +169,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   let testing=false;
   async function runBenchmark(visible=()=>true){
     if(testing||run||staged||!sizing.enabled()||document.hidden)return null;
+    calibration.cancel();
     const generation=resizeGeneration,prior=sizing.tier;
     const valid=()=>!document.hidden&&!run&&!staged&&generation===resizeGeneration&&sizing.enabled()&&visible();
     testing=true;
@@ -174,14 +178,9 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       // Always start the same pass at the same place, including a re-test
       // after an override. Use the live renderer and its full effect mask.
       sample.pos.fromArray(missions[0].start.pos);sample.time=0;
-      const result=await benchmark({
-        gl:canvas.getContext('webgl2'),draw:drawProbe,valid,
-        select(level){if(level!==sizing.tier)graphics.resize(sizing.trial(level))}
-      });
+      const result=await benchmark({gl,draw:drawProbe,valid,select:calibration.select});
       if(!result||!valid())return null;
-      const before=sizing.tier;
-      sizing.calibrate(result);
-      if(before!==sizing.tier)graphics.resize(sizing.scale);
+      calibration.apply(result);
       measured=true;
       return result;
     }finally{
@@ -190,10 +189,6 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
         graphics.resize(sizing.trial(prior));
     }
   }
-  if(sizing.needsTest&&!document.hidden){
-    await preparing('Testing graphics on this screen');
-    await runBenchmark();
-  }
   function frameCost(dt){
     dt=sizing.interval(dt);
     if(sizing.sample(dt,graphics.unscaled))graphics.resize(sizing.scale);
@@ -201,7 +196,10 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   }
   warmChart();
   await preparing('Flight systems ready');
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)flights.flush()});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){calibration.cancel();flights.flush()}
+  });
+  canvas.addEventListener('webglcontextlost',calibration.cancel);
   window.addEventListener('pagehide',event=>{
     if(event.persisted)flights.flush();
     else endFlight('pagehide');
@@ -248,7 +246,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   }
   // A personal multiplayer menu blocks controls only. The simulation must
   // keep sending poses, handling damage and counting down team respawns.
-  function matchOverlay(open){
+  function matchOverlay(open,frozenFrame=false){
     if(!net||net.room?.phase!=='playing')return;
     if(open!==menuOpen){
       menuOpen=open;
@@ -263,6 +261,13 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(net.room.paused){
       m.action=m.switchTarget=m.chooseWeapon=false;
       if(run)pause();
+      // The pause notification can arrive before the final damage page.
+      // Refresh the frozen landscape without ticking flight or ordnance.
+      if(frozenFrame&&net.frame&&formation){
+        m.worldTime=net.frame.time;
+        formation.world(m,net.frame,0,play,f.pos,true);
+        render(0,{...center});
+      }
     }
     else if(!run)resume();
   }
@@ -402,12 +407,20 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     if(coach.hidden!==hidden)coach.hidden=hidden;
   }
   function start(id,session=null,respawn=false,storyFlags=null){
+    calibration.cancel();
     sound.stopSpeech();
     if(!respawn)menuOpen=false;
     if(respawn)finishCombat(m,'respawn');
     else endFlight('restart');
-    pause();radio.reset();resetTerrain();resetScenery();resetWorld();
-    net=session;formation=net?createFormation(net):null;
+    pause();radio.reset();
+    // Replacing a pilot's aircraft must not revive a single bridge, tree
+    // or ship. Only a new sortie starts with a pristine landscape.
+    const world=respawn&&session&&session===net?formation?.world:undefined;
+    if(!world){
+      resetTerrain();resetScenery();resetWorld();
+      if(session)setMatchCraters(true);
+    }
+    net=session;formation=net?createFormation(net,world):null;
     $('flight').classList.toggle('online',!!net);
     $('notice').textContent='';
     graphics.resize(sizing.scale);
@@ -459,6 +472,11 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
     blendWeather(w,net?0:settings.weather,dt,observer,graphics.noise);
     const autopilot=!f.crashed&&m.strike?.optics?strikeControls(f,m,u,dt,settings.assist):null;
     if(!autopilot&&!f.crashed)watch.before(f,m,u,dt);
+    // Resolve fresh cuts and missing structures before testing wheels or
+    // the nose against them, including the first tick after a reconnect.
+    if(net?.frame?.worldDamage!==m.networkFrame?.worldDamage&&net?.frame?.worldDamage){
+      formation.world(m,net.frame,0,play,f.pos,net.reconnecting);
+    }
     const steps=Math.ceil(dt*120);
     recordActors(f,m);
     for(let i=0;i<steps&&!f.crashed;i++){
@@ -466,8 +484,11 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       if(pilot!==u&&f.deckParked)pilot.deckBlocked=true;
       f.step(dt/steps,pilot,settings.assist,w.storm*clamp((4700-f.alt)/1300));
       if(m.tankers)serviceStep(f,m,dt/steps,u,play,toast,net,watch.active);
-      if(buzzCity(f))play('glass');
-      if(!f.crashed&&!f.grounded)coastalContact(f,m,dt/steps,w.startTime||0);
+      if(!net&&buzzCity(f))play('glass');
+      if(!f.crashed&&!f.grounded){
+        const offset=net?(m.worldTime??net.frame?.time??f.time)-f.time+dt*(i+1)/steps:0;
+        coastalContact(f,m,dt/steps,(w.startTime||0)+offset);
+      }
       flights.step();
       if(f.queue.length){toast(f.queue.shift(),2.5);if(f.losses>=4&&view===1)view=2}
       if(f.failure)break;
@@ -552,16 +573,18 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
   return {
     stats:graphics.stats,hangar:graphics.hangar,
     practice:()=>!net&&m?.id===0?m:null,
-    runBenchmark,autoProfile:()=>sizing.recommended,
+    runBenchmark,cancelMenuBenchmark:calibration.cancel,autoProfile:()=>sizing.recommended,
     get graphicsTarget(){return sizing.target},
     get benchmark(){return sizing.measurement},
-    titleFrame(dt,dispatch,orbit){
-      if(run)return;
+    titleFrame(dt,dispatch,orbit,stamp=null){
+      if(run||staged||testing)return;
       if(!cover)cover=titleShot();
-      // The orbit camera can scale its scenery, but its cost says
-      // little about a flight. Never train the saved profile here.
-      if(dt>0)graphics.sampleFrame(dt*(settings.autoQuality?sizing.target/minimumFPS:1));
-      drawTitleFrame(graphics,cover,settings.loadout,dt,dispatch,orbit,settings.weather);
+      // During a trial, keep the preset's full scenery and cloud budgets.
+      // Ordinary menu frames may scale them without training the profile.
+      calibration.menuFrame(document.hidden||orbit?.held?null:stamp,measuring=>{
+        if(!measuring&&dt>0)graphics.sampleFrame(dt*(settings.autoQuality?sizing.target/minimumFPS:1));
+        drawTitleFrame(graphics,cover,settings.loadout,dt,dispatch,orbit,settings.weather,measuring);
+      });
       c.clearRect(0,0,innerWidth,innerHeight);
     },
     start,flyMission,endFlight,pause,resume,matchOverlay,toast,touchControls,resize,cycle,view:change,disableTilt:input.disableTilt,
@@ -574,6 +597,7 @@ export async function createGame({settings,sound,pause:pauseMenu,result,showMap,
       });
     },
     showcase(orbitX=0,orbitY=0,range=1,angle=0,elapsed=0){
+      calibration.cancel();
       if(run)pause();
       if(inspection?.angle!==angle)inspection={...portrait(angle),angle};
       const scene=inspection;

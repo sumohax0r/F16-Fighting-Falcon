@@ -61,7 +61,7 @@ export function pressure(f,m,play){
     m.sourceHit=m.blast;
     const store=m.blastStore??m.loadout?.outer;
     launch(m.blast,f.time-m.blastAge,damageScale(store),store,m.site?.sea,burstMaterial(m));
-    if(!m.id||m.id===7)blastSite(m.blast,43,f.time,store,m,m.site?.sea);
+    if(!m.online&&(!m.id||m.id===7))blastSite(m.blast,43,f.time,store,m,m.site?.sea);
   }
   if(m.bombMiss&&m.burst&&m.sourceMiss!==m.burst){
     m.sourceMiss=m.burst;
@@ -69,7 +69,7 @@ export function pressure(f,m,play){
     // Water and scenery contacts already carry a pressure front below.
     if(!m.burstWater&&!m.impacts?.some(hit=>hit.pos===m.burst))
       launch(m.burst,m.burstTime,.46*damageScale(store),store);
-    if(!m.id||m.id===7)blastSite(m.burst,35,f.time,store,m,m.burstWater);
+    if(!m.online&&(!m.id||m.id===7))blastSite(m.burst,35,f.time,store,m,m.burstWater);
   }
   if(m.impacts?.length)for(const hit of m.impacts){
     if(hit.sent)continue;

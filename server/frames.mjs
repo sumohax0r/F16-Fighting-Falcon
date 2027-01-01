@@ -1,7 +1,7 @@
 // compact-1 is a complete, independently decodable snapshot. References
 // are indexes within this frame, so dropped frames and reconnects need
 // no replay. Preserve IDs in events for players who have since departed.
-export function packFrame({match,time,scores,actors,shots,events,won,battle,contest,cityDamage}){
+export function packFrame({match,time,scores,actors,shots,events,won,battle,contest,cityDamage,worldDamage}){
   const slots=new Map();
   for(let i=0;i<actors.length;i++)slots.set(actors[i].id,i);
   const ref=id=>slots.get(id)??id;
@@ -25,6 +25,7 @@ export function packFrame({match,time,scores,actors,shots,events,won,battle,cont
   else if(battle)frame.push(!!won,battle);
   else if(won)frame.push(true);
   if(cityDamage)frame[10]=cityDamage;
+  if(worldDamage)frame[11]=worldDamage;
   return frame;
 }
 

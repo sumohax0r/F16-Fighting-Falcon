@@ -1,5 +1,14 @@
 # Release notes
 
+## 0.2.0 · Alpha
+
+- See multiplayer damage, including crash craters, broken windows and destroyed vehicles, even when joining a match late.
+- Use the main menu sooner. Auto graphics now tests your device after the menu opens and adjusts the preset as you play.
+- See how much game data loaded and how much came over the network, including on repeat visits.
+- Open the Release notes heading to scroll through every Alpha version.
+- Fixed Space reopening the flight menu, stray boat shadows and a white outline during cutscenes.
+- Track fuel below the throttle in external views. The gauge shows percent and kilograms on desktop, with a compact percentage on touch screens.
+
 ## 0.1.10 · Alpha
 
 - Try emergency landings on grass and clear city streets. Independent suspension, tire squeal and skids make each surface feel different.
